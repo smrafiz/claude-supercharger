@@ -6,16 +6,17 @@ session on any machine.**
 ### Current State
 *Verified 2026-11-29, session `03f9c8` ("Claude SC"); machine `/Users/radiustheme` (per-machine).*
 
-- **Released: v4.4.9** (latest tag). Master `2840e055` (#379), CI green on it and on `f7f80542` (#378). Unreleased and on hold (user): #366, #368, #370-#379. No open PRs.
-- **Readback integration is built:** #373 failure-tracker, #376 covers file (`hooks/lib-readback-covers.sh`, lists test-integrity-guard, test-mask-guard, claim-evidence-gate, failure-tracker when registered and enabled), #378 claim-gate readback arm (block once) and per-hook strip/restore so `#readback` hooks survive, #379 Stop `last_assistant_message` judged and `SUPERCHARGER_CLAIM_READBACK_ARM=0`. Docs: `docs/HOOKS.md` "Alongside readback". Readback peer told of #376-#379 on 2026-11-29 (no reply seen); it keeps its settings-grep fallback until release.
-- **Still open** (`docs/PENDING-2026-11-26.md`): user's #373 live probe (interrupted call double-count; async context); `stop-verify` trust gate (3 decisions, HIGH); batch-editor haiku to sonnet PR; input-size fail-open. Release is on hold.
+- **Released: v4.4.9** (latest tag). Master `c8b8976c` (#381), CI green on the PR (ubuntu, macOS, Windows run 46227354846 all shards). Unreleased and on hold (user): #366, #368, #370-#379, #381. No open PRs.
+- **Readback integration is built:** #373 failure-tracker, #376 covers file (`hooks/lib-readback-covers.sh`, lists test-integrity-guard, test-mask-guard, claim-evidence-gate, failure-tracker when registered and enabled), #378 claim-gate readback arm (block once) and per-hook strip/restore so `#readback` hooks survive, #379 Stop `last_assistant_message` judged and `SUPERCHARGER_CLAIM_READBACK_ARM=0`, #381 covers file honours the arm switch and caveman-wrapped gate commands count (head needs the word `shrink`). Docs: `docs/HOOKS.md` "Alongside readback". Readback peer told of #376-#379 on 2026-11-29 (no reply seen); it keeps its settings-grep fallback until release.
+- **Queue (user approved order; builders run one at a time, one checkout):** PR-A `SUPERCHARGER_VERIFY=0` kill switch for `stop-verify`; uninstall fix (`uninstall.sh:125` re-strip after restore, test input `printf 'yn'`); statusline `refreshInterval: 3` in the installer; input-size PR-1 (3 output scanners + memory-write-guard + `safety.sh` 32 KB ask cap, plan in memory `project-input-size-failopen`); batch-editor haiku to sonnet; `stop-verify` trust gate PR-B (decisions in `project-stop-verify-trust-gap`); input-size PR-2. Planned only: guard fail-open under load (detector 0.5s watchdog returned allow at load avg ~260).
+- **Needs the user:** #373 live probe (interrupted call double-count; async context); release timing; `origin/wip/download-ledger`.
 - **GUI research (nothing built):** a Claude Code mod pane can read `~/.claude/supercharger/*` via `$.fs`; UNKNOWN whether `$.process.run` passes the PreToolUse guards. Detail in the 5623ea04 brief.
 - **Branches:** `origin/wip/download-ledger` still exists, keep-or-delete undecided. Local branches are per-machine: only `master` here.
 - Rules from earlier briefs (Sonnet builds / Opus reviews, no worktrees, merge on the user's word) not re-verified this session.
 
 ### Log
 #### 2026-11-29 — 03f9c8
-Status, memory and readback-compatibility check: #378 and #379 (other sessions) completed the readback integration; carry file refreshed, stale memory note fixed, Readback peer told of #376-#379, merged local docs branch deleted. Nothing built.
+Readback compatibility check (peer evidence: covers file, hooks coexist compatible); fixed two gaps in #381 (Opus plan, R1, R2; local suite one load-flake row); Opus plans for uninstall defect, stop-verify trust gate, input-size fail-open, statusline refresh; user accepted all recommendations.
 Detail: `.claude/handoff-5623ea04-b8ad-4148-977a-0f0a1aac8ffc.md` (no new brief)
 
 #### 2026-11-27 (deep) — 5623ea04
