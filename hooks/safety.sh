@@ -2070,9 +2070,14 @@ if [ "$_NEED_PY" = "true" ] && command -v python3 >/dev/null 2>&1; then
   # fp-batch-2: CMD_CODE = CMD minus interpreter-heredoc prose, for the reader rule
   # (docs text saying `sudo nano /etc/x.env` in a python heredoc). One extra fork,
   # only when a heredoc is present.
+  _py_rc=0
   _CMD_CODE=""
   case "$CMD" in *'<<'*) _CMD_CODE=$(strip_heredoc_bodies "$CMD" code 2>/dev/null) || _CMD_CODE="" ;; esac
-  PY_REASON=$(printf '%s\0%s\0%s' "$COMMAND" "$CMD" "$_CMD_CODE" | CWD="${PROJECT_DIR:-}" DL_LEDGER="$_DL_LEDGER" CMD_RAW_STDIN=1 DISABLED_CATS="$_DISABLED_CATS" python3 "${BASH_SOURCE[0]%/*}/safety-detect.py" 2>/dev/null) || PY_REASON=""
+  PY_REASON=$(printf '%s\0%s\0%s' "$COMMAND" "$CMD" "$_CMD_CODE" | CWD="${PROJECT_DIR:-}" DL_LEDGER="$_DL_LEDGER" CMD_RAW_STDIN=1 DISABLED_CATS="$_DISABLED_CATS" python3 "${BASH_SOURCE[0]%/*}/safety-detect.py" 2>/dev/null) || _py_rc=$?
+  # 2026-11-29: a non-zero exit (killed, OOM, abort, fork failure) used to be `|| PY_REASON=""`,
+  # i.e. a clean scan. A detector that died with no verdict is an overrun: same ASK branches.
+  # An exit that did print a verdict (the abort-after-print race) keeps its verdict.
+  if [ "${_py_rc:-0}" -ne 0 ] && [ -z "$PY_REASON" ]; then PY_REASON="__SC_DETECT_OVERRUN__"; fi
   # The deep scan ran out of time (the detector says so instead of exiting silently).
   # Everywhere else that fails open to the regex verdict above: failing closed showed
   # users phantom "hook error" denies under load. A credential path is different:
