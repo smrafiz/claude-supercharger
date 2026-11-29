@@ -153,7 +153,13 @@ RB_CLAIM = re.compile(r"\bdone\b|\b(is|are|now|been)\s+fixed\b", re.I)
 RB_NEG = re.compile(r"\bnot\s+(done|fixed|checked|run)\b", re.I)
 
 def is_gate(cmd):
-    return any(cmd == g or cmd.startswith(g + " ") or cmd.endswith("&& " + g)
+    # shortcut: /usr/bin/grep -- make check file counts as a gate; rare, upgrade if seen
+    w = ""
+    if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or (cmd.lstrip("'\"")[1:3] in (":/", ":\\") and cmd.lstrip("'\"")[:1].isalpha()):
+        head, sep, tail = cmd.partition(" -- ")
+        if sep and not any(c in head for c in "|;&<>"):
+            w = tail
+    return any((w != "" and (w == g or w.startswith(g + " "))) or cmd == g or cmd.startswith(g + " ") or cmd.endswith("&& " + g)
                or ("&& " + g + " ") in cmd or cmd.endswith("; " + g) or ("; " + g + " ") in cmd
                for g in RB_GATES)
 

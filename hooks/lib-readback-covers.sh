@@ -11,7 +11,7 @@
 # Each predicate below mirrors that hook's OWN disable logic, nothing more:
 #   test-integrity-guard  env SUPERCHARGER_TEST_INTEGRITY_GUARD=0, .disabled-hooks
 #   test-mask-guard       env SUPERCHARGER_TEST_MASK_GUARD=0, .disabled-hooks, hook_profile_skip
-#   claim-evidence-gate   env SUPERCHARGER_CLAIM_EVIDENCE_GATE=0 only (it does not read .disabled-hooks)
+#   claim-evidence-gate   env SUPERCHARGER_CLAIM_EVIDENCE_GATE=0 or SUPERCHARGER_CLAIM_READBACK_ARM=0 (the covered arm); not .disabled-hooks
 #   failure-tracker       .disabled-hooks, profile fast/minimal
 # All four also need a live registration (sc_rb_registered) and no disableAllHooks.
 # Needs lib-suppress.sh (check_hook_disabled, hook_profile_skip, _load_disabled_hooks) and
@@ -74,7 +74,8 @@ sc_rb_write_covers() {
        && sc_rb_registered "test-mask-guard"; then
       names="${names}test-mask-guard"$'\n'
     fi
-    if [ "${SUPERCHARGER_CLAIM_EVIDENCE_GATE:-1}" != "0" ] && sc_rb_registered "claim-evidence-gate"; then
+    if [ "${SUPERCHARGER_CLAIM_EVIDENCE_GATE:-1}" != "0" ] && [ "${SUPERCHARGER_CLAIM_READBACK_ARM:-1}" != "0" ] \
+       && sc_rb_registered "claim-evidence-gate"; then
       names="${names}claim-evidence-gate"$'\n'
     fi
     if ! check_hook_disabled "failure-tracker" && ! hook_profile_skip "failure-tracker" \

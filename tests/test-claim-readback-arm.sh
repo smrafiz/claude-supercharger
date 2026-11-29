@@ -80,4 +80,9 @@ begin_test "readback: a failing gate run contradicts a pass claim"
 begin_test "no READBACK.md: the same failing 'make check' is not a test run"
 [ "$(rc gate_fail "$PLAIN")" = 0 ] && pass || fail "rc=$(rc gate_fail "$PLAIN")"
 
+mk gate_wrap 'ed("src/a.py") + asst(cmd="\x27/abs/node\x27 /abs/caveman shrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+mk gate_nowrap 'ed("src/a.py") + asst(cmd="foo -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+begin_test "readback: a wrapped gate run clears it; a non-absolute wrapper does not"
+[ "$(rc gate_wrap "$RBP")" = 0 ] && [ "$(rc gate_nowrap "$RBP")" = 2 ] && pass || fail "wrap=$(rc gate_wrap "$RBP") nowrap=$(rc gate_nowrap "$RBP")"
+
 report
