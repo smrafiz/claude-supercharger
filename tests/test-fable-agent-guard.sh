@@ -84,6 +84,31 @@ _expect_allow "model: sonnet with a trailing comment naming fable" '{"tool_name"
 _expect_allow "indented model: fable is not top-level" '{"tool_name":"Agent","tool_input":{"subagent_type":"ind"}}'
 _expect_allow "explicit opus with a fable definition" '{"tool_name":"Agent","tool_input":{"subagent_type":"fab","model":"opus"}}'
 
+# R2: frontmatter reader edge cases.
+_agentcall() { printf '{"tool_name":"Agent","tool_input":{"subagent_type":"%s"}}' "$1"; }
+printf -- '---\nname: dup\nmodel: fable\nmodel: sonnet\n---\n' > "$HOME/.claude/agents/dup.md"
+printf -- '---\nname: fence\n---x: 1\nmodel: fable\n---\n' > "$HOME/.claude/agents/fence.md"
+printf -- '---\nname:\ttab1\nmodel: fable\n---\n' > "$HOME/.claude/agents/f1.md"
+printf -- '---\nname: tab2\t\nmodel: fable\n---\n' > "$HOME/.claude/agents/f2.md"
+printf -- '---\nname: tab3\t# c\nmodel: fable\n---\n' > "$HOME/.claude/agents/f3.md"
+printf -- '---\nname: a.g\nmodel: fable\n---\n' > "$HOME/.claude/agents/f4.md"
+printf -- '---\nname: body\nmodel: sonnet\n---\nmodel: fable\n' > "$HOME/.claude/agents/body.md"
+{ printf -- '---\nname: deep\n'; for _i in $(seq 1 210); do printf 'tools: t%s\n' "$_i"; done; printf -- 'model: fable\n---\n'; } > "$HOME/.claude/agents/deep.md"
+_expect_deny_raw "duplicate model: fable then sonnet" "$(_agentcall dup)"
+_expect_deny_raw "'---x: 1' is not the closing fence" "$(_agentcall fence)"
+_expect_deny_raw "name: with a leading tab" "$(_agentcall tab1)"
+_expect_deny_raw "name: with a trailing tab" "$(_agentcall tab2)"
+_expect_deny_raw "name: with a tab-comment" "$(_agentcall tab3)"
+_expect_deny_raw "name: a.g matches subagent_type a.g" "$(_agentcall a.g)"
+_expect_allow "model: fable in the body after the closing ---" "$(_agentcall body)"
+_expect_allow "model: fable past line 200 is not read (documented cap)" "$(_agentcall deep)"
+begin_test "deny: 300-deep nested payload (jq refuses it) naming fable"
+_DEEP=$(python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"fable\",\"x\":" + "["*300 + "]"*300 + "}}")')
+_run "$_DEEP"
+[ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -q '"permissionDecision":"deny"' && pass || fail "rc=$RC out=$OUT"
+_DEEP2=$(python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"opus\",\"x\":" + "["*300 + "]"*300 + "}}")')
+_expect_allow "300-deep nested payload without fable" "$_DEEP2"
+
 begin_test "registered in lib/hooks.sh and hooks/hooks.json"
 python3 - "$REPO_DIR" <<'PY' && pass || fail "not registered"
 import json,re,sys,pathlib
