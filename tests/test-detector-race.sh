@@ -66,8 +66,9 @@ SEOF
 chmod +x "$T/bin-junk/python3"
 begin_test "detector dies printing junk: cat .env asks (not deny)"
 V=$(decide "$T/bin-junk" 'cat .env'); [ "$V" = ask ] && pass || fail "got $V"
-begin_test "detector dies printing junk: git status allows (not deny)"
-V=$(decide "$T/bin-junk" 'git status'); [ "$V" = allow ] && pass || fail "got $V"
+# find -name flips _NEED_PY, so the junk detector really runs; no credential path, so it allows
+begin_test "detector dies printing junk: find -name (reaches the detector, no credential) allows (not deny)"
+V=$(decide "$T/bin-junk" 'find . -name main.py'); [ "$V" = allow ] && pass || fail "got $V"
 
 # a verdict that cannot be written (stdout closed) must exit non-zero, not rc 0 with nothing
 begin_test "detector with closed stdout exits non-zero"
