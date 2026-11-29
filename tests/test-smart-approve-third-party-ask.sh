@@ -115,5 +115,40 @@ clean; python3 -c 'print(("Write\t/x/y\n"*7000),end="")' > "$CC/hook-asks/S"
 t0=$(date +%s); r=$(verdict "$(payload S /work/p/other.js)"); t1=$(date +%s)
 { [ "$r" = declined ] && [ $((t1 - t0)) -lt 3 ]; } && pass || fail "verdict=$r secs=$((t1 - t0))"
 
-rm -rf "$H" "$ST" "$CC"
+begin_test "15 registry with a relative src/../ payload (folding loop)"
+clean; reg "Write${TAB}${P}\n"
+[ "$(verdict "$(payload S src/../tests/a.test.js)")" = declined ] && pass || fail ".. folding did not reach the registry line"
+
+# --- Windows jq ends output lines with CRLF. On Git Bash $(...) drops that CR but
+# `read` from a here-string keeps it (the Windows run passed the no-registry control yet
+# failed every session/permission_mode row), so the shim appends CR to the multi-line
+# session/permission_mode/cwd extraction only.
+SHIM=$(mktemp -d); REALJQ=$(command -v jq)
+printf '#!/usr/bin/env bash\ncase "$*" in *permission_mode*) "%s" "$@" | while IFS= read -r l; do printf "%%s\\r\\n" "$l"; done ;; *) exec "%s" "$@" ;; esac\n' "$REALJQ" "$REALJQ" > "$SHIM/jq"
+chmod +x "$SHIM/jq"
+verdict_crlf() { PATH="$SHIM:$PATH" verdict "$1"; }
+
+begin_test "16 CRLF jq: registry line declines"
+clean; reg "Write${TAB}${P}\n"
+[ "$(verdict_crlf "$(payload S $P)")" = declined ] && pass || fail "approved under CRLF jq"
+
+begin_test "17 CRLF jq: keep line under autopilot full declines; plain line approves"
+clean; echo "$FUTURE" > "$ST/scope/.autopilot-until"; echo "$FUTURE" > "$ST/scope/.autopilot-full"
+reg "keep${TAB}Write${TAB}${P}\n"; k=$(verdict_crlf "$(payload S $P)")
+reg "Write${TAB}${P}\n"; pl=$(verdict_crlf "$(payload S $P)")
+[ "$k $pl" = "declined approved" ] && pass || fail "keep=$k plain=$pl"
+
+begin_test "18 CRLF jq: permission_mode acceptEdits declines"
+clean
+[ "$(verdict_crlf "$(payload S $P acceptEdits)")" = declined ] && pass || fail "acceptEdits approved under CRLF jq"
+
+begin_test "20 CRLF jq: relative payload resolves against a CR-carrying cwd and still matches"
+clean; reg "Write${TAB}${P}\n"
+[ "$(verdict_crlf "$(payload S tests/a.test.js)")" = declined ] && pass || fail "cwd CR broke the relative match"
+
+begin_test "19 CRLF jq: control, no registry still approves"
+clean
+[ "$(verdict_crlf "$(payload S $P)")" = approved ] && pass || fail "shim broke the baseline"
+
+rm -rf "$H" "$ST" "$CC" "$SHIM"
 report

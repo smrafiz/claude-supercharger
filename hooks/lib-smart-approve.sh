@@ -172,6 +172,8 @@ smart_approve_verdict() {
   # One jq: session id, permission_mode and cwd (newlines stripped so the three reads line up).
   local _md_pm _md_cwd
   { IFS= read -r _md_sid; IFS= read -r _md_pm; IFS= read -r _md_cwd; } <<< "$(printf '%s\n' "$input" | jq -r '[.session_id, .permission_mode, (.cwd // .workspace.current_dir)] | map((. // "") | tostring | gsub("[\r\n]";"")) | .[]' 2>/dev/null || true)"
+  # Windows jq ends every output line with CRLF; read -r keeps the CR. Strip it (no fork).
+  _md_sid=${_md_sid//$'\r'/}; _md_pm=${_md_pm//$'\r'/}; _md_cwd=${_md_cwd//$'\r'/}
   # .disabled-hooks entry `smart-approve` (any scope spelling): glob test is fork-free.
   set -- "$_md_state/scope"/.disabled-hooks*
   if [ -e "$1" ]; then
@@ -215,6 +217,7 @@ smart_approve_verdict() {
   # keeps that mandatory confirm from being swallowed. Tighten beats loosen.
   local _ci_tool _ci_path
   _ci_tool=$(printf '%s\n' "$input" | jq -r '.tool_name // empty' 2>/dev/null || true)
+  _ci_tool=${_ci_tool//$'\r'/}   # Windows jq CRLF
 
   # v2.26.1: turning Supercharger OFF is never auto-approved.
   #
@@ -267,6 +270,7 @@ smart_approve_verdict() {
   case "$_ci_tool" in
     Write|Edit|MultiEdit|NotebookEdit)
       _ci_path=$(printf '%s\n' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null || true)
+      _ci_path=${_ci_path//$'\r'/}   # Windows jq CRLF
       local _ha_raw="$_ci_path"   # as the payload spelled it: hooks register it verbatim
       . "${BASH_SOURCE[0]%/*}/lib-toolpath.sh"; sc_norm_path _ci_path
       # A call a THIRD-PARTY PreToolUse hook asked about (e.g. readback's test-guard)
@@ -288,7 +292,7 @@ smart_approve_verdict() {
         _ha_p="$_ha_out"
         # Oversize registry: do not read it (a huge file hangs every Write request);
         # decline = the normal prompt. The wc fork happens only when a registry exists.
-        [ "$(wc -c < "$_ha_f" 2>/dev/null || echo 0)" -gt 65536 ] && return 1
+        [ "$(wc -c 2>/dev/null < "$_ha_f" || echo 0)" -gt 65536 ] && return 1
         _ha_c=$(<"$_ha_f"); _ha_c=${_ha_c//$'\r'/}
         # Match the verbatim spelling AND the normalized absolute one.
         for _ha_l in "$_ci_tool"$'\t'"$_ha_raw" "$_ci_tool"$'\t'"$_ha_p"; do
@@ -346,6 +350,7 @@ smart_approve_verdict() {
   project_dir=$(printf '%s\n' "$input" | jq -r '.cwd // .workspace.current_dir // empty' 2>/dev/null || true)
   [ -z "$project_dir" ] && project_dir="$PWD"
   agent_id=$(printf '%s\n' "$input" | jq -r '.agent_id // empty' 2>/dev/null || true)
+  project_dir=${project_dir//$'\r'/}; agent_id=${agent_id//$'\r'/}   # Windows jq CRLF
 
   # Always-safe read-only tools
   case "$tool_name" in
@@ -355,6 +360,7 @@ smart_approve_verdict() {
   # Write/Edit inside the project directory
   if [ "$tool_name" = "Write" ] || [ "$tool_name" = "Edit" ] || [ "$tool_name" = "MultiEdit" ]; then
     file_path=$(printf '%s\n' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null || true)
+    file_path=${file_path//$'\r'/}
     . "${BASH_SOURCE[0]%/*}/lib-toolpath.sh"; sc_norm_path file_path
     if [ -n "$file_path" ] && [ -n "$project_dir" ]; then
       case "$file_path" in
