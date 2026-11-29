@@ -4,16 +4,21 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-11-27, session `5623ea04` ("Supercharger"); machine `/Users/srafiz` (per-machine).*
+*Verified 2026-11-29, session `03f9c8` ("Claude SC"); machine `/Users/radiustheme` (per-machine).*
 
-- **Released: v4.4.9** (latest tag). Master `6064cc01` (= #377 on top of #376). Master CI on `a74be28c` read: green. #377's branch CI green on Windows (run 45954965831), macOS, Ubuntu. Unreleased and on hold (user): #366, #368, #370-#377. No open PRs.
-- **Open work with steps:** `docs/PENDING-2026-11-26.md` (covers-file 2.3 done by #376; claim-gate nits and `TERMINATED_RE` done by #377). Next: user's #373 live probe; `stop-verify` trust gate (3 decisions); batch-editor PR; input-size fail-open; claim-gate readback arm (needs the user's block-once decision, rebase on #370).
-- **Readback peer:** told #376 merged + CRLF fix `c3edd713`, and answered its installer-hooks questions. NOT told #377. It keeps its settings-grep fallback until release.
-- **GUI research (nothing built):** a Claude Code mod (pane + band) can read `~/.claude/supercharger/*` via `$.fs` and run the toggle tools via `$.process.run`. UNKNOWN whether `$.process.run` passes the PreToolUse guards. Plan if wanted: read-only pane first, outside the repo in `~/.claude/dev-mods/`. Detail in the brief.
-- **Local branches (per-machine, none on origin, merged-or-abandoned UNKNOWN):** `docs/2026-11-17-brief`, `feat/approval-codes`, `feat/disk-watch`, `feat/office-read`, `fix/memokit-delta`, `fix/quoted-pipe-fp`, each 1-4 commits ahead of master.
-- Rules from earlier briefs (Sonnet builds / Opus reviews, no worktrees, merge on the user's word) were not re-verified this session.
+- **Released: v4.4.9** (latest tag). Master `c8b8976c` (#381), CI green on the PR (ubuntu, macOS, Windows run 46227354846 all shards). Unreleased and on hold (user): #366, #368, #370-#379, #381. No open PRs.
+- **Readback integration is built:** #373 failure-tracker, #376 covers file (`hooks/lib-readback-covers.sh`, lists test-integrity-guard, test-mask-guard, claim-evidence-gate, failure-tracker when registered and enabled), #378 claim-gate readback arm (block once) and per-hook strip/restore so `#readback` hooks survive, #379 Stop `last_assistant_message` judged and `SUPERCHARGER_CLAIM_READBACK_ARM=0`, #381 covers file honours the arm switch and caveman-wrapped gate commands count (head needs the word `shrink`). Docs: `docs/HOOKS.md` "Alongside readback". Readback peer told of #376-#379 on 2026-11-29 (no reply seen); it keeps its settings-grep fallback until release.
+- **Queue (user approved order; builders run one at a time, one checkout):** PR-A `SUPERCHARGER_VERIFY=0` kill switch for `stop-verify`; uninstall fix (`uninstall.sh:125` re-strip after restore, test input `printf 'yn'`); statusline `refreshInterval: 3` in the installer; input-size PR-1 (3 output scanners + memory-write-guard + `safety.sh` 32 KB ask cap, plan in memory `project-input-size-failopen`); batch-editor haiku to sonnet; `stop-verify` trust gate PR-B (decisions in `project-stop-verify-trust-gap`); input-size PR-2. Planned only: guard fail-open under load (detector 0.5s watchdog returned allow at load avg ~260).
+- **Needs the user:** #373 live probe (interrupted call double-count; async context); release timing; `origin/wip/download-ledger`.
+- **GUI research (nothing built):** a Claude Code mod pane can read `~/.claude/supercharger/*` via `$.fs`; UNKNOWN whether `$.process.run` passes the PreToolUse guards. Detail in the 5623ea04 brief.
+- **Branches:** `origin/wip/download-ledger` still exists, keep-or-delete undecided. Local branches are per-machine: only `master` here.
+- Rules from earlier briefs (Sonnet builds / Opus reviews, no worktrees, merge on the user's word) not re-verified this session.
 
 ### Log
+#### 2026-11-29 — 03f9c8
+Readback compatibility check (peer evidence: covers file, hooks coexist compatible); fixed two gaps in #381 (Opus plan, R1, R2; local suite one load-flake row); Opus plans for uninstall defect, stop-verify trust gate, input-size fail-open, statusline refresh; user accepted all recommendations.
+Detail: `.claude/handoff-5623ea04-b8ad-4148-977a-0f0a1aac8ffc.md` (no new brief)
+
 #### 2026-11-27 (deep) — 5623ea04
 Built and merged the readback covers-file writer (#376) with the CRLF `.disabled-hooks` fix it exposed on Windows CI, then #377 (`TERMINATED_RE` `\\b` raw-string bug, two readback nits). Full suite 9094/0. Researched a GUI for Supercharger (mod pane feasible, nothing built). Memory: eighth Windows trap, plus the vacuous-test lesson.
 Detail: `.claude/handoff-5623ea04-b8ad-4148-977a-0f0a1aac8ffc.md`
