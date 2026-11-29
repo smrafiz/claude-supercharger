@@ -56,4 +56,9 @@ for mode in abort silent; do
   V=$(decide "$T/bin-$mode" 'git status'); [ "$V" = allow ] && pass || fail "got $V"
 done
 
+# --- C: default budget ---------------------------------------------------------------------------
+begin_test "detector default budget is 2 seconds"
+L=$(grep -E '^_BUDGET_S = float\(os\.environ\.get\("SUPERCHARGER_DETECT_BUDGET_S"' "$HOOKS_DIR/safety-detect.py")
+case "$L" in *'"SUPERCHARGER_DETECT_BUDGET_S", "2")'*) pass ;; *) fail "got: $L" ;; esac
+
 report

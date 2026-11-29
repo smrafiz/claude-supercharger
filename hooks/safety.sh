@@ -2058,13 +2058,13 @@ if [ "$_NEED_PY" = "true" ] && command -v python3 >/dev/null 2>&1; then
   # cap it advertised never existed there.
   #
   # The cap is now where it works on every platform: safety-detect.py arms a
-  # thread watchdog with the same 0.5s budget (v2.27.7, SUPERCHARGER_DETECT_BUDGET_S).
+  # thread watchdog with the same budget (2s since 2026-11-29, 0.5s before; v2.27.7, SUPERCHARGER_DETECT_BUDGET_S).
   # Residual gap, stated rather than hidden: the watchdog arms after the imports,
   # so a hang during interpreter startup is no longer bounded here. That case was
   # only ever covered on Linux, and the `|| PY_REASON=""` below still fails open.
   # `|| PY_REASON=""` (2.17.3): the deep scanner is defense-in-depth ON TOP of the
   # regex checks already run above. If it exits non-zero for ANY reason — missing
-  # file (python exits 2), crash, or the 0.5s timeout — `set -e` would otherwise
+  # file (python exits 2), crash, or the watchdog timeout — `set -e` would otherwise
   # kill this hook with empty stderr, which CC renders as a phantom
   # "hook error: No stderr output" deny. Fail OPEN to the regex verdict instead.
   # fp-batch-2: CMD_CODE = CMD minus interpreter-heredoc prose, for the reader rule

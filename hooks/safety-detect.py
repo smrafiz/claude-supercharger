@@ -123,7 +123,7 @@ def _sc_note_overrun_locked():
 _SC_OVERRUN = "__SC_DETECT_OVERRUN__"
 
 
-_BUDGET_S = float(os.environ.get("SUPERCHARGER_DETECT_BUDGET_S", "0.5"))
+_BUDGET_S = float(os.environ.get("SUPERCHARGER_DETECT_BUDGET_S", "2"))
 if _BUDGET_S > 0:
     _wd = threading.Timer(_BUDGET_S, _sc_note_overrun)
     _wd.daemon = True
