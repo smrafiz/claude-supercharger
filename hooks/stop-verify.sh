@@ -22,6 +22,14 @@ set -euo pipefail
 : "${SUPERCHARGER_STATE:=${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}"
 : "${SUPERCHARGER_HOME:=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/supercharger}}"
 
+# Documented kill switch (see the "set SUPERCHARGER_VERIFY=0" message below); never read before.
+[ "${SUPERCHARGER_VERIFY:-1}" = "0" ] && exit 0
+# shellcheck source=hooks/lib-suppress.sh
+. "${BASH_SOURCE[0]%/*}/lib-suppress.sh"
+init_hook_suppress "$PWD"
+check_hook_disabled "stop-verify" && exit 0
+hook_profile_skip "stop-verify" && exit 0
+
 AUDIT_DIR="$SUPERCHARGER_STATE/audit"
 TODAY=$(date -u +"%Y-%m-%d")
 AUDIT_FILE="$AUDIT_DIR/$TODAY.jsonl"
