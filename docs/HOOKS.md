@@ -67,6 +67,7 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `env-file-guard` | PreToolUse | Bash, Read, Grep, Glob | Blocks reading/editing .env and other credential files. Grep/Glob are covered |
 | `event-logger` | PermissionDenied | (none) | Logs to ~/.claude/supercharger/events.log (async, no output to Claude) |
 | `exitworktree-guard` | PreToolUse | ExitWorktree | Asks before ExitWorktree deletes a worktree together with its uncommitted work. |
+| `fable-agent-guard` | PreToolUse | Agent | Denies an Agent call whose tool_input.model names a Fable model (any case, |
 | `fact-gate` | PreToolUse | Edit,Write,MultiEdit,NotebookEdit | OPT-IN, default OFF. On the FIRST edit of a given file in a session it denies |
 | `failure-tracker` | PostToolUse, PostToolUseFailure | Bash,PowerShell | Detects when the same command fails repeatedly and logs the pattern. With READBACK.md at the project root, also counts failures of its declared gate commands and nudges at the 2nd. |
 | `file-lease` | PreToolUse | Write,Edit,MultiEdit,NotebookEdit | Advisory guard for the concurrent-edit half of the scope-file-session-scoping |
