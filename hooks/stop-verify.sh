@@ -7,6 +7,7 @@
 #
 # The verdict is memoized against the tree that produced it, so an unchanged
 # tree is not re-verified every turn (a PASS is skipped; a FAIL is re-emitted).
+# Disable: SUPERCHARGER_VERIFY=0 turns this hook off (a stop-verify entry in .disabled-hooks also does)
 # Disable the memo: SUPERCHARGER_VERIFY_MEMO=0
 # Budget for the verify script: SUPERCHARGER_VERIFY_BUDGET_S=<seconds> (default 10)
 
