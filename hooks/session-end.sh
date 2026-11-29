@@ -67,6 +67,9 @@ rm -f \
   "$SCOPE_DIR/.rate-limit-last-warn-${SESSION_ID}" \
   2>/dev/null || true
 
+# Third-party-hook ask registry for this session (smart-approve reads it).
+[ "$SESSION_ID" != "default" ] && rm -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hook-asks/${SESSION_ID//[^A-Za-z0-9_-]/}" 2>/dev/null || true
+
 # Periodic global cleanup (TTL-based) — at most once per day
 TOOLS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../tools" 2>/dev/null && pwd)"
 if [ -z "$TOOLS_DIR" ] || [ ! -x "$TOOLS_DIR/scope-cleanup.sh" ]; then

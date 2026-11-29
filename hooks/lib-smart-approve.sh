@@ -6,6 +6,8 @@
 # is pinged for permissions they never actually have to act on). Keeping the
 # decision in one place means the two hooks can never drift out of sync.
 #
+# hook-asks registry covers Write/Edit/MultiEdit/NotebookEdit only; asks on Bash/WebFetch/MCP are NOT covered.
+# Disable: SUPERCHARGER_SMART_APPROVE=0 (verdict then always returns 1 = prompt as normal).
 # Usage: smart_approve_verdict "$_INPUT"  → returns 0 if auto-approvable, else 1.
 # Reads only stdin JSON fields; no side effects.
 
@@ -152,6 +154,10 @@ smart_approve_verdict() {
   local input="$1"
   local tool_name project_dir file_path abs_path command agent_id
 
+  # Off switch: return 1 = "not auto-approvable", so the normal prompt shows and
+  # notify-permission still notifies.
+  [ "${SUPERCHARGER_SMART_APPROVE:-1}" = "0" ] && return 1
+
   # Time-boxed modes, evaluated before any allow-list — tighten beats loosen:
   #   /sc-strict    → auto-approve NOTHING (return 1): every call falls through to the
   #                   normal permission prompt. Checked FIRST so it overrides autopilot.
@@ -163,7 +169,20 @@ smart_approve_verdict() {
   # the writers' CLAUDE_CODE_SESSION_ID); same SUPERCHARGER_STATE the writers use.
   local _md_state _md_sid _md_now _md_f _md_until
   _md_state="${SUPERCHARGER_STATE:-${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}"
-  _md_sid=$(printf '%s\n' "$input" | jq -r '.session_id // empty' 2>/dev/null || true)
+  # One jq: session id, permission_mode and cwd (newlines stripped so the three reads line up).
+  local _md_pm _md_cwd
+  { IFS= read -r _md_sid; IFS= read -r _md_pm; IFS= read -r _md_cwd; } <<< "$(printf '%s\n' "$input" | jq -r '[.session_id, .permission_mode, (.cwd // .workspace.current_dir)] | map((. // "") | tostring | gsub("[\r\n]";"")) | .[]' 2>/dev/null || true)"
+  # Windows jq ends every output line with CRLF; read -r keeps the CR. Strip it (no fork).
+  _md_sid=${_md_sid//$'\r'/}; _md_pm=${_md_pm//$'\r'/}; _md_cwd=${_md_cwd//$'\r'/}
+  # .disabled-hooks entry `smart-approve` (any scope spelling): glob test is fork-free.
+  set -- "$_md_state/scope"/.disabled-hooks*
+  if [ -e "$1" ]; then
+    type _load_disabled_hooks >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/lib-suppress.sh" 2>/dev/null || true
+    if type _load_disabled_hooks >/dev/null 2>&1; then
+      _load_disabled_hooks "$_md_cwd"
+      check_hook_disabled "smart-approve" && return 1
+    fi
+  fi
   _md_now=""   # P2: computed lazily on the first existing mode file — avoids a
                # `date` fork on every permission request in the common no-mode path.
   # 2026-10-28: a call a Supercharger guard ASKED about is never auto-approved, by
@@ -198,6 +217,7 @@ smart_approve_verdict() {
   # keeps that mandatory confirm from being swallowed. Tighten beats loosen.
   local _ci_tool _ci_path
   _ci_tool=$(printf '%s\n' "$input" | jq -r '.tool_name // empty' 2>/dev/null || true)
+  _ci_tool=${_ci_tool//$'\r'/}   # Windows jq CRLF
 
   # v2.26.1: turning Supercharger OFF is never auto-approved.
   #
@@ -250,7 +270,38 @@ smart_approve_verdict() {
   case "$_ci_tool" in
     Write|Edit|MultiEdit|NotebookEdit)
       _ci_path=$(printf '%s\n' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null || true)
+      _ci_path=${_ci_path//$'\r'/}   # Windows jq CRLF
+      local _ha_raw="$_ci_path"   # as the payload spelled it: hooks register it verbatim
       . "${BASH_SOURCE[0]%/*}/lib-toolpath.sh"; sc_norm_path _ci_path
+      # A call a THIRD-PARTY PreToolUse hook asked about (e.g. readback's test-guard)
+      # is never auto-approved. The PermissionRequest payload carries no "a hook
+      # asked" field, so such hooks register `<tool><TAB><abs path>` lines in
+      # $CLAUDE_CONFIG_DIR/hook-asks/<sid>; `keep<TAB>` prefix = declined even
+      # under `/sc-autopilot full`. [ -s ] first: no cost when nothing registered.
+      # shortcut: file-level key, so later edits to the same file in that session also prompt; upgrade to a content key if it annoys
+      local _ha_f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hook-asks/${_md_sid//[^A-Za-z0-9_-]/}"
+      if [ -n "$_md_sid" ] && [ -n "$_ci_path" ] && [ -s "$_ha_f" ]; then
+        local _ha_p _ha_c _ha_l _ha_seg _ha_out="" _ha_oldifs="$IFS"
+        case "$_ci_path" in /*) _ha_p="$_ci_path" ;; *) _ha_p="${_md_cwd:-$PWD}/$_ci_path" ;; esac
+        # collapse . and .. segments (no fork; a `..` above root stays at root)
+        IFS=/; set -f
+        for _ha_seg in $_ha_p; do
+          case "$_ha_seg" in ""|.) ;; ..) _ha_out="${_ha_out%/*}" ;; *) _ha_out="$_ha_out/$_ha_seg" ;; esac
+        done
+        set +f; IFS="$_ha_oldifs"
+        _ha_p="$_ha_out"
+        # Oversize registry: do not read it (a huge file hangs every Write request);
+        # decline = the normal prompt. The wc fork happens only when a registry exists.
+        [ "$(wc -c 2>/dev/null < "$_ha_f" || echo 0)" -gt 65536 ] && return 1
+        _ha_c=$(<"$_ha_f"); _ha_c=${_ha_c//$'\r'/}
+        # Match the verbatim spelling AND the normalized absolute one.
+        for _ha_l in "$_ci_tool"$'\t'"$_ha_raw" "$_ci_tool"$'\t'"$_ha_p"; do
+          case $'\n'"$_ha_c"$'\n' in *$'\n'"keep"$'\t'"$_ha_l"$'\n'*) return 1 ;; esac
+          if [ -z "$_ap_full" ]; then
+            case $'\n'"$_ha_c"$'\n' in *$'\n'"$_ha_l"$'\n'*) return 1 ;; esac
+          fi
+        done
+      fi
       if [ -n "$_ci_path" ] && [ -z "$_ap_full" ]; then
         # Both critical-infra AND lockfile edits carry a mandatory PreToolUse "ask".
         # The in-project Write allow-list below returns 0 for any project path, and
@@ -299,6 +350,7 @@ smart_approve_verdict() {
   project_dir=$(printf '%s\n' "$input" | jq -r '.cwd // .workspace.current_dir // empty' 2>/dev/null || true)
   [ -z "$project_dir" ] && project_dir="$PWD"
   agent_id=$(printf '%s\n' "$input" | jq -r '.agent_id // empty' 2>/dev/null || true)
+  project_dir=${project_dir//$'\r'/}; agent_id=${agent_id//$'\r'/}   # Windows jq CRLF
 
   # Always-safe read-only tools
   case "$tool_name" in
@@ -308,6 +360,7 @@ smart_approve_verdict() {
   # Write/Edit inside the project directory
   if [ "$tool_name" = "Write" ] || [ "$tool_name" = "Edit" ] || [ "$tool_name" = "MultiEdit" ]; then
     file_path=$(printf '%s\n' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null || true)
+    file_path=${file_path//$'\r'/}
     . "${BASH_SOURCE[0]%/*}/lib-toolpath.sh"; sc_norm_path file_path
     if [ -n "$file_path" ] && [ -n "$project_dir" ]; then
       case "$file_path" in
@@ -323,7 +376,13 @@ smart_approve_verdict() {
         *"/../"*|*"/..") return 1 ;;
       esac
       case "$abs_path" in
-        "${project_dir}"/*) return 0 ;;
+        "${project_dir}"/*)
+          # INFERENCE, not a signal: in acceptEdits/auto an in-project edit is
+          # normally auto-allowed by the harness, so a PermissionRequest only
+          # arrives if something (a hook, a rule) asked. Do not override that ask.
+          # Not applied under bypassPermissions/plan.
+          case "$_md_pm" in acceptEdits|auto) return 1 ;; esac
+          return 0 ;;
       esac
     fi
     return 1
