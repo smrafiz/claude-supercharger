@@ -14,6 +14,9 @@
 # hook as a fast deterministic allow-list for known-safe shapes; let CC's LLM
 # classifier handle the fuzzy, intent-based decisions.
 #
+# Disable: SUPERCHARGER_SMART_APPROVE=0 (read in lib-smart-approve.sh; every call then
+# falls through to the normal prompt), or list `smart-approve` in .disabled-hooks.
+#
 # v2.7.32: the allow-list decision lives in lib-smart-approve.sh so that
 # notify-permission.sh can consult the SAME verdict and skip its desktop
 # notification for anything auto-approved here (no "permission needed" ping for
