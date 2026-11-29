@@ -7,6 +7,7 @@
 #
 # The verdict is memoized against the tree that produced it, so an unchanged
 # tree is not re-verified every turn (a PASS is skipped; a FAIL is re-emitted).
+# Disable: SUPERCHARGER_VERIFY=0 turns this hook off (a stop-verify entry in .disabled-hooks also does)
 # Disable the memo: SUPERCHARGER_VERIFY_MEMO=0
 # Budget for the verify script: SUPERCHARGER_VERIFY_BUDGET_S=<seconds> (default 10)
 
@@ -21,6 +22,14 @@ set -euo pipefail
 . "${BASH_SOURCE[0]%/*}/lib-paths.sh" 2>/dev/null || true
 : "${SUPERCHARGER_STATE:=${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}"
 : "${SUPERCHARGER_HOME:=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/supercharger}}"
+
+# Documented kill switch (see the "set SUPERCHARGER_VERIFY=0" message below); never read before.
+[ "${SUPERCHARGER_VERIFY:-1}" = "0" ] && exit 0
+# shellcheck source=hooks/lib-suppress.sh
+. "${BASH_SOURCE[0]%/*}/lib-suppress.sh"
+init_hook_suppress "$PWD"
+check_hook_disabled "stop-verify" && exit 0
+hook_profile_skip "stop-verify" && exit 0
 
 AUDIT_DIR="$SUPERCHARGER_STATE/audit"
 TODAY=$(date -u +"%Y-%m-%d")
