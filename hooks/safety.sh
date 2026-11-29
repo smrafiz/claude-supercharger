@@ -60,6 +60,18 @@ if [ -z "$COMMAND" ]; then
   exit 0
 fi
 
+# Size cap: past ~1 MB the scan cannot finish in time and a hung/overrun guard is a
+# fail-open, so an oversize command asks instead. ${#COMMAND} counts characters, not
+# bytes (close enough for a cap). Knob SUPERCHARGER_GUARD_MAX_CMD_BYTES: a positive
+# integer; empty, non-numeric or 0 means the 40960 default (never disabled by accident).
+_sf_cap="${SUPERCHARGER_GUARD_MAX_CMD_BYTES:-}"
+case "$_sf_cap" in ''|*[!0-9]*) _sf_cap=40960 ;; esac
+[ "$_sf_cap" -gt 0 ] 2>/dev/null || _sf_cap=40960
+if [ "${#COMMAND}" -gt "$_sf_cap" ]; then
+  sc_decision ask "this command is $(( (${#COMMAND} + 512) / 1024 )) KB, longer than the guard can check in time; it has NOT been checked." "split it up, write the content to a file with the editor tool, or confirm it is safe"
+  exit 0
+fi
+
 # --- Perf fast-path (v2.14.1) -------------------------------------------------
 # The most common agent Bash calls (ls, git status/log/diff, echo…) can't be
 # destructive OR read a sensitive file, so skip the full scan — ~40% faster on
