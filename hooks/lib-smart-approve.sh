@@ -6,6 +6,7 @@
 # is pinged for permissions they never actually have to act on). Keeping the
 # decision in one place means the two hooks can never drift out of sync.
 #
+# hook-asks registry covers Write/Edit/MultiEdit/NotebookEdit only; asks on Bash/WebFetch/MCP are NOT covered.
 # Disable: SUPERCHARGER_SMART_APPROVE=0 (verdict then always returns 1 = prompt as normal).
 # Usage: smart_approve_verdict "$_INPUT"  → returns 0 if auto-approvable, else 1.
 # Reads only stdin JSON fields; no side effects.
@@ -266,6 +267,7 @@ smart_approve_verdict() {
   case "$_ci_tool" in
     Write|Edit|MultiEdit|NotebookEdit)
       _ci_path=$(printf '%s\n' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null || true)
+      local _ha_raw="$_ci_path"   # as the payload spelled it: hooks register it verbatim
       . "${BASH_SOURCE[0]%/*}/lib-toolpath.sh"; sc_norm_path _ci_path
       # A call a THIRD-PARTY PreToolUse hook asked about (e.g. readback's test-guard)
       # is never auto-approved. The PermissionRequest payload carries no "a hook
@@ -284,12 +286,17 @@ smart_approve_verdict() {
         done
         set +f; IFS="$_ha_oldifs"
         _ha_p="$_ha_out"
+        # Oversize registry: do not read it (a huge file hangs every Write request);
+        # decline = the normal prompt. The wc fork happens only when a registry exists.
+        [ "$(wc -c < "$_ha_f" 2>/dev/null || echo 0)" -gt 65536 ] && return 1
         _ha_c=$(<"$_ha_f"); _ha_c=${_ha_c//$'\r'/}
-        _ha_l="$_ci_tool"$'\t'"$_ha_p"
-        case $'\n'"$_ha_c"$'\n' in *$'\n'"keep"$'\t'"$_ha_l"$'\n'*) return 1 ;; esac
-        if [ -z "$_ap_full" ]; then
-          case $'\n'"$_ha_c"$'\n' in *$'\n'"$_ha_l"$'\n'*) return 1 ;; esac
-        fi
+        # Match the verbatim spelling AND the normalized absolute one.
+        for _ha_l in "$_ci_tool"$'\t'"$_ha_raw" "$_ci_tool"$'\t'"$_ha_p"; do
+          case $'\n'"$_ha_c"$'\n' in *$'\n'"keep"$'\t'"$_ha_l"$'\n'*) return 1 ;; esac
+          if [ -z "$_ap_full" ]; then
+            case $'\n'"$_ha_c"$'\n' in *$'\n'"$_ha_l"$'\n'*) return 1 ;; esac
+          fi
+        done
       fi
       if [ -n "$_ci_path" ] && [ -z "$_ap_full" ]; then
         # Both critical-infra AND lockfile edits carry a mandatory PreToolUse "ask".

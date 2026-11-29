@@ -83,10 +83,37 @@ begin_test "8 CRLF registry still declines"
 clean; reg "Write${TAB}${P}\r\n"
 [ "$(verdict "$(payload S $P)")" = declined ] && pass || fail "CRLF line did not match"
 
-begin_test "9 relative and .. spellings normalize and match"
+begin_test "9 relative spelling normalizes and matches"
 clean; reg "Write${TAB}${P}\n"
-r1=$(verdict "$(payload S tests/a.test.js)"); r2=$(verdict "$(payload S /work/p/src/../tests/a.test.js)")
-{ [ "$r1" = declined ] && [ "$r2" = declined ]; } && pass || fail "relative=$r1 dotdot=$r2"
+[ "$(verdict "$(payload S tests/a.test.js)")" = declined ] && pass || fail "relative spelling approved"
+
+begin_test "9c control: a .. spelling is declined by the pre-existing traversal rule (not the registry)"
+clean
+[ "$(verdict "$(payload S /work/p/src/../tests/a.test.js)")" = declined ] && pass || fail "dotdot approved"
+
+begin_test "10 verbatim ./ spelling registered by the hook"
+clean; reg "Write${TAB}/work/p/./tests/a.test.js\n"
+[ "$(verdict "$(payload S /work/p/./tests/a.test.js)")" = declined ] && pass || fail "./ spelling approved"
+
+begin_test "11 verbatim // spelling registered by the hook"
+clean; reg "Write${TAB}/work/p//tests/a.test.js\n"
+[ "$(verdict "$(payload S /work/p//tests/a.test.js)")" = declined ] && pass || fail "// spelling approved"
+
+begin_test "12 verbatim ~ spelling, cwd under HOME"
+clean; reg "Write${TAB}~/p/tests/a.test.js\n"
+pl=$(python3 -c '
+import json,sys
+print(json.dumps({"session_id":"S","cwd":sys.argv[1]+"/p","tool_name":"Write","tool_input":{"file_path":"~/p/tests/a.test.js"}}))' "$H")
+[ "$(verdict "$pl")" = declined ] && pass || fail "~ spelling approved"
+
+begin_test "13 verbatim Windows drive spelling"
+clean; printf 'Write\tC:\\p\\a.test.js\n' > "$CC/hook-asks/S"
+[ "$(verdict "$(payload S 'C:\p\a.test.js')")" = declined ] && pass || fail "drive spelling approved"
+
+begin_test "14 oversize (70 KB) registry with no matching line -> declined quickly"
+clean; python3 -c 'print(("Write\t/x/y\n"*7000),end="")' > "$CC/hook-asks/S"
+t0=$(date +%s); r=$(verdict "$(payload S /work/p/other.js)"); t1=$(date +%s)
+{ [ "$r" = declined ] && [ $((t1 - t0)) -lt 3 ]; } && pass || fail "verdict=$r secs=$((t1 - t0))"
 
 rm -rf "$H" "$ST" "$CC"
 report
