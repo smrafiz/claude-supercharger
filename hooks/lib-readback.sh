@@ -52,7 +52,7 @@ sc_rb_is_gate() {
   local g w="" h
   # Wrapper form (caveman): `/abs/node /abs/x shrink -- GATE ...`; whole command only, no operators before ` -- `.
   case "$2" in
-    /*|\'/*|\"/*|[A-Za-z]:[/\\]*|\'[A-Za-z]:[/\\]*|\"[A-Za-z]:[/\\]*)
+    /*|\'/*|\"/*|[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ]:[/\\]*|\'[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ]:[/\\]*|\"[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ]:[/\\]*)
       case "${2%% -- *}" in *[\|\;\&\<\>]*) ;; *) case "$2" in *" -- "*) h="${2%% -- *}"; h="${h//\'/ }"; h="${h//\"/ }"; h="${h//\// }"
         case " $h " in *" shrink "*) w="${2#* -- }" ;; esac ;; esac ;; esac ;;
   esac

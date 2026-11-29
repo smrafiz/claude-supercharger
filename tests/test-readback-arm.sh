@@ -271,6 +271,12 @@ w="'/abs/node' '/abs/caveman' shrink -- make check"
 a="$(run "$P" PostToolUseFailure "$w" s21w)"; b="$(run "$P" PostToolUseFailure "$w" s21w)"
 [ -z "$n" ] && [ -z "$a" ] && [ "$b" = "$EXP2" ] && pass || fail "n=[$n] a=[$a] b=[$b]"
 
+begin_test "tab before shrink and non-ASCII drive letters (en_US.UTF-8) never count"
+P=$(mkproj s22 "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s22
+n=""; for c in "'/abs/node /abs/caveman"$'\t'"shrink -- make check" "'é:/n shrink -- make check" "'É:/n shrink -- make check"; do
+  n="$n$(LC_ALL=en_US.UTF-8 run "$P" PostToolUseFailure "$c" s22)$(LC_ALL=en_US.UTF-8 run "$P" PostToolUseFailure "$c" s22)"; done
+[ -z "$n" ] && pass || fail "n=[$n]"
+
 begin_test "syntax: bash -n lib-readback.sh and failure-tracker.sh"
 bash -n "$REPO_DIR/hooks/lib-readback.sh" && bash -n "$REPO_DIR/hooks/failure-tracker.sh" && pass || fail "syntax"
 

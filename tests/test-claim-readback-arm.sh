@@ -96,4 +96,8 @@ begin_test "readback: echo -- / piped grep -- do not count as a gate; windows sh
 begin_test "readback: odd-quote and non-ASCII drive forms do not count"
 [ "$(rc odd_q1 "$RBP")" = 2 ] && [ "$(rc odd_q2 "$RBP")" = 2 ] && [ "$(rc odd_u "$RBP")" = 2 ] && pass || fail "q1=$(rc odd_q1 "$RBP") q2=$(rc odd_q2 "$RBP") u=$(rc odd_u "$RBP")"
 
+mk tab_wrap 'ed("src/a.py") + asst(cmd="\x27/abs/node /abs/caveman\tshrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+begin_test "readback: a tab before shrink is not the word (matches the shell matcher)"
+[ "$(rc tab_wrap "$RBP")" = 2 ] && pass || fail "rc=$(rc tab_wrap "$RBP")"
+
 report

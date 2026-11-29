@@ -157,7 +157,7 @@ def is_gate(cmd):
     w = ""
     if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or re.match(r"[\x27\x22]?[A-Za-z]:[/\\]", cmd):
         head, sep, tail = cmd.partition(" -- ")
-        if sep and not any(c in head for c in "|;&<>") and "shrink" in head.replace("'", " ").replace('"', " ").replace("/", " ").split():
+        if sep and not any(c in head for c in "|;&<>") and "shrink" in head.replace("'", " ").replace('"', " ").replace("/", " ").split(" "):
             w = tail
     return any((w != "" and (w == g or w.startswith(g + " "))) or cmd == g or cmd.startswith(g + " ") or cmd.endswith("&& " + g)
                or ("&& " + g + " ") in cmd or cmd.endswith("; " + g) or ("; " + g + " ") in cmd
