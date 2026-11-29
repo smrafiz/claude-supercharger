@@ -51,6 +51,14 @@ import time
 # path of a security hook, and a broken state directory must never turn an
 # overrun into a crash. One short O_APPEND line is atomic enough at this size.
 _sc_emitted = threading.Event()
+_sc_lock = threading.Lock()
+
+
+def _sc_write(text):
+    """Write straight to fd 1, bypassing the buffered writer, looping on a short write."""
+    data = (text + "\n").encode("utf-8", "replace")
+    while data:
+        data = data[os.write(1, data):]
 
 
 def _say(msg):
@@ -58,28 +66,35 @@ def _say(msg):
 
     The watchdog runs on another thread and cannot see whether the main thread
     already answered. Without this flag the overrun counter recorded a miss on a
-    run that HAD produced its verdict — measured while writing it: 0 of 20 runs
-    silent, 1 overrun recorded. A counter that over-reports is the crying-wolf
-    failure, so the flag is set before the write and the watchdog skips a run
-    that already spoke.
+    run that HAD produced its verdict, and a count that over-reports is the
+    crying-wolf failure.
 
-    It does not close the race completely, and the measurement says so rather
-    than the other way round. Forcing overruns with an absurd budget: at 1ms,
-    2 of 40 scans killed against 4 recorded; at 0.2ms, 16 killed against 17.
-    So it still over-reports by one or two in forty when the timer fires inside
-    the emit path. That residue is only reachable at budgets three orders of
-    magnitude below the 500ms default — at the real budget this file records
-    nothing at all unless a scan genuinely died (verified at 0.5s, 20ms and 5ms:
-    0 killed, 0 recorded). Read the count as "the deep scan was cut short at
-    least this many times", never as an exact tally.
+    2026-11-29, a worse race on the same path: print() into a pipe sits in a
+    buffer until exit. A timer firing between the flag and that flush took
+    os._exit(0) and discarded the verdict (empty output, so safety.sh allowed a
+    credential read), and a timer writing to sys.stdout while the main thread held
+    the buffered-writer lock at shutdown aborted Python ("_enter_buffered_busy",
+    rc -6, also read as allow). Measured at 0.02-0.05s budgets, 8 parallel runs:
+    about 1.5% of runs. Now the verdict goes out with one os.write under a lock the
+    watchdog also takes, so it is either fully written before the watchdog looks or
+    the watchdog writes the sentinel instead; neither touches sys.stdout.
     """
-    _sc_emitted.set()
-    print(msg)
+    with _sc_lock:
+        _sc_emitted.set()
+        try:
+            _sc_write(msg)
+        except OSError:
+            os._exit(1)  # a lost verdict must not read as a clean scan: rc != 0 asks in safety.sh
 
 
 def _sc_note_overrun():
-    if _sc_emitted.is_set():
-        os._exit(0)
+    with _sc_lock:
+        if _sc_emitted.is_set():
+            return  # the verdict is already on fd 1; the main thread is exiting normally
+        _sc_note_overrun_locked()
+
+
+def _sc_note_overrun_locked():
     try:
         _root = os.environ.get("SUPERCHARGER_STATE") or os.path.expanduser(
             "~/.claude/supercharger"
@@ -99,8 +114,7 @@ def _sc_note_overrun():
     # Tell safety.sh the scan was cut short, so a killed scan is not read as a clean
     # one. It decides what that means: on a credential path it asks.
     try:
-        sys.stdout.write(_SC_OVERRUN + "\n")
-        sys.stdout.flush()
+        _sc_write(_SC_OVERRUN)
     except Exception:
         pass
     os._exit(0)
@@ -109,7 +123,7 @@ def _sc_note_overrun():
 _SC_OVERRUN = "__SC_DETECT_OVERRUN__"
 
 
-_BUDGET_S = float(os.environ.get("SUPERCHARGER_DETECT_BUDGET_S", "0.5"))
+_BUDGET_S = float(os.environ.get("SUPERCHARGER_DETECT_BUDGET_S", "2"))
 if _BUDGET_S > 0:
     _wd = threading.Timer(_BUDGET_S, _sc_note_overrun)
     _wd.daemon = True

@@ -581,7 +581,7 @@ each (heredoc bodies suddenly scanned, `$( … )` and BSD `sed -i ''` misread, j
    deny them, which changes whether the flip matters.
 
 Traps met doing this:
-- `safety-detect.py` has a 0.5 s watchdog (`SUPERCHARGER_DETECT_BUDGET_S`) that
+- `safety-detect.py` has a 2 s watchdog (0.5 s before 2026-11-29) (`SUPERCHARGER_DETECT_BUDGET_S`) that
   `os._exit()`s silently; set it to `0` for a replay or it dies with no output.
 - Calling the one changed function in-process beats 2 subprocesses × 40k inputs.
 - Python block-buffers stdout into a pipe: run with `-u` or you see nothing for an hour.
