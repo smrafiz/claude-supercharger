@@ -6,6 +6,10 @@
 # subagent_type's definition (~/.claude/agents/<name>.md or <cwd>/.claude/agents/)
 # is checked: a `model:` line in its first 30 lines that names Fable is denied too.
 # Fails open on unparseable input: there is nothing to match.
+# Known gaps (not closed): plugin agents (plug:name), subdirectories of agents/,
+# project agents when cwd is below the project root, `model: inherit` while the session
+# itself runs Fable, the CLAUDE_CODE_SUBAGENT_MODEL env override, `--agents` JSON, and
+# Unicode lookalikes (fullwidth letters are not normalised).
 # Disable: SUPERCHARGER_FABLE_GUARD=0
 set -uo pipefail
 HOOKS_DIR="${BASH_SOURCE[0]%/*}"
@@ -17,34 +21,51 @@ check_hook_disabled "fable-agent-guard" 2>/dev/null && exit 0
 . "$HOOKS_DIR/lib-stdin.sh"; sc_read_input _INPUT
 . "$HOOKS_DIR/lib-deny.sh" 2>/dev/null || exit 0
 
-# One jq fork; a non-object tool_input or bad JSON makes jq fail -> allow.
-_F=$(printf '%s' "$_INPUT" | jq -r '[.tool_name // "", (.tool_input.subagent_type // "" | tostring), .cwd // "", (.tool_input.model // "" | tostring)] | join("|")' 2>/dev/null) || exit 0
-# model is last so a "|" inside it stays in it.
-IFS='|' read -r _TOOL _AGENT _CWD _MODEL <<<"$_F" || true
-case "$_TOOL" in Agent|Task) ;; *) exit 0 ;; esac
+# One jq fork. The model verdict is computed INSIDE jq (punctuation and newlines
+# stripped before matching) so no field can split the output and hide the model.
+# Output is exactly 3 single-line fields: verdict, charset-filtered subagent_type, cwd.
+_F=$(printf '%s' "$_INPUT" | jq -r '
+  (.tool_input.model // "" | tostring) as $m
+  | (if (.tool_name | IN("Agent","Task")) | not then "SKIP"
+     elif $m == "" then "NOMODEL"
+     elif ($m | ascii_downcase | gsub("[^a-z0-9]"; "") | contains("fable")) then "DENY"
+     else "ALLOW" end),
+    (.tool_input.subagent_type // "" | tostring | gsub("[^A-Za-z0-9_-]"; "")),
+    (.cwd // "" | tostring | gsub("[\r\n]"; " "))' 2>/dev/null) || exit 0
+{ read -r _V; read -r _AGENT; read -r _CWD; } <<<"$_F" || true
 
 _deny() {
   sc_deny "Fable models are blocked in this setup: the user must ask for Fable in that request."
 }
 _is_fable() { case "$1" in *[Ff][Aa][Bb][Ll][Ee]*) return 0 ;; esac; return 1; }
 
-if [ -n "$_MODEL" ]; then
-  _is_fable "$_MODEL" && _deny
-  exit 0
-fi
+case "$_V" in DENY) _deny ;; NOMODEL) ;; *) exit 0 ;; esac
+[ -n "$_AGENT" ] || exit 0
 
-# No explicit model: the agent definition's frontmatter decides. Names are
-# restricted to a safe charset so the value can never form a path.
-case "$_AGENT" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
-for _d in "${HOME:-}/.claude/agents" "${_CWD:-.}/.claude/agents"; do
-  _f="$_d/$_AGENT.md"
-  [ -f "$_f" ] || continue
-  _n=0
-  while [ "$_n" -lt 30 ] && IFS= read -r _line; do
-    _n=$((_n + 1))
-    case "$_line" in
-      model:*) _is_fable "$_line" && _deny ;;
+# No explicit model: the agent definition's frontmatter decides. An agent is named by
+# its frontmatter name: (file name when absent), so match either.
+# _fm <file>: sets _FN (name:) and _FM (model:), top-level keys only, up to the closing ---.
+_fm() {
+  local n=0 line seen=0
+  _FN=""; _FM=""
+  while [ "$n" -lt 200 ] && IFS= read -r line; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    case "$line" in
+      ---*) seen=$((seen + 1)); [ "$seen" -ge 2 ] && return 0 ;;
+      name:*) _FN="${line#name:}"; _FN="${_FN%% #*}"; _FN="${_FN//[\"\' ]/}" ;;
+      model:*) _FM="${line#model:}"; _FM="${_FM%% #*}" ;;
     esac
-  done < "$_f"
+  done < "$1"
+}
+for _d in "${HOME:-}/.claude/agents" "${_CWD:-.}/.claude/agents"; do
+  for _f in "$_d"/*.md; do
+    [ -f "$_f" ] || continue
+    _b="${_f##*/}"; _b="${_b%.md}"
+    _fm "$_f"
+    if [ "$_b" = "$_AGENT" ] || [ "$_FN" = "$_AGENT" ]; then
+      _is_fable "$_FM" && _deny
+    fi
+  done
 done
 exit 0

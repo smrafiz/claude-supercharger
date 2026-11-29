@@ -61,6 +61,29 @@ _expect_allow "agent definition with model: sonnet" '{"tool_name":"Agent","tool_
 _expect_allow "explicit sonnet overrides a fable definition" '{"tool_name":"Agent","tool_input":{"subagent_type":"fab","model":"sonnet"}}' "HOME=$HOME"
 _expect_allow "path-shaped subagent_type is never opened" '{"tool_name":"Agent","tool_input":{"subagent_type":"../x/fab"}}' "HOME=$HOME"
 
+# R1 bypasses: a newline in any field must not hide the model.
+_expect_deny_raw() {  # $1 = label, $2 = stdin json
+  begin_test "deny: $1"
+  _run "$2"
+  [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -q '"permissionDecision":"deny"' && pass || fail "rc=$RC out=$OUT"
+}
+_expect_deny_raw "newline in subagent_type" '{"tool_name":"Agent","cwd":"/x","tool_input":{"subagent_type":"x\ny","model":"fable"}}'
+_expect_deny_raw "newline in cwd" '{"tool_name":"Agent","cwd":"/x\ny","tool_input":{"model":"fable"}}'
+_expect_deny_raw "newline inside model" '{"tool_name":"Agent","tool_input":{"model":"opus\nfable"}}'
+_expect_deny_raw "leading newline in model" '{"tool_name":"Agent","tool_input":{"model":"\nfable"}}'
+_expect_deny_raw "punctuation inside the word" '{"tool_name":"Agent","tool_input":{"model":"fa-ble"}}'
+
+# Definitions: named by frontmatter name:, long frontmatter, trailing comment.
+printf -- '---\nname: fabler\nmodel: fable\n---\nbody\n' > "$HOME/.claude/agents/renamed.md"
+{ printf -- '---\nname: longfm\n'; for _i in $(seq 1 30); do printf 'tools: t%s\n' "$_i"; done; printf -- 'model: fable\n---\n'; } > "$HOME/.claude/agents/longfm.md"
+printf -- '---\nname: cmt\nmodel: sonnet # not fable\n---\n' > "$HOME/.claude/agents/cmt.md"
+printf -- '---\nname: ind\nmeta:\n  model: fable\n---\n' > "$HOME/.claude/agents/ind.md"
+_expect_deny_raw "definition named by frontmatter name: not file name" '{"tool_name":"Agent","tool_input":{"subagent_type":"fabler"}}'
+_expect_deny_raw "model: fable after 30 frontmatter lines" '{"tool_name":"Agent","tool_input":{"subagent_type":"longfm"}}'
+_expect_allow "model: sonnet with a trailing comment naming fable" '{"tool_name":"Agent","tool_input":{"subagent_type":"cmt"}}'
+_expect_allow "indented model: fable is not top-level" '{"tool_name":"Agent","tool_input":{"subagent_type":"ind"}}'
+_expect_allow "explicit opus with a fable definition" '{"tool_name":"Agent","tool_input":{"subagent_type":"fab","model":"opus"}}'
+
 begin_test "registered in lib/hooks.sh and hooks/hooks.json"
 python3 - "$REPO_DIR" <<'PY' && pass || fail "not registered"
 import json,re,sys,pathlib
