@@ -30,6 +30,7 @@ case "$_INPUT" in
   *) exit 0 ;;
 esac
 
+[ -r "${BASH_SOURCE[0]%/*}/memory-write-guard-detect.py" ] || { sc_decision ask "the memory-write detector file is missing, so this write was NOT checked." "reinstall Supercharger"; exit 0; }
 RESULT=$(python3 "${BASH_SOURCE[0]%/*}/memory-write-guard-detect.py" <<<"$_INPUT" 2>/dev/null
 ) || RESULT=""
 # ^ 2.21.1: fail open, never phantom-deny (2.17.3 class). 2>/dev/null hides

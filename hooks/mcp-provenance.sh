@@ -29,6 +29,7 @@ if command -v sc_read_input_warn >/dev/null 2>&1; then
   sc_read_input_warn _INPUT "mcp-provenance"
 fi
 
+[ -r "${BASH_SOURCE[0]%/*}/mcp-provenance-detect.py" ] || { echo "[Supercharger] mcp-provenance: detector file missing, output NOT scanned (reinstall)" >&2; exit 0; }
 RESULT=$(python3 "${BASH_SOURCE[0]%/*}/mcp-provenance-detect.py" <<<"$_INPUT" 2>/dev/null
 )
 

@@ -102,6 +102,12 @@ if [ "$SHELL_PAYLOAD" != "-" ] && [ -f "$HOOKS_DIR/safety.sh" ]; then
     printf '%s\n' "$SAFE_OUT"
     exit 2
   fi
+  # an ASK from safety.sh (e.g. the oversize-command cap, rc 0) is relayed too, never dropped
+  case "$SAFE_OUT" in *'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*)
+    echo "[Supercharger] notebook-exec-guard: ASK on shell in notebook cell" >&2
+    printf '%s\n' "$SAFE_OUT"
+    SC_ASK_KEEP=1 sc_mark_guard_ask
+    exit 0 ;; esac
 fi
 
 # 2. Package install in a cell → ask (safety.sh does not treat installs as

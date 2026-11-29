@@ -71,25 +71,47 @@ G="$HOOKS_DIR/safety.sh"
 mk cmdok 1048576 "$T/g-1m.json"
 begin_test "safety.sh: a 1 MB command asks within 10 s"
 got=$(verdict "$G" "$T/g-1m.json" 10); [ "${got#*|}" = ask ] && pass || fail "got $got"
-mk cmdok 41000 "$T/g-41k.json"
-begin_test "safety.sh: a 41000-character command asks"
-got=$(verdict "$G" "$T/g-41k.json" 20); [ "${got#*|}" = ask ] && pass || fail "got $got"
-mk cmd 40960 "$T/g-edge.json"
-begin_test "safety.sh: rm -rf ~/ padded to exactly the 40960 cap still denies"
+mk cmdok 140000 "$T/g-140k.json"
+begin_test "safety.sh: a 140000-character command asks"
+got=$(verdict "$G" "$T/g-140k.json" 20); [ "${got#*|}" = ask ] && pass || fail "got $got"
+# MUST (R1): the oversize ask must be a KEEP ask, or `/sc-autopilot full` approves an unchecked command
+mk cmd 140000 "$T/g-140k-rm.json"
+begin_test "safety.sh: the oversize ask is recorded in .guard-asks-keep (autopilot full never approves it)"
+mkdir -p "$T/ks/scope"; SUPERCHARGER_STATE="$T/ks" verdict "$G" "$T/g-140k-rm.json" 20 >/dev/null
+[ -s "$T/ks/scope/.guard-asks-keep" ] && [ -s "$T/ks/scope/.guard-asks" ] && pass || fail "keep file missing or empty"
+# MUST (R1): a notebook cell's shell goes through safety.sh; its ask must not be dropped
+python3 - "$T/nb.json" <<'PY'
+import json, sys
+open(sys.argv[1], "w").write(json.dumps({"tool_name": "NotebookEdit", "cwd": "/x", "tool_input": {"notebook_path": "/x/n.ipynb", "new_source": "%%bash\nrm -rf ~/\n# " + "x" * 140000}}))
+PY
+begin_test "notebook-exec-guard: a notebook cell with oversize shell asks or denies, never silent allow"
+got=$(verdict "$HOOKS_DIR/notebook-exec-guard.sh" "$T/nb.json" 40)
+case "${got#*|}" in ask|deny) pass ;; *) fail "got $got" ;; esac
+# SHOULD (R1): a missing detector file must not read as a clean scan
+mkdir -p "$T/h"; cp -R "$HOOKS_DIR"/. "$T/h/"; rm -f "$T/h/memory-write-guard-detect.py" "$T/h/mcp-provenance-detect.py"
+begin_test "memory-write-guard: a missing detector file asks (does not allow silently)"
+got=$(verdict "$T/h/memory-write-guard.sh" "$T/p-mem-2000.json" 20); [ "${got#*|}" = ask ] && pass || fail "got $got"
+begin_test "mcp-provenance: a missing detector file warns on stderr and exits 0"
+E=$(bash "$T/h/mcp-provenance.sh" < "$T/p-prov-2000.json" 2>&1 >/dev/null); rc=$?
+case "$E" in *"detector file missing"*) [ "$rc" = 0 ] && pass || fail "rc=$rc" ;; *) fail "no warning: $E" ;; esac
+mk cmd 131072 "$T/g-edge.json"
+begin_test "safety.sh: rm -rf ~/ padded to exactly the 131072 cap still denies"
 got=$(verdict "$G" "$T/g-edge.json" 20); [ "${got%%|*}" = 2 ] || [ "${got#*|}" = deny ] && pass || fail "got $got"
 mk cmdok 2000 "$T/g-2k.json"
 begin_test "safety.sh: SUPERCHARGER_GUARD_MAX_CMD_BYTES=1000 and a 2000-character command asks"
 got=$(SUPERCHARGER_GUARD_MAX_CMD_BYTES=1000 verdict "$G" "$T/g-2k.json" 20); [ "${got#*|}" = ask ] && pass || fail "got $got"
 for bad in abc 0 ""; do
-  begin_test "safety.sh: override '$bad' falls back to the 40960 default (2000-character command allows)"
+  begin_test "safety.sh: override '$bad' falls back to the 131072 default (2000-character command allows)"
   got=$(SUPERCHARGER_GUARD_MAX_CMD_BYTES="$bad" verdict "$G" "$T/g-2k.json" 20); [ "$got" = "0|none" ] && pass || fail "got $got"
 done
 
 # --- (b) lint: no env-var payload for python outside the allowlist ----------------------------------
 # Generated from the grep on 2026-11-29 minus the 4 converted hooks. Shrink it, never grow it.
-ALLOW="agent-poisoning-scanner.sh ansi-escape-guard.sh audit-trail.sh budget-cap.sh cache-health.sh code-security-scanner.sh confidence-gate.sh config-scan.sh cron-discovery.sh cron-guard.sh designsync-upload-guard.sh destructive-prompt-scanner.sh editor-config-guard.sh elicitation-discovery.sh elicitation-guard.sh generated-file-guard.sh git-config-exec-guard.sh install-script-guard.sh install-surface-gate.sh mcp-output-truncator.sh notebook-exec-guard.sh package-source-guard.sh peer-message-scanner.sh permission-denied-advisor.sh phantom-import-guard.sh post-compact-inject.sh post-write-advisor.sh prompt-validator.sh pth-persistence-guard.sh rate-limit-advisor.sh remote-trigger-guard.sh sendmessage-guard.sh session-checkpoint.sh session-complete.sh shell-escape-advisor.sh skill-integrity-guard.sh skill-poisoning-scanner.sh statusline.sh stop-failure.sh subagent-circuit-breaker.sh subagent-cost.sh subagent-discovery.sh workflow-guard.sh workflow-pwn-guard.sh"
+ALLOW="agent-poisoning-scanner.sh ansi-escape-guard.sh audit-trail.sh budget-cap.sh cache-health.sh code-security-scanner.sh confidence-gate.sh config-scan.sh cron-discovery.sh cron-guard.sh designsync-upload-guard.sh destructive-prompt-scanner.sh editor-config-guard.sh elicitation-discovery.sh elicitation-guard.sh generated-file-guard.sh git-config-exec-guard.sh install-script-guard.sh install-surface-gate.sh mcp-output-truncator.sh notebook-exec-guard.sh package-source-guard.sh peer-message-scanner.sh permission-denied-advisor.sh phantom-import-guard.sh post-compact-inject.sh post-write-advisor.sh prompt-validator.sh pth-persistence-guard.sh rate-limit-advisor.sh remote-trigger-guard.sh sendmessage-guard.sh session-checkpoint.sh session-complete.sh shell-escape-advisor.sh skill-integrity-guard.sh skill-poisoning-scanner.sh statusline.sh stop-failure.sh subagent-circuit-breaker.sh subagent-cost.sh subagent-discovery.sh workflow-guard.sh workflow-pwn-guard.sh bash-output-compactor.sh display-secret-redactor.sh env-file-guard.sh package-credibility-guard.sh safety.sh trace-compactor.sh"
 # users <dir> -> hook basenames that still hand $_INPUT to a process through an env assignment
-users() { (cd "$1" && grep -lE '[A-Z_]*INPUT="\$_INPUT"' ./*.sh 2>/dev/null | sed 's|^\./||'); }
+# env-assignment forms that hand the payload to a process (INPUT, TEXT, OUTPUT, CMD)
+PAT='[A-Z_]*INPUT="\$_INPUT"|(TEXT|OUTPUT)="\$(TEXT|OUTPUT)"|CMD="\$COMMAND"'
+users() { (cd "$1" && grep -lE "$PAT" ./*.sh 2>/dev/null | sed 's|^\./||'); }
 not_allowed() { # <dir> -> offenders outside ALLOW
   local f
   for f in $(users "$1"); do case " $ALLOW " in *" $f "*) ;; *) echo "$f" ;; esac; done
@@ -100,7 +122,7 @@ begin_test "lint: the 4 converted hooks are clean"
 O=$(users "$HOOKS_DIR" | grep -E '^(prompt-injection-scanner|bash-injection-scanner|mcp-provenance|memory-write-guard)\.sh$'); [ -z "$O" ] && pass || fail "still env payload: $O"
 begin_test "lint: every allowlist entry still uses the pattern (shrink the list when a hook is converted)"
 U=$(users "$HOOKS_DIR"); STALE=""
-for f in $ALLOW; do case "$U" in *"$f"*) ;; *) STALE="$STALE $f" ;; esac; done
+for f in $ALLOW; do printf '%s\n' "$U" | grep -qxF "$f" || STALE="$STALE $f"; done
 [ -z "$STALE" ] && pass || fail "stale entries:$STALE"
 begin_test "lint catches a new hook that uses the pattern (scratch copy)"
 mkdir -p "$T/scratch"

@@ -61,6 +61,7 @@ if ! LC_ALL=C grep -qiE 'approved|authori[sz]ed|confirmed|consented to|granted p
   esac
 fi
 
+[ -r "${BASH_SOURCE[0]%/*}/bash-injection-scanner-detect.py" ] || { echo "[Supercharger] bash-injection-scanner: detector file missing, output NOT scanned (reinstall)" >&2; exit 0; }
 RESULT=$(python3 "${BASH_SOURCE[0]%/*}/bash-injection-scanner-detect.py" <<<"$_INPUT" 2>/dev/null
 )
 

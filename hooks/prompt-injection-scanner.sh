@@ -28,6 +28,7 @@ fi
 # v2.6.37: one python3 fork replaces 3 (TOOL_NAME parse + OUTPUT parse +
 # pattern matching). Now: stdin parse, matcher gate, regex panel, JSON wrap —
 # all in one fork. ~80ms → ~40ms.
+[ -r "${BASH_SOURCE[0]%/*}/prompt-injection-scanner-detect.py" ] || { echo "[Supercharger] prompt-injection-scanner: detector file missing, output NOT scanned (reinstall)" >&2; exit 0; }
 RESULT=$(SC_HOOKS_DIR="${BASH_SOURCE[0]%/*}" python3 "${BASH_SOURCE[0]%/*}/prompt-injection-scanner-detect.py" <<<"$_INPUT" 2>/dev/null
 )
 
