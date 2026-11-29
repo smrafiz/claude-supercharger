@@ -4,16 +4,20 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-11-27, session `5623ea04` ("Supercharger"); machine `/Users/srafiz` (per-machine).*
+*Verified 2026-11-29, session `03f9c8` ("Claude SC"); machine `/Users/radiustheme` (per-machine).*
 
-- **Released: v4.4.9** (latest tag). Master `6064cc01` (= #377 on top of #376). Master CI on `a74be28c` read: green. #377's branch CI green on Windows (run 45954965831), macOS, Ubuntu. Unreleased and on hold (user): #366, #368, #370-#377. No open PRs.
-- **Open work with steps:** `docs/PENDING-2026-11-26.md` (covers-file 2.3 done by #376; claim-gate nits and `TERMINATED_RE` done by #377). Next: user's #373 live probe; `stop-verify` trust gate (3 decisions); batch-editor PR; input-size fail-open; claim-gate readback arm (needs the user's block-once decision, rebase on #370).
-- **Readback peer:** told #376 merged + CRLF fix `c3edd713`, and answered its installer-hooks questions. NOT told #377. It keeps its settings-grep fallback until release.
-- **GUI research (nothing built):** a Claude Code mod (pane + band) can read `~/.claude/supercharger/*` via `$.fs` and run the toggle tools via `$.process.run`. UNKNOWN whether `$.process.run` passes the PreToolUse guards. Plan if wanted: read-only pane first, outside the repo in `~/.claude/dev-mods/`. Detail in the brief.
-- **Local branches (per-machine, none on origin, merged-or-abandoned UNKNOWN):** `docs/2026-11-17-brief`, `feat/approval-codes`, `feat/disk-watch`, `feat/office-read`, `fix/memokit-delta`, `fix/quoted-pipe-fp`, each 1-4 commits ahead of master.
-- Rules from earlier briefs (Sonnet builds / Opus reviews, no worktrees, merge on the user's word) were not re-verified this session.
+- **Released: v4.4.9** (latest tag). Master `2840e055` (#379), CI green on it and on `f7f80542` (#378). Unreleased and on hold (user): #366, #368, #370-#379. No open PRs.
+- **Readback integration is built:** #373 failure-tracker, #376 covers file (`hooks/lib-readback-covers.sh`, lists test-integrity-guard, test-mask-guard, claim-evidence-gate, failure-tracker when registered and enabled), #378 claim-gate readback arm (block once) and per-hook strip/restore so `#readback` hooks survive, #379 Stop `last_assistant_message` judged and `SUPERCHARGER_CLAIM_READBACK_ARM=0`. Docs: `docs/HOOKS.md` "Alongside readback". Readback peer told of #376-#379 on 2026-11-29 (no reply seen); it keeps its settings-grep fallback until release.
+- **Still open** (`docs/PENDING-2026-11-26.md`): user's #373 live probe (interrupted call double-count; async context); `stop-verify` trust gate (3 decisions, HIGH); batch-editor haiku to sonnet PR; input-size fail-open. Release is on hold.
+- **GUI research (nothing built):** a Claude Code mod pane can read `~/.claude/supercharger/*` via `$.fs`; UNKNOWN whether `$.process.run` passes the PreToolUse guards. Detail in the 5623ea04 brief.
+- **Branches:** `origin/wip/download-ledger` still exists, keep-or-delete undecided. Local branches are per-machine: only `master` here.
+- Rules from earlier briefs (Sonnet builds / Opus reviews, no worktrees, merge on the user's word) not re-verified this session.
 
 ### Log
+#### 2026-11-29 — 03f9c8
+Status, memory and readback-compatibility check: #378 and #379 (other sessions) completed the readback integration; carry file refreshed, stale memory note fixed, Readback peer told of #376-#379, merged local docs branch deleted. Nothing built.
+Detail: `.claude/handoff-5623ea04-b8ad-4148-977a-0f0a1aac8ffc.md` (no new brief)
+
 #### 2026-11-27 (deep) — 5623ea04
 Built and merged the readback covers-file writer (#376) with the CRLF `.disabled-hooks` fix it exposed on Windows CI, then #377 (`TERMINATED_RE` `\\b` raw-string bug, two readback nits). Full suite 9094/0. Researched a GUI for Supercharger (mod pane feasible, nothing built). Memory: eighth Windows trap, plus the vacuous-test lesson.
 Detail: `.claude/handoff-5623ea04-b8ad-4148-977a-0f0a1aac8ffc.md`
