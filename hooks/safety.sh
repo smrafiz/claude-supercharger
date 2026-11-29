@@ -2061,12 +2061,16 @@ if [ "$_NEED_PY" = "true" ] && command -v python3 >/dev/null 2>&1; then
   # thread watchdog with the same budget (2s since 2026-11-29, 0.5s before; v2.27.7, SUPERCHARGER_DETECT_BUDGET_S).
   # Residual gap, stated rather than hidden: the watchdog arms after the imports,
   # so a hang during interpreter startup is no longer bounded here. That case was
-  # only ever covered on Linux, and the `|| PY_REASON=""` below still fails open.
+  # only ever covered on Linux, and a hang there is still not bounded.
   # `|| PY_REASON=""` (2.17.3): the deep scanner is defense-in-depth ON TOP of the
   # regex checks already run above. If it exits non-zero for ANY reason — missing
   # file (python exits 2), crash, or the watchdog timeout — `set -e` would otherwise
   # kill this hook with empty stderr, which CC renders as a phantom
-  # "hook error: No stderr output" deny. Fail OPEN to the regex verdict instead.
+  # "hook error: No stderr output" deny. Since 2026-11-29 the exit status is kept (`_py_rc`):
+  # a non-zero exit is treated as an overrun and its stdout is DISCARDED (a crash can print
+  # junk, a Windows Store alias or a traceback, and junk must not become a deny). The
+  # sentinel branch below asks for a credential path, a DNS substitution or a paste-host
+  # upload; every other command still falls open to the regex verdict above.
   # fp-batch-2: CMD_CODE = CMD minus interpreter-heredoc prose, for the reader rule
   # (docs text saying `sudo nano /etc/x.env` in a python heredoc). One extra fork,
   # only when a heredoc is present.
@@ -2076,8 +2080,8 @@ if [ "$_NEED_PY" = "true" ] && command -v python3 >/dev/null 2>&1; then
   PY_REASON=$(printf '%s\0%s\0%s' "$COMMAND" "$CMD" "$_CMD_CODE" | CWD="${PROJECT_DIR:-}" DL_LEDGER="$_DL_LEDGER" CMD_RAW_STDIN=1 DISABLED_CATS="$_DISABLED_CATS" python3 "${BASH_SOURCE[0]%/*}/safety-detect.py" 2>/dev/null) || _py_rc=$?
   # 2026-11-29: a non-zero exit (killed, OOM, abort, fork failure) used to be `|| PY_REASON=""`,
   # i.e. a clean scan. A detector that died with no verdict is an overrun: same ASK branches.
-  # An exit that did print a verdict (the abort-after-print race) keeps its verdict.
-  if [ "${_py_rc:-0}" -ne 0 ] && [ -z "$PY_REASON" ]; then PY_REASON="__SC_DETECT_OVERRUN__"; fi
+  # The verdict has no fixed shape to validate, and the abort-after-print race is closed in the detector.
+  if [ "${_py_rc:-0}" -ne 0 ]; then PY_REASON="__SC_DETECT_OVERRUN__"; fi
   # The deep scan ran out of time (the detector says so instead of exiting silently).
   # Everywhere else that fails open to the regex verdict above: failing closed showed
   # users phantom "hook error" denies under load. A credential path is different:

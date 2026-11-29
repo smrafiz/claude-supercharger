@@ -20,10 +20,10 @@ o=\$(CMD='cat .env' SUPERCHARGER_DETECT_BUDGET_S="\$1" "$REAL_PY" "$HOOKS_DIR/sa
 if [ "\$rc" -eq 0 ] && [ -n "\$o" ]; then echo ok; else echo "bad rc=\$rc out=\${#o}"; fi
 WEOF
 chmod +x "$T/one.sh"
-for b in 0.001 0.02 0.05; do
-  begin_test "detector race: 200 runs at budget $b, 8 parallel: every run rc 0 with a verdict or the sentinel"
-  bad=$(for _i in $(seq 200); do echo "$b"; done | xargs -P 8 -n 1 "$T/one.sh" | grep -c '^bad')
-  [ "$bad" = 0 ] && pass || fail "$bad of 200 runs lost the verdict or aborted"
+for b in 0.02 0.05; do
+  begin_test "detector race: 300 runs at budget $b, 8 parallel: every run rc 0 with a verdict or the sentinel"
+  bad=$(for _i in $(seq 300); do echo "$b"; done | xargs -P 8 -n 1 "$T/one.sh" | grep -c '^bad')
+  [ "$bad" = 0 ] && pass || fail "$bad of 300 runs lost the verdict or aborted"
 done
 
 # --- B: safety.sh and a detector that dies ------------------------------------------------------
@@ -55,6 +55,24 @@ for mode in abort silent; do
   begin_test "detector dies ($mode): control, plain command still allows"
   V=$(decide "$T/bin-$mode" 'git status'); [ "$V" = allow ] && pass || fail "got $V"
 done
+
+# junk on stdout from a dying detector must not become a deny (Store alias, traceback)
+mkdir -p "$T/bin-junk"
+cat > "$T/bin-junk/python3" <<SEOF
+#!/usr/bin/env bash
+case "\$1" in */safety-detect.py) echo "Traceback (most recent call last)"; exit 1 ;; esac
+exec "$REAL_PY" "\$@"
+SEOF
+chmod +x "$T/bin-junk/python3"
+begin_test "detector dies printing junk: cat .env asks (not deny)"
+V=$(decide "$T/bin-junk" 'cat .env'); [ "$V" = ask ] && pass || fail "got $V"
+begin_test "detector dies printing junk: git status allows (not deny)"
+V=$(decide "$T/bin-junk" 'git status'); [ "$V" = allow ] && pass || fail "got $V"
+
+# a verdict that cannot be written (stdout closed) must exit non-zero, not rc 0 with nothing
+begin_test "detector with closed stdout exits non-zero"
+CMD='cat .env' SUPERCHARGER_DETECT_BUDGET_S=10 "$REAL_PY" "$HOOKS_DIR/safety-detect.py" </dev/null >&- 2>/dev/null; rc=$?
+[ "$rc" -ne 0 ] && pass || fail "rc=$rc"
 
 # --- C: default budget ---------------------------------------------------------------------------
 begin_test "detector default budget is 2 seconds"

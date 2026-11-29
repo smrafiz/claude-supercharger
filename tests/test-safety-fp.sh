@@ -679,8 +679,8 @@ denies "glob-expands" "cat $_G/.docker/c*.json"
 allows "glob-no-secret" "cat $_G/.docker/x*.json"
 # 2026-11-22: a slow glob first used to run the detector past its watchdog (allow).
 denies "glob-slow-prefix" "cat /*/*/*/*/* $_G/.docker/c*.json"
-# The suite pins a 10 s detector budget (helpers.sh); the overrun needs the shipped one.
-begin_test "slow glob at the shipped 0.5 s budget: deny or ask, never allow"
+# The suite pins a 10 s detector budget (helpers.sh); the overrun needs a short stress budget.
+begin_test "slow glob at a 0.5 s stress budget: deny or ask, never allow"
 _gst=$(mktemp -d); mkdir -p "$_gst/home"
 _gout=$(ST="$_gst" CMD="cat /*/*/*/*/* $_G/.docker/c*.json" python3 -c 'import json,os; print(json.dumps({"tool_name":"Bash","tool_input":{"command":os.environ["CMD"]},"cwd":os.environ["ST"]}))' \
   | env HOME="$_gst/home" SUPERCHARGER_STATE="$_gst" SUPERCHARGER_DETECT_BUDGET_S=0.5 bash "$REPO_DIR/hooks/safety.sh" 2>/dev/null); _grc=$?

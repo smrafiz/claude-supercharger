@@ -84,7 +84,7 @@ def _say(msg):
         try:
             _sc_write(msg)
         except OSError:
-            pass
+            os._exit(1)  # a lost verdict must not read as a clean scan: rc != 0 asks in safety.sh
 
 
 def _sc_note_overrun():

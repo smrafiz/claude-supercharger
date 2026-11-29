@@ -174,7 +174,7 @@ done
 
 # round 2: a perl/ruby option-list regex that overruns the detector's 0.5s budget makes the hook
 # FAIL OPEN: detector-only denies (a credential read after the options) turn into allow. helpers.sh
-# raises the budget to 10s for load flakes; these rows run at the production 0.5s.
+# raises the budget to 10s for load flakes; these rows run at a 0.5s stress budget.
 # TIMED_S=14: the 32KB command runs the whole hook; on a loaded CI runner that can pass 8s (production
 # hook timeout is 15s). The verdict must still be exactly deny.
 # (A ruby `-w\t` row was dropped: the shell layer denies a credential-path read on its own, so that
