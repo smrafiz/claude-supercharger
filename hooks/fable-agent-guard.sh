@@ -41,7 +41,7 @@ _F=$(printf '%s' "$_INPUT" | jq -r '
      else "ALLOW" end),
     (.tool_input.subagent_type // "" | tostring | gsub("[^A-Za-z0-9_-]"; "")),
     (.tool_input.subagent_type // "" | tostring | gsub("[\\s\"\u0027]"; "")),
-    (.cwd // "" | tostring | gsub("[\r\n]"; " "))' 2>/dev/null) || {
+    (.cwd // .workspace.current_dir // "" | tostring | gsub("[\r\n]"; " "))' 2>/dev/null) || {
   # shortcut: jq failed (e.g. jq 1.7 refuses JSON nested 256+ levels); deny when the raw
   # text names Fable and an Agent/Task call, else allow. Upgrade if real payloads trip it.
   _L=$(printf '%s' "$_INPUT" | tr '[:upper:]' '[:lower:]')

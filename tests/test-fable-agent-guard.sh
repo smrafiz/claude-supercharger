@@ -109,6 +109,12 @@ _run "$_DEEP"
 _DEEP2=$(python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"opus\",\"x\":" + "["*300 + "]"*300 + "}}")')
 _expect_allow "300-deep nested payload without fable" "$_DEEP2"
 
+# cwd may arrive only as workspace.current_dir.
+_P=$(mktemp -d); mkdir -p "$_P/.claude/agents"
+printf -- '---\nname: ag\nmodel: fable\n---\n' > "$_P/.claude/agents/ag.md"
+_expect_deny_raw "project agent found via workspace.current_dir (no cwd)" "{\"tool_name\":\"Agent\",\"workspace\":{\"current_dir\":\"$_P\"},\"tool_input\":{\"subagent_type\":\"ag\"}}"
+rm -rf "$_P"
+
 begin_test "registered in lib/hooks.sh and hooks/hooks.json"
 python3 - "$REPO_DIR" <<'PY' && pass || fail "not registered"
 import json,re,sys,pathlib
