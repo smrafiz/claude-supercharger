@@ -13,7 +13,7 @@ _setup() {
   setup_test_home
   export SUPERCHARGER_STATE="$HOME/state"; mkdir -p "$SUPERCHARGER_STATE/scope"
   unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA SUPERCHARGER_PROFILE CLAUDE_CODE_SESSION_ID
-  unset SUPERCHARGER_TEST_INTEGRITY_GUARD SUPERCHARGER_TEST_MASK_GUARD SUPERCHARGER_CLAIM_EVIDENCE_GATE
+  unset SUPERCHARGER_TEST_INTEGRITY_GUARD SUPERCHARGER_TEST_MASK_GUARD SUPERCHARGER_CLAIM_EVIDENCE_GATE SUPERCHARGER_CLAIM_READBACK_ARM
   python3 - <<'PY'
 import json, os
 h = os.environ["HOME"]
@@ -43,6 +43,10 @@ _setup; rm "$P/READBACK.md"; _run s1
 begin_test "env toggles drop only their guard"
 _setup; SUPERCHARGER_TEST_MASK_GUARD=0 SUPERCHARGER_CLAIM_EVIDENCE_GATE=0 _run s1
 [ "$(_covers s1)" = $'test-integrity-guard\nfailure-tracker' ] && pass || fail "got [$(_covers s1)]"; teardown_test_home
+
+begin_test "READBACK_ARM=0 drops claim-evidence-gate"
+_setup; SUPERCHARGER_CLAIM_READBACK_ARM=0 _run s1
+[ "$(_covers s1)" = $'test-integrity-guard\ntest-mask-guard\nfailure-tracker' ] && pass || fail "got [$(_covers s1)]"; teardown_test_home
 
 begin_test ".supercharger.json disableHooks drops that guard (not claim-evidence-gate's env-only path)"
 _setup; echo '{"disableHooks":["failure-tracker","test-integrity-guard"]}' > "$P/.supercharger.json"; _run s1

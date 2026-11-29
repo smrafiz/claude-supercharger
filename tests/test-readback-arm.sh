@@ -249,6 +249,34 @@ c="$(run "$P" PostToolUseFailure "xpytest" s18)$(run "$P" PostToolUseFailure "xp
 d="$(run "$P" PostToolUseFailure "true; make check" s18)"; e="$(run "$P" PostToolUseFailure "true; make check" s18)"
 [ -z "$a" ] && [ "$b" = "$EXP2" ] && [ -z "$c" ] && [ -z "$d" ] && [ "$e" = "$EXP2" ] && pass || fail "a=[$a] b=[$b] c=[$c] d=[$d] e=[$e]"
 
+begin_test "wrapped gate counts (caveman form)"
+P=$(mkproj s19 "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s19
+w="'/abs/node' '/abs/caveman' shrink -- make check"
+a="$(run "$P" PostToolUseFailure "$w" s19)"; b="$(run "$P" PostToolUseFailure "$w" s19)"
+n=""; for c in "foo -- make check" "/bin/x | grep -- make check" "/abs/caveman shrink -- make checkout"; do
+  n="$n$(run "$P" PostToolUseFailure "$c" s19n)$(run "$P" PostToolUseFailure "$c" s19n)"; done
+[ -z "$a" ] && [ "$b" = "$EXP2" ] && [ -z "$n" ] && pass || fail "a=[$a] b=[$b] n=[$n]"
+
+begin_test "Windows wrapped gate"
+P=$(mkproj s20 "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s20
+w="'C:\\Program Files\\nodejs\\node.exe' 'C:\\x\\caveman' shrink -- pytest a"
+a="$(run "$P" PostToolUseFailure "$w" s20)"; b="$(run "$P" PostToolUseFailure "$w" s20)"
+[ -z "$a" ] && [ "$b" = "$EXP2" ] && pass || fail "a=[$a] b=[$b]"
+
+begin_test "wrapper needs the shrink word (echo -- and odd-quote drive forms never count)"
+P=$(mkproj s21 "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s21
+n=""; for c in "/bin/echo -- make check" "''C:/n shrink -- make check" "\"'C:/n shrink -- make check"; do
+  n="$n$(run "$P" PostToolUseFailure "$c" s21)$(run "$P" PostToolUseFailure "$c" s21)"; done
+w="'/abs/node' '/abs/caveman' shrink -- make check"
+a="$(run "$P" PostToolUseFailure "$w" s21w)"; b="$(run "$P" PostToolUseFailure "$w" s21w)"
+[ -z "$n" ] && [ -z "$a" ] && [ "$b" = "$EXP2" ] && pass || fail "n=[$n] a=[$a] b=[$b]"
+
+begin_test "tab before shrink and non-ASCII drive letters (en_US.UTF-8) never count"
+P=$(mkproj s22 "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s22
+n=""; for c in "'/abs/node /abs/caveman"$'\t'"shrink -- make check" "'é:/n shrink -- make check" "'É:/n shrink -- make check"; do
+  n="$n$(LC_ALL=en_US.UTF-8 run "$P" PostToolUseFailure "$c" s22)$(LC_ALL=en_US.UTF-8 run "$P" PostToolUseFailure "$c" s22)"; done
+[ -z "$n" ] && pass || fail "n=[$n]"
+
 begin_test "syntax: bash -n lib-readback.sh and failure-tracker.sh"
 bash -n "$REPO_DIR/hooks/lib-readback.sh" && bash -n "$REPO_DIR/hooks/failure-tracker.sh" && pass || fail "syntax"
 

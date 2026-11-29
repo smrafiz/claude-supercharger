@@ -69,7 +69,7 @@ done | sort
 
 cat <<'TAIL'
 
-**Alongside readback.** readback's own hooks are tagged ` #readback` and Supercharger never touches them: `/sc off`, `/sc on`, install and uninstall strip and restore per ` #supercharger` hook, and a group holding a hook that is not ours stays. When `READBACK.md` is at the project root, `project-config.sh` writes `~/.claude/readback-covers/<session id>` listing the guards (`test-integrity-guard`, `test-mask-guard`, `claim-evidence-gate`, `failure-tracker`) that are active, and readback stands down for each one named. `SUPERCHARGER_CLAIM_READBACK_ARM=0` turns off only the readback arm of `claim-evidence-gate`.
+**Alongside readback.** readback's own hooks are tagged ` #readback` and Supercharger never touches them: `/sc off`, `/sc on`, install and uninstall strip and restore per ` #supercharger` hook, and a group holding a hook that is not ours stays. When `READBACK.md` is at the project root, `project-config.sh` writes `~/.claude/readback-covers/<session id>` listing the guards (`test-integrity-guard`, `test-mask-guard`, `claim-evidence-gate`, `failure-tracker`) that are active, and readback stands down for each one named. `SUPERCHARGER_CLAIM_READBACK_ARM=0` turns off only the readback arm of `claim-evidence-gate` and leaves it out of the covers file, so readback keeps its own claim check.
 
 ## Standalone tools
 
