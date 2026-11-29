@@ -263,6 +263,14 @@ w="'C:\\Program Files\\nodejs\\node.exe' 'C:\\x\\caveman' shrink -- pytest a"
 a="$(run "$P" PostToolUseFailure "$w" s20)"; b="$(run "$P" PostToolUseFailure "$w" s20)"
 [ -z "$a" ] && [ "$b" = "$EXP2" ] && pass || fail "a=[$a] b=[$b]"
 
+begin_test "wrapper needs the shrink word (echo -- and odd-quote drive forms never count)"
+P=$(mkproj s21 "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s21
+n=""; for c in "/bin/echo -- make check" "''C:/n shrink -- make check" "\"'C:/n shrink -- make check"; do
+  n="$n$(run "$P" PostToolUseFailure "$c" s21)$(run "$P" PostToolUseFailure "$c" s21)"; done
+w="'/abs/node' '/abs/caveman' shrink -- make check"
+a="$(run "$P" PostToolUseFailure "$w" s21w)"; b="$(run "$P" PostToolUseFailure "$w" s21w)"
+[ -z "$n" ] && [ -z "$a" ] && [ "$b" = "$EXP2" ] && pass || fail "n=[$n] a=[$a] b=[$b]"
+
 begin_test "syntax: bash -n lib-readback.sh and failure-tracker.sh"
 bash -n "$REPO_DIR/hooks/lib-readback.sh" && bash -n "$REPO_DIR/hooks/failure-tracker.sh" && pass || fail "syntax"
 

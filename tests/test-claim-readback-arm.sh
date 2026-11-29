@@ -85,4 +85,15 @@ mk gate_nowrap 'ed("src/a.py") + asst(cmd="foo -- make check", tid="g1") + res("
 begin_test "readback: a wrapped gate run clears it; a non-absolute wrapper does not"
 [ "$(rc gate_wrap "$RBP")" = 0 ] && [ "$(rc gate_nowrap "$RBP")" = 2 ] && pass || fail "wrap=$(rc gate_wrap "$RBP") nowrap=$(rc gate_nowrap "$RBP")"
 
+mk echo_dd 'ed("src/a.py") + asst(cmd="/bin/echo -- make check", tid="g1") + res("g1", "make check") + asst(text="All done.")'
+mk pipe_dd 'ed("src/a.py") + asst(cmd="/bin/x | grep -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+mk win_wrap 'ed("src/a.py") + asst(cmd="\x27C:\\x\\node\x27 \x27C:\\x\\caveman\x27 shrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+mk odd_q1 'ed("src/a.py") + asst(cmd="\x27\x27C:/n shrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+mk odd_q2 'ed("src/a.py") + asst(cmd="\x22\x27C:/n shrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+mk odd_u 'ed("src/a.py") + asst(cmd="\u00e9:/n shrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
+begin_test "readback: echo -- / piped grep -- do not count as a gate; windows shrink wrapper does"
+[ "$(rc echo_dd "$RBP")" = 2 ] && [ "$(rc pipe_dd "$RBP")" = 2 ] && [ "$(rc win_wrap "$RBP")" = 0 ] && pass || fail "echo=$(rc echo_dd "$RBP") pipe=$(rc pipe_dd "$RBP") win=$(rc win_wrap "$RBP")"
+begin_test "readback: odd-quote and non-ASCII drive forms do not count"
+[ "$(rc odd_q1 "$RBP")" = 2 ] && [ "$(rc odd_q2 "$RBP")" = 2 ] && [ "$(rc odd_u "$RBP")" = 2 ] && pass || fail "q1=$(rc odd_q1 "$RBP") q2=$(rc odd_q2 "$RBP") u=$(rc odd_u "$RBP")"
+
 report

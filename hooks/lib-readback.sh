@@ -49,11 +49,12 @@ sc_rb_gates() {
 
 # sc_rb_is_gate DIR CMD — 0 if CMD is a gate, starts with one, or runs one after `&& `/`; `.
 sc_rb_is_gate() {
-  local g w=""
+  local g w="" h
   # Wrapper form (caveman): `/abs/node /abs/x shrink -- GATE ...`; whole command only, no operators before ` -- `.
   case "$2" in
     /*|\'/*|\"/*|[A-Za-z]:[/\\]*|\'[A-Za-z]:[/\\]*|\"[A-Za-z]:[/\\]*)
-      case "${2%% -- *}" in *[\|\;\&\<\>]*) ;; *) case "$2" in *" -- "*) w="${2#* -- }" ;; esac ;; esac ;;
+      case "${2%% -- *}" in *[\|\;\&\<\>]*) ;; *) case "$2" in *" -- "*) h="${2%% -- *}"; h="${h//\'/ }"; h="${h//\"/ }"; h="${h//\// }"
+        case " $h " in *" shrink "*) w="${2#* -- }" ;; esac ;; esac ;; esac ;;
   esac
   while IFS= read -r g; do
     [ -z "$g" ] && continue

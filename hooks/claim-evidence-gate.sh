@@ -153,11 +153,11 @@ RB_CLAIM = re.compile(r"\bdone\b|\b(is|are|now|been)\s+fixed\b", re.I)
 RB_NEG = re.compile(r"\bnot\s+(done|fixed|checked|run)\b", re.I)
 
 def is_gate(cmd):
-    # shortcut: /usr/bin/grep -- make check file counts as a gate; rare, upgrade if seen
+    # shortcut: any absolute-path command with a shrink word before ` -- ` counts as a gate; caveman form only, upgrade if seen
     w = ""
-    if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or (cmd.lstrip("'\"")[1:3] in (":/", ":\\") and cmd.lstrip("'\"")[:1].isalpha()):
+    if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or re.match(r"[\x27\x22]?[A-Za-z]:[/\\]", cmd):
         head, sep, tail = cmd.partition(" -- ")
-        if sep and not any(c in head for c in "|;&<>"):
+        if sep and not any(c in head for c in "|;&<>") and "shrink" in head.replace("'", " ").replace('"', " ").replace("/", " ").split():
             w = tail
     return any((w != "" and (w == g or w.startswith(g + " "))) or cmd == g or cmd.startswith(g + " ") or cmd.endswith("&& " + g)
                or ("&& " + g + " ") in cmd or cmd.endswith("; " + g) or ("; " + g + " ") in cmd
