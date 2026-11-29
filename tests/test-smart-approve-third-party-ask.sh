@@ -14,8 +14,10 @@ mkdir -p "$ST/scope" "$CC/hook-asks" "$H/.claude"
 TAB=$'\t'
 P=/work/p/tests/a.test.js
 
+# MSYS_NO_PATHCONV: Git Bash would rewrite the /work/p argv to C:/Program Files/Git/work/p
+# (see test-trust-receipts.sh); ignored on Linux/macOS.
 payload() {  # $1=sid $2=path $3=permission_mode(optional) $4=tool(optional)
-  python3 -c '
+  MSYS_NO_PATHCONV=1 python3 -c '
 import json,sys
 d={"session_id":sys.argv[1],"cwd":"/work/p","tool_name":sys.argv[4] or "Write","tool_input":{"file_path":sys.argv[2]}}
 if sys.argv[3]: d["permission_mode"]=sys.argv[3]
@@ -101,7 +103,7 @@ clean; reg "Write${TAB}/work/p//tests/a.test.js\n"
 
 begin_test "12 verbatim ~ spelling, cwd under HOME"
 clean; reg "Write${TAB}~/p/tests/a.test.js\n"
-pl=$(python3 -c '
+pl=$(MSYS_NO_PATHCONV=1 python3 -c '
 import json,sys
 print(json.dumps({"session_id":"S","cwd":sys.argv[1]+"/p","tool_name":"Write","tool_input":{"file_path":"~/p/tests/a.test.js"}}))' "$H")
 [ "$(verdict "$pl")" = declined ] && pass || fail "~ spelling approved"
