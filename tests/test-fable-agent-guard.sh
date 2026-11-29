@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Claude Supercharger — Fable agent guard
+#
+# The user must say "Fable" in a request for a Fable model to run. An Agent call
+# that picks one itself (model param, or an agent definition's model: line) is denied.
+
+set -uo pipefail
+. "${BASH_SOURCE[0]%/*}/helpers.sh"
+
+REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# Overridable so the suite can point at a missing path: an absent hook counts as fail.
+HOOK="${FABLE_GUARD_HOOK:-$REPO_DIR/hooks/fable-agent-guard.sh}"
+echo "=== Fable agent guard ==="
+setup_test_home
+
+# _run <stdin-json> [VAR=val ...] -> sets OUT and RC (no subshell, or RC is lost)
+_run() {
+  local in="$1"; shift
+  [ -f "$HOOK" ] || { RC=127; OUT="hook missing"; return; }
+  OUT=$(printf '%s' "$in" | env "$@" bash "$HOOK" 2>/dev/null); RC=$?
+}
+_agent() { printf '{"tool_name":"Agent","tool_input":{"model":%s,"prompt":"x"}}' "$1"; }
+
+_expect_deny() {  # $1 = label, $2 = json model literal
+  begin_test "deny: model $1"
+  _run "$(_agent "$2")"; local o="$OUT"
+  if [ "$RC" -eq 2 ] && printf '%s' "$o" | grep -q '"permissionDecision":"deny"' \
+     && printf '%s' "$o" | grep -q 'Fable models are blocked in this setup'; then pass
+  else fail "rc=$RC out=$o"; fi
+}
+_expect_allow() {  # $1 = label, $2 = full stdin json, rest = env
+  begin_test "allow: $1"
+  local label="$1" in="$2"; shift 2
+  _run "$in" "$@"; local o="$OUT"
+  [ "$RC" -eq 0 ] && [ -z "$o" ] && pass || fail "rc=$RC out=$o"
+}
+
+_expect_deny fable '"fable"'
+_expect_deny claude-fable-5-2 '"claude-fable-5-2"'
+_expect_deny FABLE '"FABLE"'
+_expect_deny ' fable[1m] ' '" fable[1m] "'
+
+for m in sonnet opus claude-opus-5-5 haiku; do
+  _expect_allow "model $m" "$(_agent "\"$m\"")"
+done
+_expect_allow "model missing" '{"tool_name":"Agent","tool_input":{"prompt":"x"}}'
+_expect_allow "model null" "$(_agent null)"
+_expect_allow "tool_input missing" '{"tool_name":"Agent"}'
+_expect_allow "malformed JSON" '{not json'
+_expect_allow "non-Agent tool mentioning fable" '{"tool_name":"Bash","tool_input":{"command":"echo fable"}}'
+_expect_allow "kill switch with model fable" "$(_agent '"fable"')" SUPERCHARGER_FABLE_GUARD=0
+
+# Agent definition lookup (no explicit model).
+mkdir -p "$HOME/.claude/agents"
+printf -- '---\nname: fab\nmodel: claude-fable-5-2\n---\nbody\n' > "$HOME/.claude/agents/fab.md"
+printf -- '---\nname: ok\nmodel: sonnet\n---\nbody\n' > "$HOME/.claude/agents/ok.md"
+begin_test "deny: agent definition with model: fable"
+_run '{"tool_name":"Agent","tool_input":{"subagent_type":"fab","prompt":"x"}}' "HOME=$HOME"; O="$OUT"
+[ "$RC" -eq 2 ] && printf '%s' "$O" | grep -q 'Fable models are blocked' && pass || fail "rc=$RC out=$O"
+_expect_allow "agent definition with model: sonnet" '{"tool_name":"Agent","tool_input":{"subagent_type":"ok","prompt":"x"}}' "HOME=$HOME"
+_expect_allow "explicit sonnet overrides a fable definition" '{"tool_name":"Agent","tool_input":{"subagent_type":"fab","model":"sonnet"}}' "HOME=$HOME"
+_expect_allow "path-shaped subagent_type is never opened" '{"tool_name":"Agent","tool_input":{"subagent_type":"../x/fab"}}' "HOME=$HOME"
+
+begin_test "registered in lib/hooks.sh and hooks/hooks.json"
+python3 - "$REPO_DIR" <<'PY' && pass || fail "not registered"
+import json,re,sys,pathlib
+r=pathlib.Path(sys.argv[1])
+a=bool(re.search(r'PreToolUse\|Agent\|\$\{hooks_dir\}/fable-agent-guard\.sh', (r/"lib/hooks.sh").read_text()))
+d=json.loads((r/"hooks/hooks.json").read_text())["hooks"]
+b=any(g.get('matcher')=='Agent' and any('fable-agent-guard' in h.get('command','') for h in g.get('hooks',[]))
+      for g in d.get('PreToolUse',[]))
+sys.exit(0 if a and b else 1)
+PY
+
+teardown_test_home
+report

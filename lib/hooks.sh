@@ -411,6 +411,9 @@ get_hooks_for_mode() {
     # The tool's own description forbids using it to launder a blocked action past
     # the permission layer, but states it as an instruction with no mechanism.
     hooks+=("PreToolUse|SendMessage|${hooks_dir}/sendmessage-guard.sh|block")
+    # v4.4.10: the user must say "Fable" in the request for a Fable model to run; deny an Agent
+    # call that picks one (model param, or the agent definition's model: line).
+    hooks+=("PreToolUse|Agent|${hooks_dir}/fable-agent-guard.sh|")
     # v2.26.78: +ScheduleWakeup. It is the same "make this run again later"
     # capability as Cron*, from the /loop dynamic-pacing path, and was unobserved.
     # The hook is schema-agnostic (it dumps tool_input verbatim), so this needs no
