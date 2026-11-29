@@ -51,6 +51,8 @@ _F=$(printf '%s' "$_INPUT" | jq -r '
   exit 0
 }
 { read -r _V; read -r _AGENT; read -r _RAW; read -r _CWD; } <<<"$_F" || true
+# Windows jq ends lines with CRLF; a stray \r would break every comparison and path below.
+_V="${_V//$'\r'/}"; _AGENT="${_AGENT//$'\r'/}"; _RAW="${_RAW//$'\r'/}"; _CWD="${_CWD//$'\r'/}"
 
 case "$_V" in DENY) _deny ;; NOMODEL) ;; *) exit 0 ;; esac
 [ -n "$_RAW" ] || exit 0

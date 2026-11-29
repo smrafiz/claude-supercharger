@@ -103,10 +103,10 @@ _expect_deny_raw "name: a.g matches subagent_type a.g" "$(_agentcall a.g)"
 _expect_allow "model: fable in the body after the closing ---" "$(_agentcall body)"
 _expect_allow "model: fable past line 200 is not read (documented cap)" "$(_agentcall deep)"
 begin_test "deny: 300-deep nested payload (jq refuses it) naming fable"
-_DEEP=$(python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"fable\",\"x\":" + "["*300 + "]"*300 + "}}")')
+_DEEP=$(MSYS_NO_PATHCONV=1 python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"fable\",\"x\":" + "["*300 + "]"*300 + "}}")')
 _run "$_DEEP"
 [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -q '"permissionDecision":"deny"' && pass || fail "rc=$RC out=$OUT"
-_DEEP2=$(python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"opus\",\"x\":" + "["*300 + "]"*300 + "}}")')
+_DEEP2=$(MSYS_NO_PATHCONV=1 python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"opus\",\"x\":" + "["*300 + "]"*300 + "}}")')
 _expect_allow "300-deep nested payload without fable" "$_DEEP2"
 
 # cwd may arrive only as workspace.current_dir.
@@ -114,6 +114,24 @@ _P=$(mktemp -d); mkdir -p "$_P/.claude/agents"
 printf -- '---\nname: ag\nmodel: fable\n---\n' > "$_P/.claude/agents/ag.md"
 _expect_deny_raw "project agent found via workspace.current_dir (no cwd)" "{\"tool_name\":\"Agent\",\"workspace\":{\"current_dir\":\"$_P\"},\"tool_input\":{\"subagent_type\":\"ag\"}}"
 rm -rf "$_P"
+
+# Windows jq prints CRLF line ends. Re-run the definition-lookup rows with a shim jq that does the same.
+_REALJQ=$(command -v jq)
+_SHIM=$(mktemp -d)
+printf '#!/bin/bash\n"%s" "$@" | while IFS= read -r l; do printf "%%s\\r\\n" "$l"; done\n' "$_REALJQ" > "$_SHIM/jq"; chmod +x "$_SHIM/jq"
+_P2=$(mktemp -d); mkdir -p "$_P2/.claude/agents"; printf -- '---\nname: pa\nmodel: fable\n---\n' > "$_P2/.claude/agents/pa.md"
+for _c in fab:fab fabler:fabler dup:dup fence:fence tab1:tab1 tab2:tab2 tab3:tab3 a.g:a.g longfm:longfm; do
+  begin_test "deny under CRLF jq: definition ${_c%%:*}"
+  _run "$(_agentcall "${_c%%:*}")" "PATH=$_SHIM:$PATH"
+  [ "$RC" -eq 2 ] && pass || fail "rc=$RC out=$OUT"
+done
+begin_test "deny under CRLF jq: project agent via cwd"
+_run "{\"tool_name\":\"Agent\",\"cwd\":\"$_P2\",\"tool_input\":{\"subagent_type\":\"pa\"}}" "PATH=$_SHIM:$PATH"
+[ "$RC" -eq 2 ] && pass || fail "rc=$RC out=$OUT"
+begin_test "deny under CRLF jq: explicit model fable"
+_run "$(_agent '"fable"')" "PATH=$_SHIM:$PATH"
+[ "$RC" -eq 2 ] && pass || fail "rc=$RC out=$OUT"
+rm -rf "$_SHIM" "$_P2"
 
 begin_test "registered in lib/hooks.sh and hooks/hooks.json"
 python3 - "$REPO_DIR" <<'PY' && pass || fail "not registered"
