@@ -108,6 +108,7 @@ if [ "$SHELL_PAYLOAD" != "-" ] && [ -f "$HOOKS_DIR/safety.sh" ]; then
     echo "[Supercharger] notebook-exec-guard: ASK on shell in notebook cell" >&2
     _NB_REASON=$(printf '%s' "$SAFE_OUT" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
     _NB_REASON="${_NB_REASON:-Supercharger: a shell command in this notebook cell needs confirmation}"
+    case "$_NB_REASON" in *'NOT checked'*) SC_ASK_KEEP=1 ;; esac
     sc_decision ask "${_NB_REASON#Supercharger: }"
     exit 0 ;; esac
 fi

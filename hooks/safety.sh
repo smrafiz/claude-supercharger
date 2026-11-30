@@ -87,6 +87,22 @@ case "$COMMAND" in
 esac
 # -----------------------------------------------------------------------------
 
+# Work cap (2026-11-30). The scan is linear but costs ~0.25 ms per segment + ~15-36 us per byte,
+# so a huge command outruns the 15 s hook timeout and the harness runs it UNCHECKED. Ask (keep) first.
+# W = length + 16 x separators. One fork, only past 2000 chars (W <= 34000 below that). Never count
+# with ${v//[^;&|]/}: quadratic on bash 3.2.
+if [ "${#COMMAND}" -gt 2000 ]; then
+  _sf_n=$(printf '%s' "$COMMAND" | LC_ALL=C tr -cd ';&|\n' | wc -c 2>/dev/null)
+  case "${_sf_n//[[:space:]]/}" in ''|*[!0-9]*) _sf_n=${#COMMAND} ;; *) _sf_n=${_sf_n//[[:space:]]/} ;; esac
+  _sf_w=$(( ${#COMMAND} + 16 * _sf_n ))
+  _sf_lim="${SUPERCHARGER_GUARD_MAX_WORK:-}"
+  case "$_sf_lim" in ''|*[!0-9]*|0) _sf_lim=65536 ;; esac
+  if [ "$_sf_w" -gt "$_sf_lim" ]; then
+    SC_ASK_KEEP=1 sc_decision ask "this command is too large to check in time ($_sf_w work units, over $_sf_lim), so it was NOT checked." "write long content to a file with the Write/Edit tool, or split the command into smaller ones"
+    exit 0
+  fi
+fi
+
 # cwd from hook payload, used by the rm guard to detect rm targets that resolve
 # to the project root or its ancestors. Optional — fallback paths still apply.
 PROJECT_DIR=""
