@@ -98,9 +98,7 @@ if [ "${#COMMAND}" -gt 2000 ]; then
   _sf_lim="${SUPERCHARGER_GUARD_MAX_WORK:-}"
   # shortcut: 32768 is a margin, not a proof. Some shapes in cmd-normalize.sh are still quadratic
   # (`git -c a=b ` x N and `git -C`, `env `: measured ~4 s at W 32k, 12-16 s at W 63k). Rewrite those
-  # option loops before raising the cap. KNOWN RESIDUAL: the piped shape `echo | git ` + `-c a=b ` x4600
-  # + `push --force` (W 32223) costs ~23 s CPU in split_segments' git option loop. Stacked keyword/wrapper
-  # runs are bounded separately (more than 64 strips: the scan carries on, then a keep ask at the end).
+  # option loops before raising the cap. Stacked keyword/wrapper runs are bounded separately (64).
   case "$_sf_lim" in ''|*[!0-9]*|0) _sf_lim=32768 ;; esac
   if [ "$_sf_w" -gt "$_sf_lim" ]; then
     SC_ASK_KEEP=1 sc_decision ask "this command is too large to check in time ($_sf_w work units, over $_sf_lim), so it was NOT checked." "write long content to a file with the Write/Edit tool, or split the command into smaller ones"
@@ -154,16 +152,11 @@ CMD=$(normalize_cmd "$COMMAND" 2>/dev/null) || CMD="$COMMAND"
 # the sourced splitter can never propagate as a bare non-zero + empty stderr
 # (CC would render that as a phantom "hook error: No stderr output" deny).
 # Worst case the segment view collapses to the whole command — still scanned.
-# Unforgeable overflow marker: a nonce, regenerated if the command happens to contain it.
-_SC_OVER_MARK="__SC_OVF_${RANDOM}${RANDOM}${RANDOM}_$$__"
-while case "$COMMAND" in *"$_SC_OVER_MARK"*) true ;; *) false ;; esac; do _SC_OVER_MARK="__SC_OVF_${RANDOM}${RANDOM}${RANDOM}_$$__"; done
 SEGMENTS=$(split_segments "$CMD" 2>/dev/null) || SEGMENTS=""
 [ -z "$SEGMENTS" ] && SEGMENTS="$CMD"
-# More than 64 stacked keywords/wrappers in one segment: cmd-normalize.sh stops stripping there (each pass is
-# O(length)) and prints _SC_OVER_MARK as a segment. The scan carries on (a real deny still wins); an ask
-# (keep) is issued only at the final allow below. The marker is a per-call nonce the command cannot contain.
-_SC_WP_OVERFLOW=""
-case "$SEGMENTS" in *"$_SC_OVER_MARK"*) _SC_WP_OVERFLOW=1 ;; esac
+# More than 64 stacked keywords/wrappers in one segment (cmd-normalize.sh stops stripping there: each pass
+# is O(length), so a long run outruns the hook timeout). Not real use: ask, keep.
+case "$SEGMENTS" in *"$_SC_OVER_MARK"*) SC_ASK_KEEP=1 sc_decision ask "this command stacks more than 64 keywords or wrappers (!, time, sudo, nice ...) before a command, which is too many to check in time, so it was NOT checked." "write the command without the repeated wrappers, or split it"; exit 0 ;; esac
 
 # Load disabled security categories
 _DISABLED_CATS=""
@@ -2351,7 +2344,4 @@ if [[ "$CMD" =~ (kubectl[[:space:]]+exec|docker[[:space:]]+exec).*prod ]]; then
   exit 0
 fi
 
-if [ -n "$_SC_WP_OVERFLOW" ]; then
-  SC_ASK_KEEP=1 sc_decision ask "this command stacks more than 64 keywords or wrappers (!, time, sudo, nice ...) before a command, which is too many to check in time, so it was NOT checked." "write the command without the repeated wrappers, or split it"
-fi
 exit 0
