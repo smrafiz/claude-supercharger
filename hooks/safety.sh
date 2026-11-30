@@ -72,6 +72,22 @@ if [ "${#COMMAND}" -gt "$_sf_cap" ]; then
   SC_ASK_KEEP=1 sc_decision ask "this command is $(( (${#COMMAND} + 512) / 1024 )) KB, longer than the guard can check in time; it has NOT been checked." "split it up, write the content to a file with the editor tool, or confirm it is safe"
   exit 0
 fi
+# Segment cap: scan time is superlinear in the number of command segments (measured on a loaded
+# box: `a;` x 32 KB 13 s; `ssh h rm -rf /x;` x 16 KB 9 s, x 128 KB 815 s; 12000 `a;` + rm was killed at
+# the 15 s hook timeout = ran unchecked), so a command under the byte cap can still outrun the hook.
+# Count separators once with tr|wc, and only for commands over 2000 characters (short ones pay no
+# fork). NOT `${s//[^;|&]/}`: >120 s on bash 3.2 at 66 KB. Knob SUPERCHARGER_GUARD_MAX_SEGMENTS.
+if [ "${#COMMAND}" -gt 2000 ]; then
+  _sf_seg="${SUPERCHARGER_GUARD_MAX_SEGMENTS:-}"
+  case "$_sf_seg" in ''|*[!0-9]*) _sf_seg=400 ;; esac
+  [ "$_sf_seg" -gt 0 ] 2>/dev/null || _sf_seg=400
+  _sf_n=$(printf '%s' "$COMMAND" | tr -cd ';|&\n' | wc -c)
+  _sf_n=$((_sf_n + 0))
+  if [ "$_sf_n" -gt "$_sf_seg" ]; then
+    SC_ASK_KEEP=1 sc_decision ask "this command has $_sf_n segments, more than the guard can check in time; it has NOT been checked." "split it up, or confirm it is safe"
+    exit 0
+  fi
+fi
 
 # --- Perf fast-path (v2.14.1) -------------------------------------------------
 # The most common agent Bash calls (ls, git status/log/diff, echo…) can't be

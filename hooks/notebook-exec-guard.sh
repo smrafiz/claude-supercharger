@@ -106,7 +106,7 @@ if [ "$SHELL_PAYLOAD" != "-" ] && [ -f "$HOOKS_DIR/safety.sh" ]; then
   case "$SAFE_OUT" in *'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*)
     echo "[Supercharger] notebook-exec-guard: ASK on shell in notebook cell" >&2
     printf '%s\n' "$SAFE_OUT"
-    SC_ASK_KEEP=1 sc_mark_guard_ask
+    case "$SAFE_OUT" in *'has NOT been checked'*) SC_ASK_KEEP=1 sc_mark_guard_ask ;; *) sc_mark_guard_ask ;; esac
     exit 0 ;; esac
 fi
 

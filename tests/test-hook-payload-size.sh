@@ -35,6 +35,15 @@ elif kind == "cmd":  # size = exact length of the command
     d = {"session_id": "ps", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": ("rm -rf ~/ #" + "x" * size)[:size]}}
 elif kind == "cmdok":  # harmless command of exactly <size> characters
     d = {"session_id": "ps", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": ("echo " + "a" * size)[:size]}}
+elif kind in ("seg", "ssh", "seg399", "segw", "nbseg"):  # size = segment count
+    cmd = {"seg": "a;" * size + " rm -rf ~/", "ssh": "ssh h rm -rf /x;" * size,
+           "seg399": "abcde;" * 399 + " rm -rf ~/", "segw": ("x" * 119 + ";") * size}.get(kind)
+    if kind == "nbseg":
+        d = {"tool_name": "NotebookEdit", "cwd": "/x", "tool_input": {"notebook_path": "/x/n.ipynb", "new_source": "%%bash\n" + "a;" * size + " rm -rf ~/"}}
+    else:
+        d = {"session_id": "ps", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": cmd}}
+elif kind == "nbsql":
+    d = {"tool_name": "NotebookEdit", "cwd": "/x", "tool_input": {"notebook_path": "/x/n.ipynb", "new_source": "!psql -c \"DELETE FROM t WHERE id=1\""}}
 open(out, "w").write(json.dumps(d))
 PY
 # run <hook> <payload file> <limit s> -> "<rc>|<ask|deny|none>" or "timeout"
@@ -104,6 +113,37 @@ for bad in abc 0 ""; do
   begin_test "safety.sh: override '$bad' falls back to the 131072 default (2000-character command allows)"
   got=$(SUPERCHARGER_GUARD_MAX_CMD_BYTES="$bad" verdict "$G" "$T/g-2k.json" 20); [ "$got" = "0|none" ] && pass || fail "got $got"
 done
+
+# --- segment cap (R2): scan time is superlinear in the segment count, so many segments ask ----------
+seg_row() { # <desc> <kind> <count> <want: ask|deny|askdeny|none> [env assignment]
+  mk "$2" "$3" "$T/s.json"
+  begin_test "safety.sh segments: $1"
+  got=$(env ${5:+"$5"} python3 "$T/run.py" "$BASH" "$G" "$T/s.json" 10)
+  case "$4:${got#*|}:${got%%|*}" in ask:ask:*|deny:deny:*|deny:*:2|askdeny:ask:*|askdeny:deny:*|askdeny:*:2|none:none:0) pass ;; *) fail "got $got" ;; esac
+}
+seg_row "1000 'a;' segments then rm -rf ~/ never silently allows" seg 1000 askdeny
+seg_row "600 'ssh h rm -rf /x;' segments ask" ssh 600 ask
+seg_row "399 separators then rm -rf ~/ still gets the real verdict (deny)" seg399 1 deny
+seg_row "SUPERCHARGER_GUARD_MAX_SEGMENTS=10 and 20 segments (2400 chars) asks" segw 20 ask SUPERCHARGER_GUARD_MAX_SEGMENTS=10
+seg_row "override 'abc' falls back to the default 400 (20 segments allow)" segw 20 none SUPERCHARGER_GUARD_MAX_SEGMENTS=abc
+seg_row "override 0 falls back to the default 400 (20 segments allow)" segw 20 none SUPERCHARGER_GUARD_MAX_SEGMENTS=0
+mk nbseg 1000 "$T/nbseg.json"
+begin_test "notebook-exec-guard: a 1000-segment cell asks or denies, never silent allow"
+got=$(verdict "$HOOKS_DIR/notebook-exec-guard.sh" "$T/nbseg.json" 20)
+case "${got#*|}" in ask|deny) pass ;; *) fail "got $got" ;; esac
+# CONSIDER (a): only the NOT-checked asks are keep asks; an ordinary safety.sh ask on a cell is not
+mk nbsql 1 "$T/nbsql.json"
+begin_test "notebook-exec-guard: an ordinary safety.sh ask is relayed but NOT a keep ask"
+mkdir -p "$T/ks2/scope"
+got=$(SUPERCHARGER_STATE="$T/ks2" SUPERCHARGER_ASK_SQL_DELETE=1 verdict "$HOOKS_DIR/notebook-exec-guard.sh" "$T/nbsql.json" 20)
+[ "${got#*|}" = ask ] && [ -s "$T/ks2/scope/.guard-asks" ] && [ ! -s "$T/ks2/scope/.guard-asks-keep" ] && pass || fail "got $got keep=$(wc -c < "$T/ks2/scope/.guard-asks-keep" 2>/dev/null)"
+# CONSIDER (b)
+begin_test "memory-write-guard: the missing-detector ask is a keep ask"
+mkdir -p "$T/ks3/scope"
+SUPERCHARGER_STATE="$T/ks3" verdict "$T/h/memory-write-guard.sh" "$T/p-mem-2000.json" 20 >/dev/null
+[ -s "$T/ks3/scope/.guard-asks-keep" ] && pass || fail "keep file empty"
+begin_test "mcp-provenance: the missing-detector warning is also a systemMessage on stdout"
+O=$(bash "$T/h/mcp-provenance.sh" < "$T/p-prov-2000.json" 2>/dev/null); case "$O" in *systemMessage*"detector file missing"*) pass ;; *) fail "stdout: $O" ;; esac
 
 # --- (b) lint: no env-var payload for python outside the allowlist ----------------------------------
 # Generated from the grep on 2026-11-29 minus the 4 converted hooks. Shrink it, never grow it.
