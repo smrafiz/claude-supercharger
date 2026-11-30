@@ -194,6 +194,10 @@ bash "$REPO_DIR/install.sh" --mode full --roles developer --config deploy --sett
 
 assert_file_exists "$HOME/.claude/supercharger/hooks/safety-detect.py" &&
 assert_file_exists "$HOME/.claude/supercharger/hooks/env-file-detect.py" &&
+assert_file_exists "$HOME/.claude/supercharger/hooks/prompt-injection-scanner-detect.py" &&
+assert_file_exists "$HOME/.claude/supercharger/hooks/bash-injection-scanner-detect.py" &&
+assert_file_exists "$HOME/.claude/supercharger/hooks/mcp-provenance-detect.py" &&
+assert_file_exists "$HOME/.claude/supercharger/hooks/memory-write-guard-detect.py" &&
 pass
 teardown_test_home
 

@@ -1157,7 +1157,7 @@ catch `SystemExit`, and call the handler directly.
 
 ## Notes from 2026-11-09
 
-- **A regex that backtracks beats the watchdog.** safety-detect.py's 0.5s timer is a Python
+- **A regex that backtracks beats the watchdog.** safety-detect.py's watchdog timer (0.5 s then, now 2 s) is a Python
   thread, and `re` holds the GIL in C. `_MASKED_GREP_RE` let a quote start a quoted string or
   stand alone, so each quoted word after `grep` doubled the paths (~90s at 20 words) and the
   hook hung, which runs the command unguarded (#274). Alternatives inside `(...)*` must be
@@ -1433,7 +1433,7 @@ catch `SystemExit`, and call the handler directly.
 
 ## Notes from 2026-11-22
 
-- **A watchdog timeout is a verdict.** The 0.5 s detector budget allowed `cat /*/*/*/*/* ~/.docker/c*.json`
+- **A watchdog timeout is a verdict.** The detector budget (0.5 s then, now 2 s) allowed `cat /*/*/*/*/* ~/.docker/c*.json`
   because `glob.glob()` built 64,544 matches (3.6 s) before a `[:50]` cap. Use `iglob` + `islice`, and
   make every gate that admits a credential path also set `_CRED_PATH`, so an overrun asks (#354).
 - **Windows joins keep the drive.** `os.path.join("C:/cwd", "/tmp/x")` is `C:/tmp/x` on native Windows

@@ -17,7 +17,7 @@ import time
 
 # Self-imposed wall-clock cap, because the caller's cap does not exist on macOS.
 #
-# safety.sh wraps this in `gtimeout 0.5` / `timeout 0.5` and falls back to NO
+# safety.sh used to wrap this in `gtimeout 0.5` / `timeout 0.5` and fell back to NO
 # wrapper when neither is installed — which is the default macOS state, since
 # `timeout` ships with GNU coreutils and macOS has neither. So the comment there
 # promises a 500ms cap that, on a stock Mac, does not exist: this scanner runs
@@ -27,9 +27,10 @@ import time
 #
 # A thread-based watchdog needs no external binary and works on every platform,
 # unlike signal.SIGALRM which does not exist on Windows. os._exit(0) is abrupt on
-# purpose: exit 0 with no output is exactly the fail-OPEN contract safety.sh
-# already relies on (`|| PY_REASON=""`), so an overrun degrades to the regex
-# verdict already computed above it rather than to a phantom deny.
+# purpose. Since 2026-11-29 an overrun prints the __SC_DETECT_OVERRUN__ sentinel and
+# safety.sh turns a non-zero exit or the sentinel into an ASK on a credential path (a DNS
+# substitution, a paste-host upload); every other command degrades to the regex verdict
+# already computed above it rather than to a phantom deny. The budget is 2 s (it was 0.5 s).
 #
 # v4.0.11: the overrun is now RECORDED before the exit. Failing open is right and
 # stays; being SILENT about it is what was wrong. When this fires, every check in
@@ -42,8 +43,8 @@ import time
 #
 # rc=0 with no stdout and no stderr has exactly one source here, since this
 # command yields a finding 10 times out of 10 at the default budget: the timer
-# below. Roughly 0.6% under heavy load, and invisible — safety.sh collapses every
-# failure mode into `|| PY_REASON=""`, so a killed scanner and a clean scan look
+# below. Roughly 0.6% under heavy load, and invisible — at the time safety.sh collapsed every
+# failure mode into `|| PY_REASON=""` (no longer, see above), so a killed scanner and a clean scan look
 # identical from the outside. That is the guard/oracle line: a guard may fail
 # open quietly, but nothing was left to tell the user the deep scan did not run.
 #
@@ -57,8 +58,16 @@ _sc_lock = threading.Lock()
 def _sc_write(text):
     """Write straight to fd 1, bypassing the buffered writer, looping on a short write."""
     data = (text + "\n").encode("utf-8", "replace")
+    wrote = False
     while data:
-        data = data[os.write(1, data):]
+        try:
+            n = os.write(1, data)
+        except OSError:
+            if wrote:
+                os._exit(0)  # part of the verdict is already out: report it, do not read as a lost verdict
+            raise
+        wrote = True
+        data = data[n:]
 
 
 def _say(msg):
@@ -1110,8 +1119,8 @@ _ENV_SELF_CONTAINED = [
 # unchanged; only grep is exempt, not cat, so such a line must also match grep's pattern.
 # 2026-11-09: a lone quote may match only when no closing quote follows on the line.
 # Before, a quote could start a quoted string OR stand alone, so each quoted word
-# doubled the paths: 20 of them after a grep took ~90s inside C, where the 0.5s
-# watchdog cannot run, and the hook hung (the command ran unguarded).
+# doubled the paths: 20 of them after a grep took ~90s inside C, where the watchdog (0.5 s then, 2 s now)
+# cannot run, and the hook hung (the command ran unguarded).
 _MASKED_GREP_RE = re.compile(
     r"""\b[ef]?grep[ \t]+((?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\\\n|&(?!&)|[^|;&"'\n)]|"(?![^"\n]*")|'(?![^'\n]*'))*)"""
     r"""\|(?![|&])[ \t]*sed[ \t]+(?:-[Ere][ \t]+)*"""
