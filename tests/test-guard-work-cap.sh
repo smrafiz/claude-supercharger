@@ -69,6 +69,14 @@ g=$(run "$H" "$T/q1" "'echo \$('+'a '*4000+'); rm -rf ~/'"); expect "4000-word \
 g=$(run "$H" "$T/q2" "'echo \$('+'a '*8000+'); rm -rf ~/'"); expect "8000-word \$( ) body finishes" deny "$g"
 g=$(run "$H" "$T/q3" "'echo a\r\n'*1000+'rm -rf ~/'"); expect "1000 CRLF lines finish (W 24000; 2700 lines is over the cap now)" deny "$g"
 
+# stacked keywords/wrappers: each strip pass is O(length); past 64 the guard asks (keep) instead of timing out
+g=$(run "$H" "$T/w1" "'echo | '+'! '*8000+'rm -rf ~/'"); expect "echo | then 8000 '! ' (finishes)" ask "$g"
+g=$(run "$H" "$T/w2" "'echo | '+'time '*6500+'rm -rf ~/'"); expect "echo | then 6500 'time ' (finishes)" ask "$g"
+begin_test "work cap: the stacked-wrapper ask says NOT checked"
+case "$g" in *"NOT checked"*) pass ;; *) fail "got $g" ;; esac
+g=$(run "$H" "$T/w3" "'echo | '+'sudo '*30+'rm -rf ~/'"); expect "30 stacked sudo still denies" deny "$g"
+g=$(run "$H" "$T/w4" "'sudo -u x nice -n 5 timeout 10 xargs echo hi'"); expect "ordinary stacked wrappers" allow "$g"
+
 # controls: under the cap, normal verdicts (same as the base commit)
 g=$(run "$H" "$T/c1" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*500+'EOF'"); expect "500-line cat heredoc" allow "$g"
 g=$(run "$H" "$T/c2" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*2000+'EOF'"); expect "2000-line cat heredoc (W 44000, over the cap: keep ask by design)" ask "$g"

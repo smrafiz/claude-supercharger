@@ -96,8 +96,9 @@ if [ "${#COMMAND}" -gt 2000 ]; then
   case "${_sf_n//[[:space:]]/}" in ''|*[!0-9]*) _sf_n=${#COMMAND} ;; *) _sf_n=${_sf_n//[[:space:]]/} ;; esac
   _sf_w=$(( ${#COMMAND} + 16 * _sf_n ))
   _sf_lim="${SUPERCHARGER_GUARD_MAX_WORK:-}"
-  # shortcut: 32768 is a margin, not a proof. `git ` + `-c a=b ` x N (cmd-normalize.sh option loop) is
-  # still quadratic: ~3-4 s at W 32k, 12-16 s at W 63k. Rewrite that loop to raise the cap.
+  # shortcut: 32768 is a margin, not a proof. Some shapes in cmd-normalize.sh are still quadratic
+  # (`git -c a=b ` x N and `git -C`, `env `: measured ~4 s at W 32k, 12-16 s at W 63k). Rewrite those
+  # option loops before raising the cap. Stacked keyword/wrapper runs are bounded separately (64).
   case "$_sf_lim" in ''|*[!0-9]*|0) _sf_lim=32768 ;; esac
   if [ "$_sf_w" -gt "$_sf_lim" ]; then
     SC_ASK_KEEP=1 sc_decision ask "this command is too large to check in time ($_sf_w work units, over $_sf_lim), so it was NOT checked." "write long content to a file with the Write/Edit tool, or split the command into smaller ones"
@@ -153,6 +154,9 @@ CMD=$(normalize_cmd "$COMMAND" 2>/dev/null) || CMD="$COMMAND"
 # Worst case the segment view collapses to the whole command — still scanned.
 SEGMENTS=$(split_segments "$CMD" 2>/dev/null) || SEGMENTS=""
 [ -z "$SEGMENTS" ] && SEGMENTS="$CMD"
+# More than 64 stacked keywords/wrappers in one segment (cmd-normalize.sh stops stripping there: each pass
+# is O(length), so a long run outruns the hook timeout). Not real use: ask, keep.
+case "$SEGMENTS" in *"$_SC_OVER_MARK"*) SC_ASK_KEEP=1 sc_decision ask "this command stacks more than 64 keywords or wrappers (!, time, sudo, nice ...) before a command, which is too many to check in time, so it was NOT checked." "write the command without the repeated wrappers, or split it"; exit 0 ;; esac
 
 # Load disabled security categories
 _DISABLED_CATS=""
