@@ -197,6 +197,11 @@ SCPYEOF
 # A leading redirection: `2>&1`, `&>f`, `>| f`, `< f`.
 # Built once at source time: the prelude runs once per segment.
 _SC_RD_RX='^([0-9]*|&)(>>|>[|&]?|<&?)[[:space:]]*('"'"'[^'"'"']*'"'"'|"[^"]*"|[^[:space:]<>(&|;'"'"'"]+)[[:space:]]+'
+# Helpers for code that runs in the CALLER's locale. bash 3.2 `[[ =~ ]]` finds no match when the subject
+# holds an invalid UTF-8 byte (a glob matched raw bytes), so a gate that replaced a glob must test bytes.
+# `local LC_ALL=C` is restored on return. _sb_split: _sb_h = text before the first $2 in $1, _sb_t = after it.
+_sc_bytes_match() { local LC_ALL=C; [[ "$1" =~ $2 ]]; }
+_sb_split() { local LC_ALL=C; _sb_h="${1%%"$2"*}"; _sb_t="${1:${#_sb_h}+${#2}}"; }
 _sc_wrapper_prelude_into() {
   local cmd="$1"
   local _before_struct _cr _crt
@@ -470,7 +475,7 @@ _sc_wrapper_prelude_into() {
             _g_pad="${_g_pad// --$_g_p / --$_g_full }"
           done
           while [[ "$_g_pad" =~ [[:space:]]--force=[^[:space:]]* ]]; do
-            _g_pad="${_g_pad/"${BASH_REMATCH[0]}"/ --force}"
+            _sb_split "$_g_pad" "${BASH_REMATCH[0]}"; _g_pad="$_sb_h --force$_sb_t"
           done
           _g_pad="${_g_pad# }"; cmd="${_g_pad% }"
           ;;
@@ -530,7 +535,7 @@ normalize_cmd() {
   # CODE for another language (python, node), where `$(` and backticks are not
   # shell: replaying real commands showed 3 python heredocs newly denied when it
   # was scanned. Keep only the text before the first heredoc body.
-  local _sb_src="$cmd"
+  local _sb_src="$cmd" _sb_h
   if [[ "$_sb_src" =~ (^|[^<])\<\<-?[[:space:]]*[\'\"]?[A-Za-z_] ]] && [[ "$_sb_src" == *$'\n'* ]]; then
     local _sb_head="${_sb_src%%"${BASH_REMATCH[0]}"*}"
     local _sb_rest="${_sb_src#"$_sb_head"}"
@@ -656,8 +661,11 @@ normalize_cmd() {
   # its body unchecked. APPEND the unquoted body as its own segment, exactly as
   # the -exec block above does, so every segment rule sees it. The original text
   # stays in place for the rules that match on it.
-  case "$cmd" in
-    *sh\ *-*c*|*sh[\'\"]\ *-*c*|*[sS][hH].[eE][xX][eE]*-*c*|*SHELL*-*c*|*su\ *-*c*|*runuser\ *-*c*)
+  # Regex, not `*sh\ *-*c*`: a 3-literal glob is O(n^3) on a miss in bash 3.2 (16KB: 22s).
+  local _sc_g="" _sc_grx="(sh['\"]? |[sS][hH]\\.[eE][xX][eE]|SHELL|su |runuser ).*-.*c"
+  [[ "$cmd" =~ $_sc_grx ]] && _sc_g=1
+  case "$_sc_g" in
+    1)
       local _sc_scan="$cmd" _sc_body
       # A -c body quoted inside a commit/PR/release MESSAGE is prose, not a
       # command: blank those values first, exactly as safety.sh's CMD_SCAN does,
@@ -677,11 +685,11 @@ normalize_cmd() {
       _sc_tails=""; local _sc_scan0="$_sc_scan"
       # Only a shell spelling enters this loop: _sc_shc is slow to FAIL on a long
       # command, and an su-only command has nothing for it to find.
-      case "$cmd" in *sh\ *-*c*|*sh[\'\"]\ *-*c*|*[sS][hH].[eE][xX][eE]*-*c*|*SHELL*-*c*) ;; *) _sc_scan="" ;; esac
+      _sc_grx="(sh['\"]? |[sS][hH]\\.[eE][xX][eE]|SHELL).*-.*c"; [[ "$cmd" =~ $_sc_grx ]] || _sc_scan=""
       for _sc_i in 1 2 3 4 5; do
         [[ "$_sc_scan" =~ $_sc_shc ]] || break
         _sc_body="${BASH_REMATCH[7]}"
-        _sc_scan="${_sc_scan#*"${BASH_REMATCH[0]}"}"
+        _sb_h="${_sc_scan%%"${BASH_REMATCH[0]}"*}"; _sc_scan="${_sc_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         case "$_sc_scan" in
           # More pieces of the same word follow: join them all (sc_join_word_into).
           [!\;\&\|[:space:]]*) sc_join_word_into "$_sc_body$_sc_scan"; _sc_body="$_SC_JW" ;;
@@ -699,7 +707,7 @@ normalize_cmd() {
       _sc_scan="$_sc_scan0"
       for _sc_i in 1 2 3; do
         [[ "$_sc_scan" =~ (^|[[:space:]\;\&\|\(\`])(su|runuser)[[:space:]] ]] || break
-        _sc_scan="${_sc_scan#*"${BASH_REMATCH[0]}"}"
+        _sb_h="${_sc_scan%%"${BASH_REMATCH[0]}"*}"; _sc_scan="${_sc_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         [[ "$_sc_scan" =~ $_su_rx ]] || continue
         _sc_body="${BASH_REMATCH[3]}"
         # A slice, not ${v#match}: that strip is quadratic in the match length on bash 3.2.
@@ -723,7 +731,7 @@ normalize_cmd() {
       local _tr_scan="$cmd" _tr_rx='(^|[;&|(`{]|[[:space:]](then|do|else))[[:space:]]*trap[[:space:]]+(--[[:space:]]+)?([^-[:space:];&|][^[:space:];&|]*)' _tr_tails=""
       for _sc_i in 1 2 3; do
         [[ "$_tr_scan" =~ $_tr_rx ]] || break
-        _tr_scan="${_tr_scan#*"${BASH_REMATCH[0]}"}"
+        _sb_h="${_tr_scan%%"${BASH_REMATCH[0]}"*}"; _tr_scan="${_tr_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         sc_join_word_into "${BASH_REMATCH[4]}$_tr_scan"
         [ -n "${_SC_JW//[[:space:]]/}" ] && _tr_tails="$_tr_tails ; $_SC_JW"
       done
@@ -778,7 +786,7 @@ normalize_cmd() {
         else
           break
         fi
-        _sb_scan="${_sb_scan/"${BASH_REMATCH[0]}"/ }"
+        _sb_h="${_sb_scan%%"${BASH_REMATCH[0]}"*}"; _sb_scan="$_sb_h ${_sb_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         [ -n "${_sb_body//[[:space:]]/}" ] && _sc_tails="$_sc_tails ; $_sb_body"
         # 2026-11-15: a backtick inside a $( ) body was taken with it and never
         # scanned again. Re-queue a body that still holds a substitution.
@@ -852,12 +860,12 @@ normalize_cmd() {
         _qp_rx='([;&|(`{][[:space:]]*)["'"$_qp_q"'][^"'"$_qp_q"']*[/\\]([[:alpha:]][[:alnum:]_-]*)(\.[eE][xX][eE])?["'"$_qp_q"']([[:space:]]|$)'
         for _sc_i in 1 2 3 4 5 6 7 8; do
           [[ "$_qp_scan" =~ $_qp_rx ]] || break
-          _qp_scan="${_qp_scan#*"${BASH_REMATCH[0]}"}"
+          _sb_h="${_qp_scan%%"${BASH_REMATCH[0]}"*}"; _qp_scan="${_qp_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
           _qp_w="${BASH_REMATCH[2]}"
           case "$_qp_w" in *[[:upper:]]*) _qp_w=$(printf '%s' "$_qp_w" | tr '[:upper:]' '[:lower:]') ;; esac
           # Prefix + suffix, not ${v/x/y}: a quoted y keeps its quotes on bash 3.2,
           # an unquoted one expands `&` on 5.2.
-          _qp_out="${_qp_out%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}$_qp_w${BASH_REMATCH[4]}${_qp_out#*"${BASH_REMATCH[0]}"}"; _qp_hit=1
+          _sb_h="${_qp_out%%"${BASH_REMATCH[0]}"*}"; _qp_out="$_sb_h${BASH_REMATCH[1]}$_qp_w${BASH_REMATCH[4]}${_qp_out:${#_sb_h}+${#BASH_REMATCH[0]}}"; _qp_hit=1
         done
         [ -n "$_qp_hit" ] && cmd="$cmd ; ${_qp_out#;}"
       fi
@@ -877,7 +885,7 @@ normalize_cmd() {
         local _cf_rx='[;&|(`{][[:space:]]*([[:alpha:]][[:alnum:]_-]*)(\.[eE][xX][eE])?([[:space:]]|$)'
         for _sc_i in 1 2 3 4 5 6 7 8; do
           [[ "$_cf_scan" =~ $_cf_rx ]] || break
-          _cf_scan="${_cf_scan#*"${BASH_REMATCH[0]}"}"
+          _sb_h="${_cf_scan%%"${BASH_REMATCH[0]}"*}"; _cf_scan="${_cf_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
           _cf_w="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; _cf_l="${BASH_REMATCH[1]}"
           case "$_cf_l" in *[[:upper:]]*) _cf_l=$(printf '%s' "$_cf_l" | tr '[:upper:]' '[:lower:]') ;; esac
           [ "$_cf_l" = "$_cf_w" ] && continue
@@ -888,7 +896,7 @@ wipefs|fdisk|diskutil|crontab|launchctl|rsync|scp|ssh|tar|gh|npm|npx) ;;
             *) continue ;;
           esac
           _cf_rep="${BASH_REMATCH[0]/"$_cf_w"/$_cf_l}"
-          _cf_out="${_cf_out/"${BASH_REMATCH[0]}"/$_cf_rep}"; _cf_hit=1
+          _sb_h="${_cf_out%%"${BASH_REMATCH[0]}"*}"; _cf_out="$_sb_h$_cf_rep${_cf_out:${#_sb_h}+${#BASH_REMATCH[0]}}"; _cf_hit=1
         done
         [ -n "$_cf_hit" ] && cmd="$cmd ; ${_cf_out#;}"
       fi
@@ -913,22 +921,24 @@ wipefs|fdisk|diskutil|crontab|launchctl|rsync|scp|ssh|tar|gh|npm|npx) ;;
       _ac_rx='\$'"$_ac_q"'([^'"$_ac_q"']*\\[^'"$_ac_q"']*)'"$_ac_q"
       for _sc_i in 1 2 3 4; do
         [[ "$_ac_scan" =~ $_ac_rx ]] || break
-        _ac_scan="${_ac_scan#*"${BASH_REMATCH[0]}"}"
+        _sb_h="${_ac_scan%%"${BASH_REMATCH[0]}"*}"; _ac_scan="${_ac_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         printf -v _ac_d '%b' "${BASH_REMATCH[1]}" 2>/dev/null || continue
-        _ac_out="${_ac_out/"${BASH_REMATCH[0]}"/$_ac_d}"; _ac_hit=1
+        _sb_h="${_ac_out%%"${BASH_REMATCH[0]}"*}"; _ac_out="$_sb_h$_ac_d${_ac_out:${#_sb_h}+${#BASH_REMATCH[0]}}"; _ac_hit=1
       done
       [ -n "$_ac_hit" ] && cmd="$cmd ; $_ac_out"
       ;;
   esac
   # `${NAME:-default}` runs as its default when NAME is unset: `cat ${CODEX_HOME:-~/.codex}/auth.json`.
-  case "$_sb_src" in
-    *'${'*[-=]*'}'*)
+  local _pd_g="" _pd_grx='\$\{.*[-=].*\}'
+  [[ "$_sb_src" =~ $_pd_grx ]] && _pd_g=1
+  case "$_pd_g" in
+    1)
       local _pd_scan="$_sb_src" _pd_out="$_sb_src" _pd_hit=""
       local _pd_rx='\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=]([^{}$]*)\}'
       for _sc_i in 1 2 3 4; do
         [[ "$_pd_scan" =~ $_pd_rx ]] || break
-        _pd_scan="${_pd_scan#*"${BASH_REMATCH[0]}"}"
-        _pd_out="${_pd_out/"${BASH_REMATCH[0]}"/${BASH_REMATCH[1]}}"; _pd_hit=1
+        _sb_h="${_pd_scan%%"${BASH_REMATCH[0]}"*}"; _pd_scan="${_pd_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
+        _sb_h="${_pd_out%%"${BASH_REMATCH[0]}"*}"; _pd_out="$_sb_h${BASH_REMATCH[1]}${_pd_out:${#_sb_h}+${#BASH_REMATCH[0]}}"; _pd_hit=1
       done
       [ -n "$_pd_hit" ] && cmd="$cmd ; $_pd_out"
       ;;
@@ -941,7 +951,7 @@ wipefs|fdisk|diskutil|crontab|launchctl|rsync|scp|ssh|tar|gh|npm|npx) ;;
       for _sc_i in 1 2 3 4; do
         [[ "$_va_scan" =~ $_va_rx ]] || break
         _va_n="${BASH_REMATCH[2]}"; _va_v="${BASH_REMATCH[3]}"
-        _va_scan="${_va_scan#*"${BASH_REMATCH[0]}"}"
+        _sb_h="${_va_scan%%"${BASH_REMATCH[0]}"*}"; _va_scan="${_va_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         _va_v="${_va_v:1:${#_va_v}-2}"
         _va_use='(^|[;&|({`][[:space:]]*)\$(\{'"$_va_n"'\}|'"$_va_n"')([^[:alnum:]_]|$)'
         [ -n "$_va_v" ] && [[ "$_sb_src" =~ $_va_use ]] && cmd="$cmd ; $_va_v"

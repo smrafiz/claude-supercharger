@@ -288,7 +288,7 @@ if _cat_enabled "filesystem"; then
       # the python resolver and the Windows text arm alike. Drop each redirect and its
       # target here, once, so every check below sees operands only. Slices, not ${v/x/y}.
       while [[ "$args" =~ (^|[[:space:]])[0-9]*(&?>>?|<|>&|<&)[[:space:]]*[^[:space:]]* ]]; do
-        args="${args%%"${BASH_REMATCH[0]}"*} ${args#*"${BASH_REMATCH[0]}"}"
+        _sb_split "$args" "${BASH_REMATCH[0]}"; args="$_sb_h $_sb_t"
       done
 
       # v4.2.0: -R is the same flag as -r (rm(1)); lowercase-only let -Rf through.
@@ -318,7 +318,7 @@ if _cat_enabled "filesystem"; then
             HOME|PWD) ;;
             *) _RM_VAR_ASK="${BASH_REMATCH[2]}"; break ;;
           esac
-          _rmv_rest="${_rmv_rest#*"${BASH_REMATCH[0]}"}"
+          _sb_split "$_rmv_rest" "${BASH_REMATCH[0]}"; _rmv_rest="$_sb_t"
         done
       fi
 
@@ -482,7 +482,7 @@ PYEOF
             args="${args//\\//}"
             while [[ "$args" =~ (^|[[:space:]\"])([A-Za-z]):/ ]]; do
               _d=$(printf '%s' "${BASH_REMATCH[2]}" | tr 'A-Z' 'a-z')
-              args="${args/"${BASH_REMATCH[0]}"/${BASH_REMATCH[1]}/$_d/}"
+              _sb_split "$args" "${BASH_REMATCH[0]}"; args="$_sb_h${BASH_REMATCH[1]}/$_d/$_sb_t"
             done
             # Home itself, or another user's home (/c/Users/x) — python check 3.
             for _tok in $args; do
@@ -1372,7 +1372,7 @@ if _cat_enabled "network"; then
   if [[ "$CMD_SCAN" =~ $_PIPE_JS ]]; then
     _pj_rt="${BASH_REMATCH[3]}" _pj_flag="${BASH_REMATCH[6]}"
     # The script text: everything after the flag (plus a `-e'code'` glued to it).
-    _pj_code="${CMD_SCAN#*"${BASH_REMATCH[0]}"}"
+    _sb_split "$CMD_SCAN" "${BASH_REMATCH[0]}"; _pj_code="$_sb_t"
     case "$_pj_flag" in *[\'\"]*) _pj_code="${_pj_flag#*[\'\"]} $_pj_code" ;; esac
     _pj_inline=0
     case "$_pj_rt:$_pj_flag" in
@@ -1392,7 +1392,7 @@ if _cat_enabled "network"; then
   _PIPE_PY='(^|[^[:alnum:]_])(curl|wget)[^|]*\|[[:space:]]*(python[0-9.]*|perl|ruby)(([[:space:]]+([^[:space:]]+))?)([[:space:]]|[;&|)]|$)'
   if [[ "$CMD_SCAN" =~ $_PIPE_PY ]]; then
     _pp_rt="${BASH_REMATCH[3]}" _pp_flag="${BASH_REMATCH[6]}"
-    _pp_code="${CMD_SCAN#*"${BASH_REMATCH[0]}"}"
+    _sb_split "$CMD_SCAN" "${BASH_REMATCH[0]}"; _pp_code="$_sb_t"
     case "$_pp_flag" in *[\'\"]*) _pp_code="${_pp_flag#*[\'\"]} $_pp_code" ;; esac
     _pp_inline=0
     case "$_pp_rt:$_pp_flag" in
@@ -1614,7 +1614,7 @@ _sc_secret_name() {
 }
 _sc_secret_refs() { printf '%s\n' "$1" | LC_ALL=C grep -oE '\$\{?[A-Z][A-Z0-9_]*' | tr -d '${' || true; }
 if _cat_enabled "credentials"; then
-  _sp_hit=""
+  _sp_hit="" _sp_refs=""
   # Heredoc bodies are code or data for another program, not shell output; drop them.
   # _SP_BLANK also blanks quoted strings, for flags that must sit outside quotes.
   _SP_SRC=$(printf '%s\n' "$CMD_SCAN" | awk '
@@ -1627,9 +1627,13 @@ if _cat_enabled "credentials"; then
     while IFS= read -r _sp_seg; do
       if ! [[ "$_sp_seg" =~ ^[[:space:]]*(echo|printf|printenv)[[:space:]]+(.*)$ ]]; then continue; fi
       if [ "${BASH_REMATCH[1]}" = printenv ]; then _sp_names=$(printf '%s\n' "${BASH_REMATCH[2]}" | tr -s ' \t' '\n\n')
-      else _sp_names=$(_sc_secret_refs "${BASH_REMATCH[2]}"); fi
+      else _sp_refs="${_sp_refs}${BASH_REMATCH[2]}"$'\n'; continue; fi
       while IFS= read -r _sp_n; do if _sc_secret_name "$_sp_n"; then _sp_hit="$_sp_n"; break 2; fi; done <<< "$_sp_names"
     done < <(printf '%s\n' "$_SP_SRC" | tr ';&|' '\n\n\n')
+    # One grep for every echo/printf argument, not three forks per segment.
+    if [ -z "$_sp_hit" ] && [ -n "$_sp_refs" ]; then
+      while IFS= read -r _sp_n; do if _sc_secret_name "$_sp_n"; then _sp_hit="$_sp_n"; break; fi; done < <(_sc_secret_refs "$_sp_refs")
+    fi
   ;; esac
   [ -z "$_sp_hit" ] || block "prints the secret-named variable $_sp_hit into the transcript; check it is set with [ -n \"\$$_sp_hit\" ] or its length with \${#$_sp_hit}"
   # curl in verbose or trace mode echoes every request header, Authorization included.
@@ -1881,15 +1885,15 @@ _selfmod_scan() {
   [[ "$COMMAND" =~ printf[[:space:]]+-v|(^|[^A-Za-z0-9_])(eval|declare|typeset|let|export|local|mapfile|readarray)[[:space:]] ]] && return 0
   local rest="$COMMAND" v n r out p
   while [[ "$rest" =~ ([A-Za-z_][A-Za-z0-9_]*)=\"?\$\(mktemp ]]; do
-    v="${BASH_REMATCH[1]}"; rest="${rest#*"${BASH_REMATCH[0]}"}"
+    v="${BASH_REMATCH[1]}"; _sb_split "$rest" "${BASH_REMATCH[0]}"; rest="$_sb_t"
     n=0; r="$COMMAND"
-    while [[ "$r" =~ (^|[^A-Za-z0-9_])${v}= ]]; do n=$((n + 1)); r="${r#*"${BASH_REMATCH[0]}"}"; done
+    while [[ "$r" =~ (^|[^A-Za-z0-9_])${v}= ]]; do n=$((n + 1)); _sb_split "$r" "${BASH_REMATCH[0]}"; r="$_sb_t"; done
     [ "$n" -eq 1 ] || continue
     [[ "$COMMAND" =~ (for|read)[^\;\&\|]*[[:space:]]${v}([[:space:]\;]|$) ]] && continue
     p="\\\$\\{?${v}\\}?/[^[:space:]\"';&|]*"
     out=""; r="$_SM_SCAN"
     while [[ "$r" =~ $p ]]; do
-      out+="${r%%"${BASH_REMATCH[0]}"*}/tmp/mktemp-path"; r="${r#*"${BASH_REMATCH[0]}"}"
+      _sb_split "$r" "${BASH_REMATCH[0]}"; out+="$_sb_h/tmp/mktemp-path"; r="$_sb_t"
     done
     _SM_SCAN="$out$r"
   done
@@ -1947,8 +1951,11 @@ fi
 # Fast-path: skip the fork unless the command contains a trigger keyword.
 _NEED_PY=false
 _CRED_PATH=false   # a credential file or dir: the deep scan is its only Bash-side check
+# Regex, not `*python*\ -*c*` globs: a 3-literal glob is O(n^3) on a miss in bash 3.2.
+_NP_RX='python.* -.*c|node -.*e|node -.*p|perl -.*e|ruby -.*e|php.* -.*r|awk.*system'
+_sc_bytes_match "$CMD" "$_NP_RX" && _NEED_PY=true
 case "$CMD" in
-  *python*\ -*c*|*node\ -*e*|*node\ --eval*|*node\ -*p*|*node\ --print*|*perl\ -*e*|*ruby\ -*e*|*dash\ -c*|*ksh\ -c*|*fish\ -c*) _NEED_PY=true ;;
+  *node\ --eval*|*node\ --print*|*dash\ -c*|*ksh\ -c*|*fish\ -c*) _NEED_PY=true ;;
   *npx*\ -c*|*deno\ eval*|*bun\ -e*|*bun\ --eval*) _NEED_PY=true ;;
   # v2.7.14: gate must be a SUPERSET of safety-detect.py's _SENSITIVE_NAME_RE,
   # else those detector patterns are unreachable. Added .my.cnf/.authinfo/.crt/.cer.
@@ -1989,7 +1996,6 @@ case "$CMD" in
   # v2.29.37: php -r and awk system() are interpreters like the ones above; both
   # execute arbitrary code and neither was in this gate.
   # 2026-11-15: `php -nr` (clustered) -- the detector matches it, so must the gate.
-  *php*\ -*r*|*awk*system*) _NEED_PY=true ;;
   *aws*|*gsutil*|*azcopy*|*az\ storage*|*rclone*|*s3cmd*) _NEED_PY=true ;;
   *nc\ *|*netcat*) _NEED_PY=true ;;
   *dnscat*|*iodine*|*dns2tcp*|*dnsexfil*) _NEED_PY=true ;;
