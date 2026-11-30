@@ -83,14 +83,16 @@ if not shell and not install:
     sys.exit(0)
 
 payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": shell}, "cwd": cwd}) if shell else "-"
-sys.stdout.write(payload + "\t" + (install or "-"))
+# length-prefixed: bash splitting a 128 KB string at a tab with %%/# is quadratic (timeout)
+sys.stdout.write("%d\t%s\t%s" % (len(payload), payload, install or "-"))
 PYEOF
 )
 
 [ -z "$EXTRACT" ] && exit 0
 
-SHELL_PAYLOAD="${EXTRACT%%$'\t'*}"
-INSTALL_REASON="${EXTRACT#*$'\t'}"
+_NB_HEAD="${EXTRACT:0:24}"; _NB_LEN="${_NB_HEAD%%$'\t'*}"
+SHELL_PAYLOAD="${EXTRACT:$((${#_NB_LEN}+1)):_NB_LEN}"
+INSTALL_REASON="${EXTRACT:$((${#_NB_LEN}+2+_NB_LEN))}"
 
 # 1. Route extracted shell through safety.sh — inherits its full rule set (parity,
 #    no drift). If it denies (exit 2), relay its decision verbatim.

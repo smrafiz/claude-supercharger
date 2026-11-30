@@ -733,7 +733,7 @@ normalize_cmd() {
         [[ "$_tr_scan" =~ $_tr_rx ]] || break
         _sb_h="${_tr_scan%%"${BASH_REMATCH[0]}"*}"; _tr_scan="${_tr_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
         sc_join_word_into "${BASH_REMATCH[4]}$_tr_scan"
-        [ -n "${_SC_JW//[[:space:]]/}" ] && _tr_tails="$_tr_tails ; $_SC_JW"
+        case "$_SC_JW" in *[![:space:]]*) _tr_tails="$_tr_tails ; $_SC_JW" ;; esac
       done
       [ -n "$_tr_tails" ] && { cmd="$cmd$_tr_tails"; _sb_src="$_sb_src$_tr_tails"; }
       ;;
@@ -787,7 +787,7 @@ normalize_cmd() {
           break
         fi
         _sb_h="${_sb_scan%%"${BASH_REMATCH[0]}"*}"; _sb_scan="$_sb_h ${_sb_scan:${#_sb_h}+${#BASH_REMATCH[0]}}"
-        [ -n "${_sb_body//[[:space:]]/}" ] && _sc_tails="$_sc_tails ; $_sb_body"
+        case "$_sb_body" in *[![:space:]]*) _sc_tails="$_sc_tails ; $_sb_body" ;; esac
         # 2026-11-15: a backtick inside a $( ) body was taken with it and never
         # scanned again. Re-queue a body that still holds a substitution.
         case "$_sb_body" in *'$('*|*'`'*|*'<('*|*'>('*) _sb_scan="$_sb_scan ; $_sb_body" ;; esac
@@ -1188,6 +1188,11 @@ split_segments() {
   # project's own API, `curl | node` JSON parsing). Costs per continuation.
   # Windows python prints CRLF, so the continuation can arrive as backslash-CR-LF,
   # and a CRLF already in the command doubles to CR-CR-LF. Drop CRs before LF.
+  # Past 3000 chars ${v//x/y} is quadratic on bash 3.2 (16 KB of CRLF lines took 30 s): one sed pass
+  # drops every CR run before an LF. The X sentinel keeps the last line's own trailing CRs and newlines.
+  if [ "${#cmd}" -gt 3000 ]; then
+    case "$cmd" in *$'\r\n'*) _crlf=$(printf '%sX' "$cmd" | LC_ALL=C sed $'s/\r*$//') && cmd="${_crlf%X}" ;; esac
+  fi
   while :; do case "$cmd" in *$'\r\n'*) cmd="${cmd//$'\r\n'/$'\n'}" ;; *) break ;; esac; done
   case "$cmd" in *\\$'\n'*) cmd="${cmd//\\$'\n'/ }" ;; esac
   # v2.8.12: fork-free fast-path. The python splitter only earns its ~31ms fork

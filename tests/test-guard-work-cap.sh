@@ -23,7 +23,7 @@ else:
     d = {"tool_name": "Bash", "session_id": "gwc", "cwd": "/tmp", "tool_input": {"command": v}}
 env = dict(os.environ, SUPERCHARGER_STATE=state)
 try:
-    r = subprocess.run([os.environ.get("BASH", "bash"), hook], input=json.dumps(d), capture_output=True, text=True, timeout=30, env=env)
+    r = subprocess.run([os.environ.get("BASH", "bash"), hook], input=json.dumps(d), capture_output=True, text=True, timeout=15, env=env)
 except subprocess.TimeoutExpired:
     print("timeout"); sys.exit()
 o = r.stdout
@@ -58,6 +58,16 @@ g=$(SUPERCHARGER_GUARD_MAX_WORK=1000 run "$H" "$T/s5" "$CMD"); expect "SUPERCHAR
 for bad in abc 0 ""; do
   g=$(SUPERCHARGER_GUARD_MAX_WORK="$bad" run "$H" "$T/s5" "$CMD"); expect "MAX_WORK='$bad' falls back to the default" allow "$g"
 done
+
+# an invalid limit must fall back to the default 65536, not disable the cap
+for bad in abc 0 ""; do
+  g=$(SUPERCHARGER_GUARD_MAX_WORK="$bad" run "$H" "$T/s8" "'a;'*40000"); expect "MAX_WORK='$bad' with W > 65536 still asks" ask "$g"
+done
+
+# pre-existing quadratic paths that made the hook time out below the cap (bash 3.2): must FINISH
+g=$(run "$H" "$T/q1" "'echo \$('+'a '*4000+'); rm -rf ~/'"); expect "4000-word \$( ) body finishes" deny "$g"
+g=$(run "$H" "$T/q2" "'echo \$('+'a '*8000+'); rm -rf ~/'"); expect "8000-word \$( ) body finishes" deny "$g"
+g=$(run "$H" "$T/q3" "'echo a\r\n'*2700+'rm -rf ~/'"); expect "2700 CRLF lines finish" deny "$g"
 
 # controls: under the cap, normal verdicts (same as the base commit)
 g=$(run "$H" "$T/c1" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*500+'EOF'"); expect "500-line cat heredoc" allow "$g"
