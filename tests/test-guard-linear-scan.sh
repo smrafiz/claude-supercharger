@@ -154,4 +154,42 @@ nrow deny 'IFS=NBSP rm -rf ~/'    "IFS=\$'\\xc2\\xa0'; c='rm${_nb}-rf${_nb}~/'; 
 nrow deny 'sudo rm -rf / NBSP'    "IFS=\$'\\xc2\\xa0'; c=\"sudo${_nb}rm${_nb}-rf${_nb}/\"; \$c"
 nrow deny 'printenv GH_TOKEN NBSP' "IFS=\$'\\xc2\\xa0'; c=\"printenv${_nb}GH_TOKEN\"; \$c"
 
+# --- (e) invalid UTF-8 bytes: the gates must test bytes, as the old globs did -----------------------------
+# bash 3.2 `[[ =~ ]]` finds no match in a UTF-8 locale when the subject holds an invalid byte; a gate
+# that replaced a glob with it went blind and the detector never ran (deny -> allow). Bytes are built
+# in python escapes, never literal. Master 6d0ef318 answers deny on every row.
+timed_bytes() {  # timed_bytes <python bytes expr> -> deny | ask | allow | timeout | crash:N
+  LANG="$_loc" LC_ALL="$_loc" python3 - "$H" "$1" "$BASH" <<'PY'
+import os, subprocess, sys
+h, expr, sh = sys.argv[1], sys.argv[2], sys.argv[3]
+cmd = eval(expr)
+j = b'{"tool_name":"Bash","session_id":"gls3","cwd":"/tmp","tool_input":{"command":"' + cmd + b'"}}'
+try:
+    r = subprocess.run([sh, h], input=j, capture_output=True, timeout=60, env=dict(os.environ))
+except subprocess.TimeoutExpired:
+    print("timeout"); sys.exit()
+o = r.stdout.decode('latin-1')
+if r.returncode not in (0, 2):
+    print("crash:%d" % r.returncode); sys.exit()
+print("deny" if r.returncode == 2 or '"permissionDecision":"deny"' in o else "ask" if '"permissionDecision":"ask"' in o else "allow")
+PY
+}
+brow() {  # brow <verdict> <label> <python bytes expr>
+  local d; d=$(timed_bytes "$3")
+  begin_test "linear scan: invalid byte: $2: $1"
+  [ "$d" = "$1" ] && pass || fail "got $d under $_loc: $2"
+}
+_PYB="b\"python3 -c 'import os; os.system(chr(114)+chr(109)+chr(32)+chr(45)+chr(114)+chr(102)+chr(32)+chr(47))'\""
+brow deny 'python -c ... # 0xFF'        "$_PYB + b' # \\xff'"
+brow deny 'python -c ... # 0xC0'        "$_PYB + b' # \\xc0'"
+brow deny 'python -c ... # lone 0xC3'   "$_PYB + b' # \\xc3'"
+brow deny 'python -c ... # trunc E2 80' "$_PYB + b' # \\xe2\\x80'"
+brow deny 'echo 0xFF; python -c ...'    "b'echo \\xff; ' + $_PYB"
+brow deny 'perl -e # 0xFF'              "b\"perl -e 'system(1)' # \\xff\""
+brow deny 'echo 0xFF; perl -e'          "b\"echo \\xff; perl -e 'system(1)'\""
+brow deny 'awk system # 0xFF'           "b\"awk 'BEGIN{system(1)}' # \\xff\""
+brow deny 'echo 0xFF; awk system'       "b\"echo \\xff; awk 'BEGIN{system(1)}'\""
+brow deny 'php -r # 0xFF'               "b\"php -r 'system(1);' # \\xff\""
+brow deny 'echo 0xFF; php -r'           "b\"echo \\xff; php -r 'system(1);'\""
+
 report

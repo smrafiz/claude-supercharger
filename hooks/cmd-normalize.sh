@@ -197,6 +197,11 @@ SCPYEOF
 # A leading redirection: `2>&1`, `&>f`, `>| f`, `< f`.
 # Built once at source time: the prelude runs once per segment.
 _SC_RD_RX='^([0-9]*|&)(>>|>[|&]?|<&?)[[:space:]]*('"'"'[^'"'"']*'"'"'|"[^"]*"|[^[:space:]<>(&|;'"'"'"]+)[[:space:]]+'
+# Helpers for code that runs in the CALLER's locale. bash 3.2 `[[ =~ ]]` finds no match when the subject
+# holds an invalid UTF-8 byte (a glob matched raw bytes), so a gate that replaced a glob must test bytes.
+# `local LC_ALL=C` is restored on return. _sb_split: _sb_h = text before the first $2 in $1, _sb_t = after it.
+_sc_bytes_match() { local LC_ALL=C; [[ "$1" =~ $2 ]]; }
+_sb_split() { local LC_ALL=C; _sb_h="${1%%"$2"*}"; _sb_t="${1:${#_sb_h}+${#2}}"; }
 _sc_wrapper_prelude_into() {
   local cmd="$1"
   local _before_struct _cr _crt
@@ -470,7 +475,7 @@ _sc_wrapper_prelude_into() {
             _g_pad="${_g_pad// --$_g_p / --$_g_full }"
           done
           while [[ "$_g_pad" =~ [[:space:]]--force=[^[:space:]]* ]]; do
-            _sb_h="${_g_pad%%"${BASH_REMATCH[0]}"*}"; _g_pad="$_sb_h --force${_g_pad:${#_sb_h}+${#BASH_REMATCH[0]}}"
+            _sb_split "$_g_pad" "${BASH_REMATCH[0]}"; _g_pad="$_sb_h --force$_sb_t"
           done
           _g_pad="${_g_pad# }"; cmd="${_g_pad% }"
           ;;
