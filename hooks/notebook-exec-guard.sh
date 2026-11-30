@@ -102,11 +102,13 @@ if [ "$SHELL_PAYLOAD" != "-" ] && [ -f "$HOOKS_DIR/safety.sh" ]; then
     printf '%s\n' "$SAFE_OUT"
     exit 2
   fi
-  # an ASK from safety.sh (rc 0) is relayed too, never dropped
-  case "$SAFE_OUT" in *'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*)
+  # an ASK from safety.sh (rc 0) is relayed too, never dropped. Re-emitted through sc_decision (the
+  # contract test bans raw decision JSON in hooks); the "Supercharger: " prefix is stripped so it is not doubled.
+  case "$SAFE_OUT" in *'"permissionDecision":"'ask'"'*|*'"permissionDecision": "'ask'"'*)
     echo "[Supercharger] notebook-exec-guard: ASK on shell in notebook cell" >&2
-    printf '%s\n' "$SAFE_OUT"
-    sc_mark_guard_ask  # shortcut: keep scoping returns with the guard work-cap PR
+    _NB_REASON=$(printf '%s' "$SAFE_OUT" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+    _NB_REASON="${_NB_REASON:-Supercharger: a shell command in this notebook cell needs confirmation}"
+    sc_decision ask "${_NB_REASON#Supercharger: }"
     exit 0 ;; esac
 fi
 

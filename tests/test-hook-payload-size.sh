@@ -77,6 +77,9 @@ begin_test "notebook-exec-guard: an ordinary safety.sh ask is relayed but NOT a 
 mkdir -p "$T/ks2/scope"
 got=$(SUPERCHARGER_STATE="$T/ks2" SUPERCHARGER_ASK_SQL_DELETE=1 verdict "$HOOKS_DIR/notebook-exec-guard.sh" "$T/nbsql.json" 20)
 [ "${got#*|}" = ask ] && [ -s "$T/ks2/scope/.guard-asks" ] && [ ! -s "$T/ks2/scope/.guard-asks-keep" ] && pass || fail "got $got keep=$(wc -c < "$T/ks2/scope/.guard-asks-keep" 2>/dev/null)"
+begin_test "notebook-exec-guard: the relayed ask comes from the helper (one Supercharger: prefix)"
+R=$(SUPERCHARGER_STATE="$T/ks2" SUPERCHARGER_ASK_SQL_DELETE=1 bash "$HOOKS_DIR/notebook-exec-guard.sh" < "$T/nbsql.json" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
+case "$R" in "Supercharger: Supercharger:"*|"") fail "reason: $R" ;; "Supercharger: "*) pass ;; *) fail "reason: $R" ;; esac
 begin_test "memory-write-guard: the missing-detector ask is a keep ask"
 mkdir -p "$T/ks3/scope"
 SUPERCHARGER_STATE="$T/ks3" verdict "$T/h/memory-write-guard.sh" "$T/p-mem-2000.json" 20 >/dev/null
