@@ -202,8 +202,14 @@ _SC_RD_RX='^([0-9]*|&)(>>|>[|&]?|<&?)[[:space:]]*('"'"'[^'"'"']*'"'"'|"[^"]*"|[^
 # `local LC_ALL=C` is restored on return. _sb_split: _sb_h = text before the first $2 in $1, _sb_t = after it.
 _sc_bytes_match() { local LC_ALL=C; [[ "$1" =~ $2 ]]; }
 _sb_split() { local LC_ALL=C; _sb_h="${1%%"$2"*}"; _sb_t="${1:${#_sb_h}+${#2}}"; }
-_SC_OVER_MARK="__SC_WRAPPER_OVERFLOW__"
+_SC_OVER_MARK="${_SC_OVER_MARK:-__SC_WRAPPER_OVERFLOW__}"   # safety.sh overrides it with a per-call nonce
 _SC_WP_OVER=""
+# Past the pass bound: drop the whole leading run of BARE keywords/wrappers in ONE regex match and one slice
+# (linear), so the verb behind them is still scanned. Only exposes more of the command; options stay unstripped.
+_sc_wp_bulk() {
+  [[ "$cmd" =~ ^((if|then|elif|else|do|while|until|for|fi|done|time|\!|sudo|command|builtin|exec|env|doas|nohup|setsid|nice|ionice|timeout|stdbuf|chrt|taskset|xargs|parallel|busybox|caffeinate|xcrun|arch|chronic|unbuffer|flock|watch|script|wsl|proxychains|proxychains4)[[:space:]]+)+ ]] && cmd="${cmd:${#BASH_REMATCH[0]}}"
+  return 0
+}
 _sc_wrapper_prelude_into() {
   local cmd="$1"
   local _before_struct _cr _crt
@@ -233,7 +239,6 @@ _sc_wrapper_prelude_into() {
   while :; do
     _before_all="$cmd"
     while :; do
-      _wp_n=$((_wp_n + 1)); [ "$_wp_n" -gt 64 ] && { _SC_WP_OVER=1; break; }
       _before_struct="$cmd"
       cmd="${cmd#"${cmd%%[![:space:]]*}"}"
       # v4.2.0: also drop the group's CLOSING token. Stripping only the opener left
@@ -331,6 +336,7 @@ _sc_wrapper_prelude_into() {
           [ -n "$_crt" ] && cmd="$_cr" ;;
       esac
       [ "$cmd" = "$_before_struct" ] && break
+      _wp_n=$((_wp_n + 1)); [ "$_wp_n" -gt 64 ] && { _SC_WP_OVER=1; _sc_wp_bulk; break; }
     done
   # v2.29.32: WRAPPER PRELUDE. This loop used to be `^(sudo|command|env)[[:space:]]+`
   # and that was two defects at once, both found by probing the live hooks against
@@ -361,7 +367,7 @@ _sc_wrapper_prelude_into() {
   esac
   # v4.1.14: busybox is a multi-call launcher — `busybox rm -rf /` runs rm.
   while [[ "$cmd" =~ ^(sudo|command|builtin|exec|env|doas|nohup|setsid|nice|ionice|timeout|stdbuf|chrt|taskset|xargs|parallel|busybox|caffeinate|xcrun|arch|chronic|unbuffer|flock|watch|script|wsl|proxychains|proxychains4)[[:space:]]+ ]]; do
-    _wp_n=$((_wp_n + 1)); [ "$_wp_n" -gt 64 ] && { _SC_WP_OVER=1; break; }
+    _wp_n=$((_wp_n + 1)); [ "$_wp_n" -gt 64 ] && { _SC_WP_OVER=1; _sc_wp_bulk; break; }
     _w="${BASH_REMATCH[1]}"
     cmd="${cmd#"${BASH_REMATCH[0]}"}"
     while :; do

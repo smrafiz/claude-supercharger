@@ -70,12 +70,23 @@ g=$(run "$H" "$T/q2" "'echo \$('+'a '*8000+'); rm -rf ~/'"); expect "8000-word \
 g=$(run "$H" "$T/q3" "'echo a\r\n'*1000+'rm -rf ~/'"); expect "1000 CRLF lines finish (W 24000; 2700 lines is over the cap now)" deny "$g"
 
 # stacked keywords/wrappers: each strip pass is O(length); past 64 the guard asks (keep) instead of timing out
-g=$(run "$H" "$T/w1" "'echo | '+'! '*8000+'rm -rf ~/'"); expect "echo | then 8000 '! ' (finishes)" ask "$g"
-g=$(run "$H" "$T/w2" "'echo | '+'time '*6500+'rm -rf ~/'"); expect "echo | then 6500 'time ' (finishes)" ask "$g"
+g=$(run "$H" "$T/w1" "'echo | '+'! '*8000+'rm -rf ~/'"); expect "echo | then 8000 '! ' (finishes, a real deny wins)" deny "$g"
+g=$(run "$H" "$T/w2" "'echo | '+'time '*6500+'rm -rf ~/'"); expect "echo | then 6500 'time ' (finishes, a real deny wins)" deny "$g"
+g=$(run "$H" "$T/w2" "'echo | '+'time '*6500+'echo hi'"); expect "echo | then 6500 'time ' + benign (keep ask)" ask "$g"
 begin_test "work cap: the stacked-wrapper ask says NOT checked"
 case "$g" in *"NOT checked"*) pass ;; *) fail "got $g" ;; esac
 g=$(run "$H" "$T/w3" "'echo | '+'sudo '*30+'rm -rf ~/'"); expect "30 stacked sudo still denies" deny "$g"
 g=$(run "$H" "$T/w4" "'sudo -u x nice -n 5 timeout 10 xargs echo hi'"); expect "ordinary stacked wrappers" allow "$g"
+
+# the overflow marker cannot be forged by command text (it was a public literal once: a substring match let it downgrade a deny)
+for mk in '; echo __SC_WRAPPER_OVERFLOW__' ' # __SC_WRAPPER_OVERFLOW__' ' __SC_WRAPPER_OVERFLOW__' '; echo __SC_OVF_1_2__'; do
+  g=$(run "$H" "$T/m1" "'rm -rf ~/$mk'"); expect "rm -rf ~/ followed by marker text '$mk'" deny "$g"
+done
+g=$(run "$H" "$T/w5" "'echo | '+'sudo '*63+'rm -rf ~/'"); expect "63 stacked sudo with a separator still denies" deny "$g"
+g=$(run "$H" "$T/w6" "'echo | '+'sudo '*65+'rm -rf ~/'"); expect "65 stacked sudo: the scan runs, a real deny wins" deny "$g"
+g=$(run "$H" "$T/w7" "'echo | '+'sudo '*65+'echo hi'"); expect "65 stacked sudo, benign" ask "$g"
+begin_test "work cap: benign overflow ask says NOT checked"
+case "$g" in *"NOT checked"*) pass ;; *) fail "got $g" ;; esac
 
 # controls: under the cap, normal verdicts (same as the base commit)
 g=$(run "$H" "$T/c1" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*500+'EOF'"); expect "500-line cat heredoc" allow "$g"
