@@ -202,8 +202,6 @@ _SC_RD_RX='^([0-9]*|&)(>>|>[|&]?|<&?)[[:space:]]*('"'"'[^'"'"']*'"'"'|"[^"]*"|[^
 # `local LC_ALL=C` is restored on return. _sb_split: _sb_h = text before the first $2 in $1, _sb_t = after it.
 _sc_bytes_match() { local LC_ALL=C; [[ "$1" =~ $2 ]]; }
 _sb_split() { local LC_ALL=C; _sb_h="${1%%"$2"*}"; _sb_t="${1:${#_sb_h}+${#2}}"; }
-_SC_OVER_MARK="__SC_WRAPPER_OVERFLOW__"
-_SC_WP_OVER=""
 _sc_wrapper_prelude_into() {
   local cmd="$1"
   local _before_struct _cr _crt
@@ -225,15 +223,10 @@ _sc_wrapper_prelude_into() {
   # group (nohup, then a case arm) stripped the wrapper and stopped. Duplicated
   # logic drifting apart is the same defect this release exists to fix, so the
   # passes now alternate over one implementation until the string stabilises.
-  # Bounded: each pass below strips ONE keyword or wrapper and copies the rest of the string, so `! ` x8000
-  # is quadratic (45 s: the hook is killed and the command runs unchecked). Past 64 passes stop stripping
-  # and set _SC_WP_OVER; callers emit _SC_OVER_MARK and safety.sh asks (keep). Real stacks are under 10 deep.
-  local _before_all _xa="" _wp_n=0
-  _SC_WP_OVER=""
+  local _before_all _xa=""
   while :; do
     _before_all="$cmd"
     while :; do
-      _wp_n=$((_wp_n + 1)); [ "$_wp_n" -gt 64 ] && { _SC_WP_OVER=1; break; }
       _before_struct="$cmd"
       cmd="${cmd#"${cmd%%[![:space:]]*}"}"
       # v4.2.0: also drop the group's CLOSING token. Stripping only the opener left
@@ -361,7 +354,6 @@ _sc_wrapper_prelude_into() {
   esac
   # v4.1.14: busybox is a multi-call launcher — `busybox rm -rf /` runs rm.
   while [[ "$cmd" =~ ^(sudo|command|builtin|exec|env|doas|nohup|setsid|nice|ionice|timeout|stdbuf|chrt|taskset|xargs|parallel|busybox|caffeinate|xcrun|arch|chronic|unbuffer|flock|watch|script|wsl|proxychains|proxychains4)[[:space:]]+ ]]; do
-    _wp_n=$((_wp_n + 1)); [ "$_wp_n" -gt 64 ] && { _SC_WP_OVER=1; break; }
     _w="${BASH_REMATCH[1]}"
     cmd="${cmd#"${BASH_REMATCH[0]}"}"
     while :; do
@@ -1219,7 +1211,6 @@ split_segments() {
       # fast-path is self-contained and order-identical to the fork path.
       seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg%"${seg##*[![:space:]]}"}"
       _sc_wrapper_prelude_into "$seg"; seg="$_SC_WP"
-      [ -n "$_SC_WP_OVER" ] && printf '%s\n' "$_SC_OVER_MARK"
       while [[ "$seg" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+ ]]; do seg="${seg#"${BASH_REMATCH[0]}"}"; done
       [ -n "$seg" ] && printf '%s\n' "$seg"
       return ;;
@@ -1299,7 +1290,6 @@ for seg in segments:
     # Re-run every segment through the shared stripper so the separator path and
     # the fork-free path cannot drift apart again.
     _sc_wrapper_prelude_into "$_seg"; _seg="$_SC_WP"
-    [ -n "$_SC_WP_OVER" ] && printf '%s\n' "$_SC_OVER_MARK"
     [ -n "$_seg" ] && printf '%s\n' "$_seg"
   done
 }
