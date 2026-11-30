@@ -2,7 +2,7 @@
 # Linear-time scan (2026-11-30). On bash 3.2 a `case` glob with 3+ literal fragments between `*`
 # is O(n^3) when it misses (`*sh\ *-*c*`: 0.05s at 4KB, 3s at 16KB), and `${v#*"$m"}` /
 # `${v/"$m"/x}` cost O(prefix x match). Past the 15s hook timeout the harness kills the guard and
-# the command runs unchecked. Fix: regex gates, prefix+slice, one secret-refs pass, C locale.
+# the command runs unchecked. Fix: regex gates, prefix+slice, one secret-refs pass.
 # This file: (a) static lint, (b) old glob == new regex rows, (c) verdict rows on long commands.
 # No wall-clock asserts: the lint is the row that fails on the old code, (c) only needs a verdict.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -51,8 +51,10 @@ for f in safety.sh cmd-normalize.sh; do
     [ -n "$(lint_globs "$TMP/old-$f")$(lint_rematch "$TMP/old-$f")" ] && pass || fail "old file not flagged"
   else pass; fi   # commit not in this clone (shallow CI): the self-test rows above cover the lint
 done
-begin_test "linear scan: safety.sh runs in the C locale, not exported"
-grep -qE '^LC_ALL=C$' "$H" && ! grep -qE '^export LC_ALL' "$H" && pass || fail "LC_ALL=C missing or exported"
+# safety.sh must run in the caller's locale: [[:space:]] matches NBSP/U+2009/U+3000 only there, and
+# a multibyte IFS really splits on them. A forced C locale turned these denies into allows.
+begin_test "linear scan: safety.sh does not force a locale"
+! grep -qE '^[[:space:]]*(export[[:space:]]+)?LC_(ALL|CTYPE)=' "$H" && pass || fail "safety.sh sets LC_ALL/LC_CTYPE"
 
 # --- (b) old glob == new regex ----------------------------------------------------------------------
 old_gate_c()  { case "$1" in *sh\ *-*c*|*sh[\'\"]\ *-*c*|*[sS][hH].[eE][xX][eE]*-*c*|*SHELL*-*c*|*su\ *-*c*|*runuser\ *-*c*) return 0 ;; esac; return 1; }
@@ -124,5 +126,32 @@ row allow 'nested \$(echo x200 + 20KB q'       "'\$(echo '*200+'q'*20000+')'*200
 # one-pass secret refs: a secret-named variable in any echo segment still blocks
 row deny  'echo $API_TOKEN among many echoes'  "'echo ok;'*300+'echo \$API_TOKEN'"
 row allow 'many echoes, no secret name'        "'echo ok \$HOME;'*300"
+
+# --- (d) multibyte whitespace: verdicts must match the caller's UTF-8 locale ---------------------------
+# NBSP built with printf, never literal. The hook runs under en_US.UTF-8 (C.UTF-8 if absent).
+_loc=en_US.UTF-8; locale -a 2>/dev/null | grep -qix 'en_US.UTF-8' || _loc=C.UTF-8
+_nb=$(printf '\302\240')
+timed_loc() {  # timed_loc <command text> -> deny | ask | allow | timeout | crash:N
+  LANG="$_loc" LC_ALL="$_loc" python3 - "$H" "$1" "$BASH" <<'PY'
+import json, os, subprocess, sys
+h, cmd, sh = sys.argv[1], sys.argv[2], sys.argv[3]
+j = json.dumps({"tool_name": "Bash", "session_id": "gls2", "cwd": "/tmp", "tool_input": {"command": cmd}})
+try:
+    r = subprocess.run([sh, h], input=j, capture_output=True, text=True, timeout=60, env=dict(os.environ))
+except subprocess.TimeoutExpired:
+    print("timeout"); sys.exit()
+if r.returncode not in (0, 2):
+    print("crash:%d" % r.returncode); sys.exit()
+print("deny" if r.returncode == 2 or '"permissionDecision":"deny"' in r.stdout else "ask" if '"permissionDecision":"ask"' in r.stdout else "allow")
+PY
+}
+nrow() {  # nrow <verdict (= master 6d0ef318's)> <label> <command>
+  local d; d=$(timed_loc "$3")
+  begin_test "linear scan: NBSP/multibyte whitespace: $2: $1"
+  [ "$d" = "$1" ] && pass || fail "got $d under $_loc: $2"
+}
+nrow deny 'IFS=NBSP rm -rf ~/'    "IFS=\$'\\xc2\\xa0'; c='rm${_nb}-rf${_nb}~/'; \$c"
+nrow deny 'sudo rm -rf / NBSP'    "IFS=\$'\\xc2\\xa0'; c=\"sudo${_nb}rm${_nb}-rf${_nb}/\"; \$c"
+nrow deny 'printenv GH_TOKEN NBSP' "IFS=\$'\\xc2\\xa0'; c=\"printenv${_nb}GH_TOKEN\"; \$c"
 
 report

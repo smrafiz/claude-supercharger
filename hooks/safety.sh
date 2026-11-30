@@ -10,9 +10,6 @@
 # Or per-project via .supercharger.json:
 #   {"disableSecurityCategories": ["clipboard", "history"]}
 set -euo pipefail
-# Bytes, not characters: bash 3.2 globs, =~ and ${v/...} walk multibyte in a UTF-8
-# locale, ~8x slower (split_segments on 256KB: 4.4s vs 0.55s). Not exported.
-LC_ALL=C
 . "${BASH_SOURCE[0]%/*}/lib-timing.sh"
 # Fail closed: any exit other than 0 (allow) or 2 (deny) means the guard itself died
 # (fork failure under the process limit, a killed sed/grep, an errexit in a lib), and
