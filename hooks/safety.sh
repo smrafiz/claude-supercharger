@@ -96,7 +96,9 @@ if [ "${#COMMAND}" -gt 2000 ]; then
   case "${_sf_n//[[:space:]]/}" in ''|*[!0-9]*) _sf_n=${#COMMAND} ;; *) _sf_n=${_sf_n//[[:space:]]/} ;; esac
   _sf_w=$(( ${#COMMAND} + 16 * _sf_n ))
   _sf_lim="${SUPERCHARGER_GUARD_MAX_WORK:-}"
-  case "$_sf_lim" in ''|*[!0-9]*|0) _sf_lim=65536 ;; esac
+  # shortcut: 32768 is a margin, not a proof. `git ` + `-c a=b ` x N (cmd-normalize.sh option loop) is
+  # still quadratic: ~3-4 s at W 32k, 12-16 s at W 63k. Rewrite that loop to raise the cap.
+  case "$_sf_lim" in ''|*[!0-9]*|0) _sf_lim=32768 ;; esac
   if [ "$_sf_w" -gt "$_sf_lim" ]; then
     SC_ASK_KEEP=1 sc_decision ask "this command is too large to check in time ($_sf_w work units, over $_sf_lim), so it was NOT checked." "write long content to a file with the Write/Edit tool, or split the command into smaller ones"
     exit 0

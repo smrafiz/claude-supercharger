@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Work cap (2026-11-30). The linear scan still costs ~0.25 ms/segment + ~15-36 us/byte, so a huge
 # command outruns the 15 s hook timeout and runs unchecked. safety.sh asks (KEEP ask) when
-# W = length + 16 x (; & | newline) exceeds SUPERCHARGER_GUARD_MAX_WORK (default 65536).
+# W = length + 16 x (; & | newline) exceeds SUPERCHARGER_GUARD_MAX_WORK (default 32768).
 # The cap fires before the scan, so these rows are cheap; no wall-clock asserts.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
@@ -49,8 +49,8 @@ begin_test "work cap: the ask is a keep ask (.guard-asks-keep written)"
 [ "$(keepsize "$S1")" -gt 0 ] && pass || fail "keep file empty"
 
 g=$(run "$H" "$T/s2" "\"echo '\"+'x'*70000+\"' > /dev/null\""); expect "70 KB quoted blob, no separators (bytes alone)" ask "$g"
-g=$(run "$H" "$T/s3" "'echo x > /dev/null #'+'x'*(65536-20)"); expect "W = 65536 exactly" allow "$g"
-g=$(run "$H" "$T/s4" "'echo x > /dev/null #'+'x'*(65537-20)"); expect "W = 65537" ask "$g"
+g=$(run "$H" "$T/s3" "'echo x > /dev/null #'+'x'*(32768-20)"); expect "W = 32768 exactly" allow "$g"
+g=$(run "$H" "$T/s4" "'echo x > /dev/null #'+'x'*(32769-20)"); expect "W = 32769" ask "$g"
 # separators: 2500 chars + 100 semicolons = 2600 + 1600 = 4200 work
 CMD="'echo x > /dev/null #'+'x'*2000+';'*100"
 g=$(run "$H" "$T/s5" "$CMD"); expect "4200 work under the default" allow "$g"
@@ -59,20 +59,25 @@ for bad in abc 0 ""; do
   g=$(SUPERCHARGER_GUARD_MAX_WORK="$bad" run "$H" "$T/s5" "$CMD"); expect "MAX_WORK='$bad' falls back to the default" allow "$g"
 done
 
-# an invalid limit must fall back to the default 65536, not disable the cap
+# an invalid limit must fall back to the default 32768, not disable the cap
 for bad in abc 0 ""; do
-  g=$(SUPERCHARGER_GUARD_MAX_WORK="$bad" run "$H" "$T/s8" "'a;'*40000"); expect "MAX_WORK='$bad' with W > 65536 still asks" ask "$g"
+  g=$(SUPERCHARGER_GUARD_MAX_WORK="$bad" run "$H" "$T/s8" "'a;'*40000"); expect "MAX_WORK='$bad' with W > 32768 still asks" ask "$g"
 done
 
 # pre-existing quadratic paths that made the hook time out below the cap (bash 3.2): must FINISH
 g=$(run "$H" "$T/q1" "'echo \$('+'a '*4000+'); rm -rf ~/'"); expect "4000-word \$( ) body finishes" deny "$g"
 g=$(run "$H" "$T/q2" "'echo \$('+'a '*8000+'); rm -rf ~/'"); expect "8000-word \$( ) body finishes" deny "$g"
-g=$(run "$H" "$T/q3" "'echo a\r\n'*2700+'rm -rf ~/'"); expect "2700 CRLF lines finish" deny "$g"
+g=$(run "$H" "$T/q3" "'echo a\r\n'*1000+'rm -rf ~/'"); expect "1000 CRLF lines finish (W 24000; 2700 lines is over the cap now)" deny "$g"
 
 # controls: under the cap, normal verdicts (same as the base commit)
 g=$(run "$H" "$T/c1" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*500+'EOF'"); expect "500-line cat heredoc" allow "$g"
-g=$(run "$H" "$T/c2" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*2000+'EOF'"); expect "2000-line cat heredoc" allow "$g"
-g=$(run "$H" "$T/c3" "\"python3 <<'EOF'\n\"+('print(1)'+' '*990+'\n')*60+'EOF'"); expect "60 KB python3 heredoc (60 lines)" allow "$g"
+g=$(run "$H" "$T/c2" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*2000+'EOF'"); expect "2000-line cat heredoc (W 44000, over the cap: keep ask by design)" ask "$g"
+g=$(run "$H" "$T/c2b" "\"cat > f.py <<'EOF'\n\"+'x = 1\n'*1000+'EOF'"); expect "1000-line cat heredoc (W 22000)" allow "$g"
+g=$(run "$H" "$T/c3" "\"python3 <<'EOF'\n\"+('print(1)'+' '*990+'\n')*60+'EOF'"); expect "60 KB python3 heredoc (W 61000, over the cap: keep ask by design)" ask "$g"
+g=$(run "$H" "$T/c3b" "\"python3 <<'EOF'\n\"+('print(1)'+' '*990+'\n')*30+'EOF'"); expect "30 KB python3 heredoc (W 30500)" allow "$g"
+# git -c option loop is quadratic (known residual, see the shortcut note in safety.sh): over the cap asks at once, under it still denies in time
+g=$(run "$H" "$T/g1" "'git '+'-c a=b '*5000+'; rm -rf ~/'"); expect "git -c x5000 (W 40k)" ask "$g"
+g=$(run "$H" "$T/g2" "'git '+'-c a=b '*2000+'; rm -rf ~/'"); expect "git -c x2000 (16 KB) finishes" deny "$g"
 g=$(run "$H" "$T/c4" "'rm -rf ~/'"); expect "small rm -rf ~/" deny "$g"
 g=$(run "$H" "$T/c5" "'echo hi; rm -rf ~/'"); expect "small chained rm -rf ~/" deny "$g"
 
