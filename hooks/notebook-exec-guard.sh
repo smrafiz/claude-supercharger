@@ -102,11 +102,11 @@ if [ "$SHELL_PAYLOAD" != "-" ] && [ -f "$HOOKS_DIR/safety.sh" ]; then
     printf '%s\n' "$SAFE_OUT"
     exit 2
   fi
-  # an ASK from safety.sh (e.g. the oversize-command cap, rc 0) is relayed too, never dropped
+  # an ASK from safety.sh (rc 0) is relayed too, never dropped
   case "$SAFE_OUT" in *'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*)
     echo "[Supercharger] notebook-exec-guard: ASK on shell in notebook cell" >&2
     printf '%s\n' "$SAFE_OUT"
-    case "$SAFE_OUT" in *'has NOT been checked'*) SC_ASK_KEEP=1 sc_mark_guard_ask ;; *) sc_mark_guard_ask ;; esac
+    sc_mark_guard_ask  # shortcut: keep scoping returns with the guard work-cap PR
     exit 0 ;; esac
 fi
 
