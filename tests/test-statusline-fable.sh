@@ -53,6 +53,11 @@ begin_test "a 300000-char display_name payload finishes under 10s with rc 0, and
 BIG=$(python3 -c 'import sys;print("x"*300000)')
 BIGPAY=$(_pay ",\"model\":{\"id\":\"o\",\"display_name\":\"$BIG\"}")
 _T0=$SECONDS
+# Strict 10 s bound everywhere except Windows Git Bash, where spawning is slow for a
+# 300 KB payload for reasons unrelated to the bash 3.2 expansion this row guards:
+# there it only has to terminate with rc 0 within 60 s.
+_LIM=10
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _LIM=60; echo "  NOTE: Windows: big-payload bound relaxed to ${_LIM}s" ;; esac
 # bounded with python (stock macOS runners have no `timeout`); prints the rc or TIMEOUT
 # the payload goes through a file, never an env var (Linux caps one env string at 128 KB)
 printf '%s' "$BIGPAY" > "$ST/big.json"
