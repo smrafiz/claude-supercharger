@@ -120,7 +120,7 @@ This is the supported way to customise enforcement. Editing the installed hooks 
 
 ### Project verify hook
 
-Drop `.claude/verify.sh` in your repo. Claude runs it on stop; failures keep it fixing.
+Drop `.claude/verify.sh` in your repo. Claude runs it on stop; failures keep it fixing. `SUPERCHARGER_VERIFY=0` turns the stop-verify hook off.
 
 ```bash
 cp ~/.claude/supercharger/docs/templates/verify.sh .claude/verify.sh

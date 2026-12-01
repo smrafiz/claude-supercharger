@@ -6,6 +6,8 @@
 
 ### Runtime enforcement
 
+- **Fable agent guard** — an Agent call that requests a Fable model (or whose agent definition names one) is denied; disable with `SUPERCHARGER_FABLE_GUARD=0`
+- **Work cap** — a Bash command too large to scan in time (work units over `SUPERCHARGER_GUARD_MAX_WORK`, default 32768) asks and says it was NOT checked; `/sc-autopilot full` does not approve it
 - **Destructive command blocking** — `rm -rf /`, `DROP TABLE`, `chmod 777`, `curl | bash`, force-push to main, `git reset --hard`, disk/partition wipe (`mkfs`, `dd`, `wipefs -a`, `fdisk`/`parted`), fork bombs, `shutdown`/`reboot`
 - **Path guard** — 6 attack categories on Edit/Write: path traversal (incl. URL-encoded `%2e%2e`, null bytes), symlink attacks, `.git/hooks/` writes, **self-modification** (writes to `.disabled-security-categories`, the `.claude/settings.json` hooks block, or `.supercharger.json` — closing the [Ona Security sandbox-bypass pattern](https://www.penligent.ai/hackinglabs/claude-code-sandbox-bypass/) where agents disable their own guardrails), writes to `~/.ssh/` / `~/.aws/` / `/etc/`, and build-artifact injection (`node_modules/.bin/`, `.next/`, `.venv/`). Each category is opt-out per project
 - **Confidence gate** — blocks Edit/Write/destructive Bash when confidence is low (recent failures, no prior read, repeated attempts)
@@ -48,8 +50,8 @@
 - **DX guards that catch mistakes before they cost a round-trip** — merge-conflict markers left in a file, unparseable `.json`/`.yaml`/`.toml`, edits to generated files, hallucinated relative imports, a shebang script left non-executable, `cp`/`mv` clobbering a tracked file, and a verification runner whose exit code is masked (`pytest || true`)
 - **Statusline** — model, project, branch, stack, tier, agent, MCP profile, context bar, cache efficiency, cost, rate-limit burn
 - **8 roles** — `developer`, `designer`, `devops`, `pm`, `researcher`, `student`, `data`, `writer`. Switch with `as developer`
-- **Token economy** — 3 tiers (`standard`, `lean`, `minimal`). Switch with `eco lean`. For length specifically, pair it with `/output-style concise`: measured **45% median cut** on this repo with the minimal tier already active and reinforced every turn ([method](../configs/universal/economy.md#length-is-owned-by-the-output-style)). A style rewrites the system prompt; these tiers arrive as a user message after it. Choosing `minimal` (installer, `economy-switch.sh` or `eco minimal`) sets the Concise style when you have no style set; switching to another tier removes it, and a style you chose yourself is never changed. Built for two of Claude Code's longest-standing complaints: [verbose comments the model won't stop adding even when told to](https://github.com/anthropics/claude-code/issues/65961) and [repetitive rhetorical tics that ignore style instructions](https://github.com/anthropics/claude-code/issues/77136)
-- **11 agents** — specialists Claude dispatches by task: Opus for review, design and debugging, Sonnet for building and writing, Haiku for code search and fully specified batch edits (renames, version bumps)
+- **Token economy** — 3 tiers (`standard`, `lean`, `minimal`). Switch with `eco lean`. For length specifically, pair it with `/output-style concise`: measured **45% median cut** on this repo with the minimal tier already active and reinforced every turn ([method](../configs/universal/economy.md#length)). A style rewrites the system prompt; these tiers arrive as a user message after it. Choosing `minimal` (installer, `economy-switch.sh` or `eco minimal`) sets the Concise style when you have no style set; switching to another tier removes it, and a style you chose yourself is never changed. Built for two of Claude Code's longest-standing complaints: [verbose comments the model won't stop adding even when told to](https://github.com/anthropics/claude-code/issues/65961) and [repetitive rhetorical tics that ignore style instructions](https://github.com/anthropics/claude-code/issues/77136)
+- **11 agents** — specialists Claude dispatches by task: Opus for review, design and debugging, Sonnet for building and writing, Haiku for code search, Sonnet for fully specified batch edits (renames, version bumps)
 - **Tool preferences** — a `toolPreferences` map redirects `npm` → `pnpm`, `jest` → `vitest`, `pip` → `uv pip`. Suggests rather than blanket-denying, and catches `npx`/`bunx` wrappers. `preferGhCli: true` opt-in redirects GitHub curl/wget/WebFetch to the matching `gh` subcommand — real auth token, not just style
 - **Per-subagent cost breakdown** — `/sc-status` shows which agent burned the budget
 - **Time-boxed modes** — auto-expiring session controls (per-session by default, `global` opt-in, an 8h cap for autopilot and 2h for the others, statusline indicator, no daemon). One governing rule: **tighten beats loosen**
@@ -73,6 +75,8 @@ Cost: $2.45 | Time: 8m 12s | Session: 24% (resets: 3h 42m) · Weekly: 15%
 - **Line 1** — model, project, git branch, detected stack, economy tier (plus the active output style when one is set, e.g. `Eco: Minimal · Concise`), active agent, active MCP profile, lines added/removed
 - **Line 2** — context bar, percentage, token counts (in/out), cache efficiency and tokens saved
 - **Line 3** — session cost, duration, rate-limit burn rate and weekly usage, and `Spend cap: N%` when an org or gateway spend limit applies
+
+When the main-thread model is a Fable model, the whole statusline renders red. The installer sets `statusLine.refreshInterval` to 3 (a value you already set is kept).
 
 Transient alerts appear on line 1: `Mem: Restored`, `⚠ Scan: Secrets`, `⚠ Scan: Code`, `⚠ Scan: Injection`
 
