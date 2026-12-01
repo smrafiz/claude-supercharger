@@ -64,13 +64,13 @@ printf '%s' "$BIGPAY" > "$ST/big.json"
 RC=$(SUPERCHARGER_STATE="$ST" SUPERCHARGER_SL_NOW=9 python3 -c '
 import subprocess, sys
 try:
-    r = subprocess.run([sys.argv[1], sys.argv[2]], input=open(sys.argv[3]).read(), capture_output=True, text=True, timeout=10)
+    r = subprocess.run([sys.argv[1], sys.argv[2]], input=open(sys.argv[3]).read(), capture_output=True, text=True, timeout=float(sys.argv[4]))
     print(r.returncode)
 except subprocess.TimeoutExpired:
-    print("TIMEOUT")' "${BASH:-bash}" "${SL_UNDER_TEST:-$SL}" "$ST/big.json")
+    print("TIMEOUT")' "${BASH:-bash}" "${SL_UNDER_TEST:-$SL}" "$ST/big.json" "$_LIM")
 _DT=$((SECONDS - _T0))
 OUT=$(NOW=10 _render "$(_pay ',"model":{"id":"claude-fable-5","display_name":"Fable 5"}')")
-{ [ "$RC" = 0 ] && [ "$_DT" -lt 10 ] && printf '%s' "$OUT" | _all_red; } && pass || fail "rc=$RC secs=$_DT"
+{ [ "$RC" = 0 ] && [ "$_DT" -lt "$_LIM" ] && printf '%s' "$OUT" | _all_red; } && pass || fail "rc=$RC secs=$_DT"
 
 rm -rf "$ST"
 report
