@@ -90,6 +90,7 @@ done
 _big="echo \$($RM)"; for _i in $(seq 12000); do _big="$_big 'a'"; done
 begin_test "PR A: 12000 quoted spans still block, inside the hook timeout"
 _t0=$SECONDS; _v=$(verdict "$_big"); _dt=$((SECONDS - _t0))
-[ "$_v" = BLOCK ] && [ "$_dt" -lt 10 ] && pass || fail "verdict=$_v after ${_dt}s"
+# over the work cap (W > 32768) the verdict is a keep ASK ("NOT checked"); either way it must never be ALLOW
+{ [ "$_v" = BLOCK ] || [ "$_v" = ASK ]; } && [ "$_dt" -lt 10 ] && pass || fail "verdict=$_v after ${_dt}s"
 
 report

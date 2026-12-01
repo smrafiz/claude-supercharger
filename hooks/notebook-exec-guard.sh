@@ -27,11 +27,13 @@ check_hook_disabled "notebook-exec-guard" 2>/dev/null && exit 0
 
 # Extract shell content + install signal from the edited cell. Output protocol
 # (one line, tab-separated): <shell-payload-json-or-dash> TAB <install-reason-or-dash>
-EXTRACT=$(HOOK_INPUT="$_INPUT" python3 <<'PYEOF' 2>/dev/null
+# The cell reaches python on fd 3, not via env: Linux caps ONE env string at 128 KB (MAX_ARG_STRLEN),
+# so a big cell made python3 fail to exec, EXTRACT came back empty and the cell was allowed unscanned.
+EXTRACT=$(python3 3<<<"$_INPUT" <<'PYEOF' 2>/dev/null
 import os, sys, json, re
 
 try:
-    d = json.loads(os.environ.get("HOOK_INPUT", ""))
+    d = json.loads(os.fdopen(3).read())
 except Exception:
     sys.exit(0)
 

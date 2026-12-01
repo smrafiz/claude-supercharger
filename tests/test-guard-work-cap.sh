@@ -49,7 +49,9 @@ begin_test "work cap: the ask is a keep ask (.guard-asks-keep written)"
 [ "$(keepsize "$S1")" -gt 0 ] && pass || fail "keep file empty"
 
 g=$(run "$H" "$T/s2" "\"echo '\"+'x'*70000+\"' > /dev/null\""); expect "70 KB quoted blob, no separators (bytes alone)" ask "$g"
-g=$(run "$H" "$T/s3" "'echo x > /dev/null #'+'x'*(32768-20)"); expect "W = 32768 exactly" allow "$g"
+# boundary asserted with a cheap limit (a full 32 KB scan times out on slow Linux runners): W == limit passes, W == limit+1 asks
+g=$(SUPERCHARGER_GUARD_MAX_WORK=2100 run "$H" "$T/s3" "'echo x > /dev/null #'+'x'*(2100-20)"); expect "W = limit exactly (limit 2100)" allow "$g"
+g=$(SUPERCHARGER_GUARD_MAX_WORK=2100 run "$H" "$T/s3b" "'echo x > /dev/null #'+'x'*(2101-20)"); expect "W = limit + 1 (limit 2100)" ask "$g"
 g=$(run "$H" "$T/s4" "'echo x > /dev/null #'+'x'*(32769-20)"); expect "W = 32769" ask "$g"
 # separators: 2500 chars + 100 semicolons = 2600 + 1600 = 4200 work
 CMD="'echo x > /dev/null #'+'x'*2000+';'*100"
