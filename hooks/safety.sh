@@ -102,7 +102,7 @@ if [ "${#COMMAND}" -gt 2000 ]; then
   #   `echo | ` + `time ` x6500 + rm -rf ~/ ~45 s                   } keyword per pass; the same with
   #   chroot/nice/flock/timeout/sudo/xargs 11-36 s                   } O(length) per pass
   #   `echo | git ` + `-c a=b ` x4600 + push --force  ~23 s (W 32223; split_segments git option loop, pipeline path)
-  #   `git -c` / `git -C` / `env ` option loops ~3-4.5 s at W 32k; line continuations 3-7 s at 16 KB
+  #   `git -c` / `git -C` / `env ` option loops ~3-4.5 s at W 32k
   # Planned net: a scan deadline (safety.sh + git-safety.sh, ask "NOT checked" after ~8 s) in a follow-up PR.
   # On Claude Code >= 2.1.295 a hook timeout with onFailure:block is a DENY, so these are not bypasses there.
   # SUPERCHARGER_ONFAILURE=0 turns that hook-timeout deny off.

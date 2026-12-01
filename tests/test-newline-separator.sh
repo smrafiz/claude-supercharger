@@ -56,4 +56,33 @@ expect ALLOW "indented removal of a PROJECT path"      "$(printf 'cd /tmp/proj\n
 expect ALLOW "heredoc that only MENTIONS the wipe"     "$(printf 'cat <<EOF\n  see: %s is bad\nEOF' "$WIPE")"
 expect ALLOW "plain single-line build"                 'npm run build'
 
+# --- backslash-newline parity (v4.5.1): odd run = continuation, even run = literal + real separator ---
+gverdict() {
+  local cmd="$1" st rc
+  st=$(mktemp -d); mkdir -p "$st/scope"
+  printf '%s' "$(CMD="$cmd" python3 -c '
+import json, os
+print(json.dumps({"tool_name": "Bash", "tool_input": {"command": os.environ["CMD"]}}))')" \
+    | env SUPERCHARGER_STATE="$st" bash "$REPO_DIR/hooks/git-safety.sh" >/dev/null 2>&1
+  rc=$?; rm -rf "$st"
+  [ "$rc" -eq 2 ] && echo DENY || echo ALLOW
+}
+gexpect() { begin_test "$2"; local got; got=$(gverdict "$3"); [ "$got" = "$1" ] && pass || fail "expected $1, got $got"; }
+BS1='\'; BS2='\\'; BS3='\\\'; BS4='\\\\'; CR=$'\r'; NL=$'\n'
+expect DENY  "even run (2): echo a BS2 LF rm"          "echo a ${BS2}${NL}${HOME_WIPE}/"
+expect DENY  "even run (2) with CR-LF"                 "echo a ${BS2}${CR}${NL}${HOME_WIPE}/"
+expect DENY  "even run (4)"                            "echo a ${BS4}${NL}${HOME_WIPE}/"
+expect DENY  "even then odd: r BS LF m"                "echo a ${BS2}${NL}r${BS1}${NL}m -rf ~/"
+expect DENY  "heredoc to bash with an even run"        "bash <<'EOF'${NL}echo a ${BS2}${NL}${HOME_WIPE}/${NL}EOF"
+expect ALLOW "odd run (1) is a real continuation"      "echo a ${BS1}${NL}${HOME_WIPE}/"
+expect ALLOW "odd run (3)"                             "echo a ${BS3}${NL}${HOME_WIPE}/"
+expect ALLOW "odd run (3) with CR-LF"                  "echo a ${BS3}${CR}${NL}${HOME_WIPE}/"
+expect DENY  "continuation inside rm still joins"      "rm ${BS1}${NL} -rf ~/"
+expect DENY  "continuation inside the word rm"         "r${BS1}${NL}m -rf ~/"
+expect DENY  "single-quoted BS2 then LF then rm"       "echo 'x${BS2}'${NL}${HOME_WIPE}/"
+expect DENY  "double-quoted BS2 then LF then rm"       "echo \"a${BS2}\"${NL}${HOME_WIPE}/"
+expect DENY  "cat <<EOF body ending BS2, then rm"      "cat <<EOF${NL}x ${BS2}${NL}EOF${NL}${HOME_WIPE}/"
+gexpect DENY "git-safety: even run then push --force"  "echo a ${BS2}${NL}git push --force origin master"
+gexpect DENY "git-safety: even run then reset --hard"  "echo a ${BS2}${NL}git reset --hard"
+
 report

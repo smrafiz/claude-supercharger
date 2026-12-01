@@ -515,6 +515,24 @@ sc_join_word_into() {
   done
 }
 
+# A backslash-newline is a continuation only when the backslash run before the newline
+# is ODD: `\\<newline>` is a literal backslash and then a real command separator.
+# Fast path (no `\\` before a newline): every backslash-newline is a continuation.
+# Otherwise one awk pass counts each line's trailing run (linear; ${v//x/y} is quadratic on bash 3.2).
+# Result in $_SC_JC. $2 is what a continuation becomes ('' or ' ').
+sc_join_cont_into() {
+  _SC_JC="$1"
+  local _jc_k="$1"
+  [ "${#1}" -gt 3000 ] && _jc_k="\\\\"$'\n'
+  case "$_jc_k" in
+    *\\\\$'\n'*|*\\\\$'\r\n'*)
+      _SC_JC=$(printf '%sX' "$1" | LC_ALL=C awk -v j="$2" '{ l=$0; c=""; if (sub(/\r$/,"",l)) c="\r"; n=0; i=length(l)
+        while (i>0 && substr(l,i,1)=="\\") { n++; i-- }
+        if (n%2) printf "%s%s", substr(l,1,length(l)-1), j; else printf "%s%s\n", l, c }') && _SC_JC="${_SC_JC%X}" || _SC_JC="$1" ;;
+    *\\$'\n'*|*\\$'\r\n'*) _SC_JC="${_SC_JC//\\$'\r\n'/$2}"; _SC_JC="${_SC_JC//\\$'\n'/$2}" ;;
+  esac
+}
+
 normalize_cmd() {
   # Bytes, not characters: in a UTF-8 locale bash 3.2's ${v/pat/} and =~ walk
   # multibyte, ~10-16x slower; a 57KB command with 1600 $( ) took 158s against 16s
@@ -530,7 +548,7 @@ normalize_cmd() {
   # runs git. Guarded by a case: ${v//x/y} is not free on a large command.
   # Windows jq emits CRLF, so the continuation can arrive as backslash-CR-LF.
   # The case must admit that spelling too, or the CR-LF removal never runs.
-  case "$cmd" in *\\$'\n'*|*\\$'\r\n'*) cmd="${cmd//\\$'\r\n'/}"; cmd="${cmd//\\$'\n'/}" ;; esac
+  sc_join_cont_into "$cmd" ''; cmd="$_SC_JC"
   # Pre-prelude text for the substitution scan below. A heredoc body still here is
   # CODE for another language (python, node), where `$(` and backticks are not
   # shell: replaying real commands showed 3 python heredocs newly denied when it
@@ -1183,9 +1201,8 @@ split_segments() {
   # v4.2.0: a backslash-newline is a line continuation: the shell joins the lines, so
   # `rm \<newline> -rf /` IS `rm -rf /`. Unjoined, the newline split cut it into
   # `rm \` and `-rf /`, neither a complete rm (self-audit). Joined HERE, for the
-  # segment rules only: joining in normalize_cmd also fed the whole-command pattern
-  # scan, which newly denied 9 of 325 real continuation commands (token headers to a
-  # project's own API, `curl | node` JSON parsing). Costs per continuation.
+  # segment rules only (here, with a space). normalize_cmd also joins (with ''), by parity: an even
+  # backslash run before the newline is literal backslashes plus a real separator (sc_join_cont_into).
   # Windows python prints CRLF, so the continuation can arrive as backslash-CR-LF,
   # and a CRLF already in the command doubles to CR-CR-LF. Drop CRs before LF.
   # Past 3000 chars ${v//x/y} is quadratic on bash 3.2 (16 KB of CRLF lines took 30 s): one sed pass
@@ -1194,7 +1211,7 @@ split_segments() {
     case "$cmd" in *$'\r\n'*) _crlf=$(printf '%sX' "$cmd" | LC_ALL=C sed $'s/\r*$//') && cmd="${_crlf%X}" ;; esac
   fi
   while :; do case "$cmd" in *$'\r\n'*) cmd="${cmd//$'\r\n'/$'\n'}" ;; *) break ;; esac; done
-  case "$cmd" in *\\$'\n'*) cmd="${cmd//\\$'\n'/ }" ;; esac
+  sc_join_cont_into "$cmd" ' '; cmd="$_SC_JC"
   # v2.8.12: fork-free fast-path. The python splitter only earns its ~31ms fork
   # when the command actually contains a shell separator (&& || ; |). Most Bash
   # calls (npm test, git status, cat x) have none → a single segment. Any of

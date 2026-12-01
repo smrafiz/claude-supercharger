@@ -133,6 +133,32 @@ row allow 'nested \$(echo x200 + 20KB q'       "'\$(echo '*200+'q'*20000+')'*200
 row deny  'echo $API_TOKEN among many echoes'  "'echo ok;'*300+'echo \$API_TOKEN'"
 row allow 'many echoes, no secret name'        "'echo ok \$HOME;'*300"
 
+# --- backslash-newline parity at size (v4.5.1): one awk pass, linear; bound 3 s (Windows relaxed) ---
+_PLIM=3; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _PLIM=30 ;; esac
+prow() {  # prow <verdict> <label> <python expr>: verdict right AND under the bound
+  local o; o=$(python3 - "$H" "$3" "$BASH" <<'PY'
+import json, os, subprocess, sys, time
+h, expr, sh = sys.argv[1], sys.argv[2], sys.argv[3]
+cmd = eval(expr)
+j = json.dumps({"tool_name": "Bash", "session_id": "gls2", "cwd": "/tmp", "tool_input": {"command": cmd}})
+t = time.time()
+try:
+    r = subprocess.run([sh, h], input=j, capture_output=True, text=True, timeout=60,
+                       env=dict(os.environ, SUPERCHARGER_GUARD_MAX_WORK="1000000"))  # lift the work cap: this row times the join
+except subprocess.TimeoutExpired:
+    print("timeout 60"); sys.exit()
+o = r.stdout
+v = "deny" if r.returncode == 2 or '"permissionDecision":"deny"' in o else "ask" if '"permissionDecision":"ask"' in o else "allow"
+print("%s %.2f" % (v, time.time() - t))
+PY
+)
+  begin_test "linear scan: parity: $2: $1 < ${_PLIM}s"
+  local v=${o%% *} s=${o##* }
+  [ "$v" = "$1" ] && awk -v s="$s" -v l="$_PLIM" 'BEGIN{exit !(s<l)}' && pass || fail "got '$o'"
+}
+prow deny  '40KB of even-run lines then rm'         '"echo a \\\\\n"*4000+"rm -rf ~/"'
+prow allow '36KB of odd-run lines (all continuation)' '"echo a \\\n"*4000+"ls"'
+
 # --- (d) multibyte whitespace: verdicts must match the caller's UTF-8 locale ---------------------------
 # NBSP built with printf, never literal. The hook runs under a UTF-8 locale this machine has
 # (macOS lists en_US.UTF-8; Linux lists en_US.utf8 / C.utf8). None installed: the rows skip, loudly.

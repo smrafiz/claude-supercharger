@@ -55,6 +55,24 @@ begin_test "normalize_cmd: leaves benign commands alone"
 OUT=$(normalize_cmd "git status")
 [ "$OUT" = "git status" ] && pass || fail "got: '$OUT'"
 
+# --- backslash-newline parity ---
+BS2='\\'; BS3='\\\'
+begin_test "split_segments: 2 backslashes + LF is a separator, not a join"
+OUT=$(split_segments "echo a ${BS2}"$'\n'"ls -la")
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = "2" ] && printf '%s\n' "$OUT" | grep -qx "ls -la" && pass || fail "got: $OUT"
+begin_test "split_segments: 3 backslashes + LF joins"
+OUT=$(split_segments "echo a ${BS3}"$'\n'"ls -la")
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = "1" ] && pass || fail "got: $OUT"
+begin_test "normalize_cmd: 3 backslashes + CR-LF joins (drops one backslash)"
+OUT=$(normalize_cmd "echo a ${BS3}"$'\r\n'"b")
+[ "$OUT" = 'echo a \\b' ] && pass || fail "got: $OUT"
+begin_test "normalize_cmd: 2 backslashes + LF keeps the newline"
+OUT=$(normalize_cmd "echo a ${BS2}"$'\n'"b")
+[ "$OUT" = "echo a ${BS2}"$'\n'"b" ] && pass || fail "got: $OUT"
+begin_test "sc_join_cont_into: real trailing X survives the awk path"
+sc_join_cont_into "a ${BS2}"$'\n'"bX" ''
+[ "$_SC_JC" = "a ${BS2}"$'\n'"bX" ] && pass || fail "got: $_SC_JC"
+
 # --- split_segments ---
 
 begin_test "split_segments: splits on &&"
