@@ -198,6 +198,7 @@ assert_file_exists "$HOME/.claude/supercharger/hooks/prompt-injection-scanner-de
 assert_file_exists "$HOME/.claude/supercharger/hooks/bash-injection-scanner-detect.py" &&
 assert_file_exists "$HOME/.claude/supercharger/hooks/mcp-provenance-detect.py" &&
 assert_file_exists "$HOME/.claude/supercharger/hooks/memory-write-guard-detect.py" &&
+assert_file_exists "$HOME/.claude/supercharger/hooks/notebook-exec-detect.py" &&
 pass
 teardown_test_home
 

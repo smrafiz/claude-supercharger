@@ -51,6 +51,21 @@ PY
 _vu=$(PYTHONUTF8=0 PYTHONIOENCODING=cp1252 LC_ALL=C bash "$HOOK" < "$TMP/u.json" 2>/dev/null | grep -c '"deny"')
 [ "$_vu" -ge 1 ] && pass || fail "non-ASCII cell was allowed unscanned"
 
+begin_test "cp1252 stdout + non-ASCII install reason: the extractor survives and the cell is still denied"
+SRC="!pip install 日本
+$RMROOT" python3 - "$TMP/c.json" <<'PY'
+import json, os, sys
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps({"tool_name": "NotebookEdit", "cwd": "/x",
+    "tool_input": {"notebook_path": "/x/n.ipynb", "new_source": os.environ["SRC"]}}, ensure_ascii=False))
+PY
+_vc=$(PYTHONUTF8=0 PYTHONIOENCODING=cp1252 LC_ALL=C bash "$HOOK" < "$TMP/c.json" 2>/dev/null | grep -c '"deny"')
+[ "$_vc" -ge 1 ] && pass || fail "extractor crashed on a non-ASCII install reason and the cell was allowed"
+
+begin_test "a missing detector file asks (NOT checked), never allows silently"
+mkdir -p "$TMP/h"; cp -R "$REPO_DIR/hooks/." "$TMP/h/"; rm -f "$TMP/h/notebook-exec-detect.py"
+_vm=$(bash "$TMP/h/notebook-exec-guard.sh" < "$TMP/c.json" 2>/dev/null)
+case "$_vm" in *'"permissionDecision":"ask"'*'NOT checked'*|*'"permissionDecision": "ask"'*'NOT checked'*) pass ;; *) fail "got: ${_vm:0:200}" ;; esac
+
 begin_test "denies !shell-escape with a destructive command"
 mkcell "$TMP/1.json" "$RMROOT"
 [ "$(verdict "$TMP/1.json")" = "DENY" ] && pass || fail "expected DENY on !rm -rf root"
