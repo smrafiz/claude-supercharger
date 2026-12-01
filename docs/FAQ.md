@@ -52,7 +52,7 @@ Expected as of 2.24.14. Writing over an installed hook is how the guardrail laye
 Yes — `/sc off` deactivates Supercharger globally (a kill-switch every hook honors instantly: no guards, no injection, no statusline) and `/sc on` restores it. Nothing is uninstalled; the files stay dormant and a timestamped backup is written first. It also moves **Supercharger's own** MCP servers aside so they stop loading and stop costing you context — MCP servers you added yourself are left alone. Two caveats: hooks stop immediately, but the `CLAUDE.md` prompt rules and the MCP change take effect on your **next** session; and **while off, the security guards are off too** — you're on stock Claude with no safety net until you `/sc on`.
 
 **How does this compare to SuperClaude, agent-os, or BMad?**
-Those are markdown files Claude reads and chooses to follow, and every rule costs context tokens that compound over a session. Supercharger's enforcement is a separate process with an exit code — no context cost, and no way for the model to opt out. The prompt-based layer here (roles, economy tiers) works the same way theirs does; the hook layer is what's different. See [What this does and doesn't guarantee](../README.md#what-this-does-and-doesnt-guarantee) for the limits.
+Those are markdown files Claude reads and chooses to follow, and every rule costs context tokens that compound over a session. Supercharger's enforcement is a separate process with an exit code — no context cost while a guard passes, and no way for the model to opt out. The prompt-based layer here (roles, economy tiers) works the same way theirs does; the hook layer is what's different. See [What this does and doesn't guarantee](../README.md#what-this-does-and-doesnt-guarantee) for the limits.
 
 **How do I debug what hooks are doing?**
 Hook output is hidden by default. Per-project: `touch .supercharger-debug` in your repo root. Globally: `touch ~/.claude/supercharger/scope/.debug-hooks`.
@@ -61,7 +61,7 @@ Hook output is hidden by default. Per-project: `touch .supercharger-debug` in yo
 `bash ~/.claude/supercharger/tools/update.sh`
 
 **Does this send any data anywhere?**
-No telemetry, no analytics, no API keys read, and no user data ever leaves your machine. The only network call is an optional version check (at most every 6 hours) (`update-check.sh`, Full mode) that fetches this project's public version string from GitHub and sends nothing but a static `User-Agent`. Disable with `SUPERCHARGER_NO_UPDATE_CHECK=1`, `--mode safe`, or `hook-toggle.sh update-check off`. `tools/update.sh` also contacts GitHub, but only when you run it. Optional webhook notifications (opt-in) POST to URLs you configure. Nothing else makes network calls.
+No telemetry, no analytics, no API keys read, and Supercharger itself sends no user data. (The default `light` MCP profile installs context7, which sends documentation queries to its service.) The only network call is an optional version check (at most every 6 hours) (`update-check.sh`, Full mode) that fetches this project's public version string from GitHub and sends nothing but a static `User-Agent`. Disable with `SUPERCHARGER_NO_UPDATE_CHECK=1`, `--mode safe`, or `hook-toggle.sh update-check off`. `tools/update.sh` also contacts GitHub, but only when you run it. Optional webhook notifications (opt-in) POST to URLs you configure. Nothing else makes network calls.
 
 **Can I write my own hooks?**
 ```bash

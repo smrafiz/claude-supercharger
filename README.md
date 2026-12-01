@@ -1,6 +1,6 @@
 # Claude Supercharger
 
-Safety hooks for Claude Code that run **outside Claude's process** — before commands execute, invisible to the model. The guards cost no context tokens: they live in your shell, not in your prompt.
+Safety hooks for Claude Code that run **outside Claude's process** — before commands execute, outside the model's reach. The guards live in your shell, not in your prompt, so they cost no context while they pass; a block adds its short reason.
 
 ![Version](https://img.shields.io/badge/version-4.5.0-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey) [![CI](https://github.com/smrafiz/claude-supercharger/actions/workflows/ci.yml/badge.svg)](https://github.com/smrafiz/claude-supercharger/actions/workflows/ci.yml) [![Tests](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/smrafiz/b57e04622039cbdf04f2a2ed338d36e7/raw/supercharger-tests.json)](https://github.com/smrafiz/claude-supercharger/actions/workflows/ci.yml)
 
@@ -9,12 +9,12 @@ Safety hooks for Claude Code that run **outside Claude's process** — before co
 
 ## Highlights
 
-- **Dangerous commands never run.** `rm -rf`, force-push to main, `DROP TABLE`, `curl | bash`, a secret about to be committed or echoed: blocked before execution, by a process Claude can't see or argue with.
+- **Dangerous commands are stopped before they run.** `rm -rf`, force-push to main, `DROP TABLE`, `curl | bash`, a secret about to be committed or echoed: blocked before execution, by a process Claude can't argue with (pattern-based, best effort: see [what this does and doesn't guarantee](#what-this-does-and-doesnt-guarantee)).
 - **Fewer prompts, not more.** Read-only tools auto-approve. `/sc-autopilot 2h` drops the yes/no prompts entirely while every guard keeps running.
 - **Long output stops eating your context.** Verbose test, build, install and log output is compacted before Claude reads it; every failing test is kept.
 - **You know what a session costs.** Live cost on the statusline, a per-session budget cap, and warnings before you hit the 5-hour or weekly limit.
 - **Claims get checked.** A turn that says "tests pass" right after a failing run is stopped, not handed to you.
-- **Tests can't be gamed.** Weakening an assertion, adding a skip or `.only` to make a test pass asks you first.
+- **Weakening a test asks you first.** Weakening an assertion, adding a skip or `.only` to make a test pass asks you first.
 - **Lessons survive the session.** Root causes, decisions and corrections are saved and brought back next time, and put back after `/compact`.
 - **Off in one command.** `/sc off` returns you to stock Claude Code; `/sc on` brings it back. Nothing is uninstalled.
 - **Works with readback.** Its overlapping hooks stand down while Supercharger runs the matching guard.
@@ -102,7 +102,7 @@ You ──▶ Claude ──▶ Tool call ──▶ [Hook] ──▶ exit 0 or ex
 
 Supercharger has two layers, and they come with different guarantees:
 
-- **Shell hooks run outside Claude's process, before commands execute.** Claude can't see them, can't reason about them, and can't be talked into skipping them. Exit code 2 means the command doesn't run.
+- **Shell hooks run outside Claude's process, before commands execute.** Claude doesn't run them and can't be talked into skipping them; it does see a block's short reason. Exit code 2 means the command doesn't run.
 - **Prompt rules in `CLAUDE.md` shape behavior** — roles, economy tier, agent routing. Claude follows these reliably, but not unconditionally.
 
 |  | Prompt-only frameworks (`CLAUDE.md` rules) | `/permissions` (inside Claude) | Supercharger hooks (outside Claude) |
@@ -240,13 +240,13 @@ Run `/sc-why` to see what fired and why. Then either `bash tools/hook-toggle.sh 
 Yes — `/sc off` deactivates Supercharger globally (a kill-switch every hook honors instantly: no guards, no injection, no statusline) and `/sc on` restores it. Nothing is uninstalled; the files stay dormant and a timestamped backup is written first. It also moves **Supercharger's own** MCP servers aside so they stop loading and stop costing you context — MCP servers you added yourself are left alone. Two caveats: hooks stop immediately, but the `CLAUDE.md` prompt rules and the MCP change take effect on your **next** session; and **while off, the security guards are off too** — you're on stock Claude with no safety net until you `/sc on`.
 
 **How does this compare to SuperClaude, agent-os, or BMad?**
-Those are markdown files Claude reads and chooses to follow, and every rule costs context tokens that compound over a session. Supercharger's enforcement is a separate process with an exit code — no context cost, and no way for the model to opt out. The prompt-based layer here (roles, economy tiers) works the same way theirs does; the hook layer is what's different. See [What this does and doesn't guarantee](#what-this-does-and-doesnt-guarantee) for the limits.
+Those are markdown files Claude reads and chooses to follow, and every rule costs context tokens that compound over a session. Supercharger's enforcement is a separate process with an exit code — no context cost while a guard passes, and no way for the model to opt out. The prompt-based layer here (roles, economy tiers) works the same way theirs does; the hook layer is what's different. See [What this does and doesn't guarantee](#what-this-does-and-doesnt-guarantee) for the limits.
 
 **How do I upgrade?**
 `bash ~/.claude/supercharger/tools/update.sh`
 
 **Does this send any data anywhere?**
-No telemetry, no analytics, no API keys read, and no user data ever leaves your machine. The only network call is an optional version check (at most every 6 hours) (`update-check.sh`, Full mode) that fetches this project's public version string from GitHub and sends nothing but a static `User-Agent`. Disable with `SUPERCHARGER_NO_UPDATE_CHECK=1`, `--mode safe`, or `hook-toggle.sh update-check off`. `tools/update.sh` also contacts GitHub, but only when you run it. Optional webhook notifications (opt-in) POST to URLs you configure. Nothing else makes network calls.
+No telemetry, no analytics, no API keys read, and Supercharger itself sends no user data. (The default `light` MCP profile installs context7, which sends documentation queries to its service.) The only network call is an optional version check (at most every 6 hours) (`update-check.sh`, Full mode) that fetches this project's public version string from GitHub and sends nothing but a static `User-Agent`. Disable with `SUPERCHARGER_NO_UPDATE_CHECK=1`, `--mode safe`, or `hook-toggle.sh update-check off`. `tools/update.sh` also contacts GitHub, but only when you run it. Optional webhook notifications (opt-in) POST to URLs you configure. Nothing else makes network calls.
 
 **Windows?**
 Use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) or **Git Bash** — Claude Code auto-selects Git Bash as its hook interpreter on Windows, so the hooks run as-is. Git Bash is a **requirement, not a preference**: Claude Code falls back to PowerShell when it is absent, and every hook here is a bash script, so all of them silently fail to run.
