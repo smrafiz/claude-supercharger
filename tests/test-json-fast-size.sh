@@ -64,9 +64,15 @@ _json_fast_str command "$BIG" || true
 
 # --- the part that must not regress -----------------------------------------
 begin_test "a LONG dangerous command is still blocked (via the fallback path)"
-mkpay 2000 "$JF/danger.json" "&& rm -rf /"
+mkpay 1000 "$JF/danger.json" "&& rm -rf /"
 bash "$REPO_DIR/hooks/safety.sh" < "$JF/danger.json" >/dev/null 2>&1
 [ "$?" -eq 2 ] && pass || fail "a dangerous command escaped once the payload got large"
+
+begin_test "an OVER-CAP dangerous command is a keep ask saying NOT checked, never allow"
+mkpay 2000 "$JF/danger-big.json" "&& rm -rf /"
+_do=$(bash "$REPO_DIR/hooks/safety.sh" < "$JF/danger-big.json" 2>/dev/null); _rc=$?
+case "$_do" in *'"permissionDecision":"ask"'*'NOT checked'*|*'"permissionDecision": "ask"'*'NOT checked'*) _ask=1 ;; *) _ask= ;; esac
+{ [ "$_rc" -eq 0 ] && [ -n "$_ask" ]; } && pass || fail "expected ask+NOT checked (rc=$_rc)"
 
 begin_test "a LONG benign command is still allowed"
 mkpay 2000 "$JF/benign.json"
@@ -84,7 +90,7 @@ bash "$REPO_DIR/hooks/safety.sh" < "$JF/benign.json" >/dev/null 2>&1
 # raised to infinity restores the old quadratic path, so the gated run simply has
 # to be markedly faster than the ungated one.
 begin_test "the size gate makes safety.sh markedly faster on a large command"
-mkpay 2000 "$JF/timing.json"
+mkpay 1000 "$JF/timing.json"
 
 # v2.29.6: the ROUNDS were never the problem - the CLOCK was. This measured each
 # arm by forking python twice to read time.time(), six forks per round, on the

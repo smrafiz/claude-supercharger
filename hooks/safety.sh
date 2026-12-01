@@ -87,6 +87,32 @@ case "$COMMAND" in
 esac
 # -----------------------------------------------------------------------------
 
+# Work cap (2026-11-30). The scan is linear but costs ~0.25 ms per segment + ~15-36 us per byte,
+# so a huge command outruns the 15 s hook timeout and the harness runs it UNCHECKED. Ask (keep) first.
+# W = length + 16 x separators. One fork, only past 2000 chars (W <= 34000 below that). Never count
+# with ${v//[^;&|]/}: quadratic on bash 3.2.
+if [ "${#COMMAND}" -gt 2000 ]; then
+  _sf_n=$(printf '%s' "$COMMAND" | LC_ALL=C tr -cd ';&|\n' | wc -c 2>/dev/null)
+  case "${_sf_n//[[:space:]]/}" in ''|*[!0-9]*) _sf_n=${#COMMAND} ;; *) _sf_n=${_sf_n//[[:space:]]/} ;; esac
+  _sf_w=$(( ${#COMMAND} + 16 * _sf_n ))
+  _sf_lim="${SUPERCHARGER_GUARD_MAX_WORK:-}"
+  # shortcut: 32768 is a margin, not a proof. KNOWN RESIDUALS (quadratic in bash 3.2; Opus-measured CPU s,
+  # loaded box), all still scanned and so able to outrun the 15 s hook timeout:
+  #   `echo | ` + `! ` x8000 + rm -rf ~/   ~29 s UTF-8 (5 s in C)   } _sc_wrapper_prelude_into strips ONE
+  #   `echo | ` + `time ` x6500 + rm -rf ~/ ~45 s                   } keyword per pass; the same with
+  #   chroot/nice/flock/timeout/sudo/xargs 11-36 s                   } O(length) per pass
+  #   `echo | git ` + `-c a=b ` x4600 + push --force  ~23 s (W 32223; split_segments git option loop, pipeline path)
+  #   `git -c` / `git -C` / `env ` option loops ~3-4.5 s at W 32k; line continuations 3-7 s at 16 KB
+  # Planned net: a scan deadline (safety.sh + git-safety.sh, ask "NOT checked" after ~8 s) in a follow-up PR.
+  # On Claude Code >= 2.1.295 a hook timeout with onFailure:block is a DENY, so these are not bypasses there.
+  # SUPERCHARGER_ONFAILURE=0 turns that hook-timeout deny off.
+  case "$_sf_lim" in ''|*[!0-9]*|0) _sf_lim=32768 ;; esac
+  if [ "$_sf_w" -gt "$_sf_lim" ]; then
+    SC_ASK_KEEP=1 sc_decision ask "this command is too large to check in time ($_sf_w work units, over $_sf_lim), so it was NOT checked." "write long content to a file with the Write/Edit tool, or split the command into smaller ones"
+    exit 0
+  fi
+fi
+
 # cwd from hook payload, used by the rm guard to detect rm targets that resolve
 # to the project root or its ancestors. Optional — fallback paths still apply.
 PROJECT_DIR=""
