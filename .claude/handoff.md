@@ -4,20 +4,27 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-11-29, session `03f9c8` ("Claude SC"); machine `/Users/radiustheme` (per-machine).*
 
-- **Released: v4.4.9** (latest tag). Master `c8b8976c` (#381), CI green on the PR (ubuntu, macOS, Windows run 46227354846 all shards). Unreleased and on hold (user): #366, #368, #370-#379, #381. No open PRs.
-- **Readback integration is built:** #373 failure-tracker, #376 covers file (`hooks/lib-readback-covers.sh`, lists test-integrity-guard, test-mask-guard, claim-evidence-gate, failure-tracker when registered and enabled), #378 claim-gate readback arm (block once) and per-hook strip/restore so `#readback` hooks survive, #379 Stop `last_assistant_message` judged and `SUPERCHARGER_CLAIM_READBACK_ARM=0`, #381 covers file honours the arm switch and caveman-wrapped gate commands count (head needs the word `shrink`). Docs: `docs/HOOKS.md` "Alongside readback". Readback peer told of #376-#379 on 2026-11-29 (no reply seen); it keeps its settings-grep fallback until release.
-- **Queue (user approved order; builders run one at a time, one checkout):** PR-A `SUPERCHARGER_VERIFY=0` kill switch for `stop-verify`; uninstall fix (`uninstall.sh:125` re-strip after restore, test input `printf 'yn'`); statusline `refreshInterval: 3` in the installer; input-size PR-1 (3 output scanners + memory-write-guard + `safety.sh` 32 KB ask cap, plan in memory `project-input-size-failopen`); batch-editor haiku to sonnet; `stop-verify` trust gate PR-B (decisions in `project-stop-verify-trust-gap`); input-size PR-2. Planned only: guard fail-open under load (detector 0.5s watchdog returned allow at load avg ~260).
-- **Needs the user:** #373 live probe (interrupted call double-count; async context); release timing; `origin/wip/download-ledger`.
-- **GUI research (nothing built):** a Claude Code mod pane can read `~/.claude/supercharger/*` via `$.fs`; UNKNOWN whether `$.process.run` passes the PreToolUse guards. Detail in the 5623ea04 brief.
-- **Branches:** `origin/wip/download-ledger` still exists, keep-or-delete undecided. Local branches are per-machine: only `master` here.
-- Rules from earlier briefs (Sonnet builds / Opus reviews, no worktrees, merge on the user's word) not re-verified this session.
+> **UPDATE (end of 2026-11-30):** work-cap branch `fix/guard-work-cap-r` is now HEAD `cb4d5f15` (local, NOT pushed): the wrapper-bound work (`77fd0cc8`, `300ccc28`) was REVERTED (Opus narrow recheck: deny->allow at the 64-strip bound; user decision) plus one comment commit listing residuals; tree = the R2-reviewed `b21da97f` code (cap 32768 keep ask, linear case tests, CRLF sed, notebook length prefix). Full suite `scratchpad/suite-wc5.log` started on it; NEXT: read `rc=`, quick Opus recheck of the revert diff, push, Windows dispatch, PR, merge on green, then handoff docs PR, PR L, PR S, the two Rule 0 bypass fixes, the scan-deadline PR (plan: re-exec in own process group + sleep watchdog, ask 'NOT checked' ~8 s, safety.sh + git-safety.sh; never `pkill -f`). On CC >= 2.1.295 a hook timeout with onFailure block is a deny.
+
+> **UPDATE 2 (latest, 2026-11-30): PR #389 (`fix/guard-work-cap-r`, head `cb4d5f15`, pushed) is OPEN and CI is RED on ubuntu (macOS also fail; Windows run 46418785571 was in progress). Opus recheck of the revert diff: no MUST (diff vs b21da97f is comment-only; 150-command differential 0 differences). Failing rows on ubuntu (run 46418804583): `work cap: W = 32768 exactly: allow — got timeout`; `work cap: notebook cell with 128 KB of a;: ask — got allow`; `the relayed notebook ask is a keep ask — keep file empty`; and EXISTING tests the cap now changes by design: `a LONG dangerous command is still blocked (via the fallback path)`, `the size gate makes safety.sh markedly faster on a large command — median 1.47x`, `PR A: 12000 quoted spans still block, inside the hook timeout — verdict=ASK after 0s` (a >32 KB command now gets the cap's keep ask where those tests expect a deny). NOT yet analysed: decide (a) update those existing rows to accept ask for >32 KB shapes (deliberate trade: padded dangerous commands ask instead of deny; on CC >= 2.1.295 the old behaviour on timeout was deny) or (b) rethink the cap; fix the Linux-specific rows (`W=32768 exactly` timeout, notebook rows allow on ubuntu: Linux bash 5/jq differences). The local full suite was SKIPPED by the user's order, which is why these were not seen locally. Do NOT merge #389 until green.**
+*Verified 2026-11-30 (session `c7ed25f1`, "Claude SC"); machine `/Users/radiustheme` (per-machine). Re-check `gh pr list` first.*
+
+- **Released: v4.4.9** (latest tag). Master `28a37d78` (#388). Unreleased and on hold (user): #366, #368, #370-#388. Merged this stretch: #381 covers-file arm switch + caveman-wrapped gates, #382 `stop-verify` kill switch, #383 smart-approve hook-asks registry, #384 pending doc, #385 detector race fix, #386 Fable deny hook, #387 scanners read stdin, #388 guard linear-time scan.
+- **In flight:** branch `fix/guard-work-cap-r` (local, NOT pushed, HEAD `77fd0cc8`, 4 commits on master): the guard work cap (W = len + 16 x separators, keep ask above `SUPERCHARGER_GUARD_MAX_WORK` default 32768, stacked wrappers bounded at 64). Opus R1/R2 MUSTs fixed; **Opus round 3 and the local full suite were still running: results unread.** (see UPDATE).
+- **Next, one builder at a time (plans done):** PR L (uninstall re-strip after backup restore + batch-editor sonnet), PR S (`statusLine.refreshInterval: 3` + red Fable statusline), then two PRE-EXISTING Rule 0 bypasses on master (escaped-backslash line continuation `cmd-normalize.sh:1197`; notebook-exec-guard lone-surrogate fail-open `:87`), then the handoff docs PR and `MEMORY.md` compaction.
+- **RELEASE PLAN (user 2026-11-30): release 1 AFTER the work cap, PR L, PR S, the handoff docs PR and the MEMORY.md compaction merge; release 2 later (trust gate PR-B, input-size PR-2, small T2 PRs).** Then `/sc-update` and tell `Readback`.
+- **Needs the user:** prompt-dialog datapoint (do dialogs vanish by themselves? did other projects run `/sc-autopilot`; `/sc-autopilot 8h global full`), #373 live probe, `origin/wip/download-ledger` (recommend delete), ruling on builders' re-runs after guard denials.
+- **Readback peer:** told the registry contract and #376-#383. Rules (Sonnet builds / Opus reviews, no worktrees) hold; merge on green for ordinary PRs, guard PRs need a clean Opus round and green Windows.
 
 ### Log
-#### 2026-11-29 — 03f9c8
-Readback compatibility check (peer evidence: covers file, hooks coexist compatible); fixed two gaps in #381 (Opus plan, R1, R2; local suite one load-flake row); Opus plans for uninstall defect, stop-verify trust gate, input-size fail-open, statusline refresh; user accepted all recommendations.
-Detail: `.claude/handoff-5623ea04-b8ad-4148-977a-0f0a1aac8ffc.md` (no new brief)
+#### 2026-11-30 (deep) — c7ed25f1
+Merged #386-#388 (Fable guard, scanner stdin, guard linear scan) after Opus loops with a MUST in 5 of 6 T2 changes; split the input-size PR at the round cap; built the work cap (R1/R2 fixed, R3 pending). Windows/ubuntu CI red three times on test assumptions macOS hid. Open: prompt dialogs despite autopilot, two pre-existing Rule 0 bypasses.
+Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
+
+#### 2026-11-29 (deep) — c7ed25f1
+Merged #381-#385 after Opus loops (readback gaps, stop-verify kill switch, smart-approve registry, guard detector race); built #386 Fable guard and input-size PR-1 (Opus R1/R2 each found a MUST). Windows red on two new tests. Full suites 9122-9199. Memory: new-guard bypass checklist, load flake was a real fail-open.
+Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 #### 2026-11-27 (deep) — 5623ea04
 Built and merged the readback covers-file writer (#376) with the CRLF `.disabled-hooks` fix it exposed on Windows CI, then #377 (`TERMINATED_RE` `\\b` raw-string bug, two readback nits). Full suite 9094/0. Researched a GUI for Supercharger (mod pane feasible, nothing built). Memory: eighth Windows trap, plus the vacuous-test lesson.
@@ -31,10 +38,6 @@ Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 Built and 3x Opus-reviewed guard-gaps-2 (PR #368, round 3 no MUST); researched the best workflow and shipped it as the private `readback` repo (plugin + install.sh, 3 review rounds). Builder looped 3h on the suite (stopped).
 Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
-#### 2026-11-24 — c7ed25f1
-Audited boxdawn/guard, built + Opus-reviewed + merged #366 (review caught 2 fail-open defects we introduced).
-Windows needed a test fix (plain quoted rm is allowed on Git Bash). Memory pass done.
-Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 ### Per-machine / per-account facts
 - **Worktrees are per-machine.** `.claude/worktrees/` is not in git. On 2026-11-03 this machine had
@@ -68,12 +71,3 @@ Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 ## Log
 
-#### 2026-11-23 (deep) — eaedd321
-Merged #357, #359–#363: download ledger ASK, git-safety fail-closed, model-ask guard (Fable), detector
-stdin on Windows. 4.4.9 held to 2026-11-24. Two self-caused suite invalidations (checkout mid-run).
-Detail: `.claude/handoff-eaedd321-5e4c-41af-80ed-a51a6c772596.md`
-
-#### 2026-11-22 (deep) — eaedd321
-Reviewed #341–#353 (3 agents): 3 HIGH, ~8 MED; fixed and merged as #354–#356 (+ Windows-only fixes).
-#358 docs merged. #357 perf-chain flake open. Item 5 (cross-command download ASK) drafted on wip branch.
-Detail: `.claude/handoff-eaedd321-5e4c-41af-80ed-a51a6c772596.md`
