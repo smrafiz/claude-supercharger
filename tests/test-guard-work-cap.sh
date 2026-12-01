@@ -14,7 +14,7 @@ unset SUPERCHARGER_GUARD_MAX_WORK
 # run <hook> <state> <python expr for the command or notebook source> <kind: bash|nb> -> "deny|ask|allow|timeout|crash:N|reason"
 cat > "$T/run.py" <<'PY'
 import json, os, re, subprocess, sys
-hook, state, expr, kind = sys.argv[1:5]
+hook, state, expr, kind, sh = sys.argv[1:6]
 v = eval(expr)
 os.makedirs(state + "/scope", exist_ok=True)
 if kind == "nb":
@@ -23,7 +23,7 @@ else:
     d = {"tool_name": "Bash", "session_id": "gwc", "cwd": "/tmp", "tool_input": {"command": v}}
 env = dict(os.environ, SUPERCHARGER_STATE=state)
 try:
-    r = subprocess.run([os.environ.get("BASH", "bash"), hook], input=json.dumps(d), capture_output=True, text=True, timeout=15, env=env)
+    r = subprocess.run([sh, hook], input=json.dumps(d), capture_output=True, text=True, timeout=15, env=env)
 except subprocess.TimeoutExpired:
     print("timeout"); sys.exit()
 o = r.stdout
@@ -33,7 +33,8 @@ dd = "deny" if r.returncode == 2 or re.search(r'"permissionDecision": *"deny"', 
 m = re.search(r'"permissionDecisionReason": *"((?:[^"\\]|\\.)*)"', o)
 print(dd + "|" + (m.group(1)[:400] if m else ""))
 PY
-run() { python3 "$T/run.py" "$1" "$2" "$3" "${4:-bash}"; }
+# "$BASH" goes in as argv: it is a shell var, not exported, and on Windows a bare "bash" resolves to WSL's bash.exe
+run() { python3 "$T/run.py" "$1" "$2" "$3" "${4:-bash}" "$BASH"; }
 keepsize() { local n=0; [ -f "$1/scope/.guard-asks-keep" ] && n=$(wc -c < "$1/scope/.guard-asks-keep" | tr -d " "); echo "${n:-0}"; }
 expect() {  # expect <label> <want verdict> <got>
   begin_test "work cap: $1: $2"

@@ -27,13 +27,13 @@ check_hook_disabled "notebook-exec-guard" 2>/dev/null && exit 0
 
 # Extract shell content + install signal from the edited cell. Output protocol
 # (one line, tab-separated): <shell-payload-json-or-dash> TAB <install-reason-or-dash>
-# The cell reaches python on fd 3, not via env: Linux caps ONE env string at 128 KB (MAX_ARG_STRLEN),
-# so a big cell made python3 fail to exec, EXTRACT came back empty and the cell was allowed unscanned.
-EXTRACT=$(python3 3<<<"$_INPUT" <<'PYEOF' 2>/dev/null
+# The cell reaches python on STDIN, the source via -c. Not env (Linux caps one env string at 128 KB, so python
+# failed to exec and the cell was allowed unscanned) and not fd 3 (native Windows python does not inherit it).
+IFS= read -r -d '' _NB_PY <<'PYEOF'
 import os, sys, json, re
 
 try:
-    d = json.loads(os.fdopen(3, encoding='utf-8', errors='replace').read())
+    d = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
 except Exception:
     sys.exit(0)
 
@@ -88,7 +88,7 @@ payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": shell}, "cw
 # length-prefixed: bash splitting a 128 KB string at a tab with %%/# is quadratic (timeout)
 sys.stdout.write("%d\t%s\t%s" % (len(payload), payload, install or "-"))
 PYEOF
-)
+EXTRACT=$(printf '%s' "$_INPUT" | python3 -c "$_NB_PY" 2>/dev/null)
 
 [ -z "$EXTRACT" ] && exit 0
 
