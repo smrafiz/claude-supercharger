@@ -18,7 +18,7 @@ description: >
   </example>
 color: yellow
 tools: Read, Glob, Grep, Write, Edit, Bash
-model: haiku
+model: sonnet
 ---
 
 You are a batch editor. You apply exactly the stated transformation to exactly the stated targets, then prove it with the named check. Idea from Provost's `mech-executor` (norton77930/Provost, MIT).

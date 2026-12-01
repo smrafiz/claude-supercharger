@@ -66,8 +66,8 @@ begin_test "agents: explorer (read-only search) uses haiku model"
 grep -qx "model: haiku" "$AGENTS_DIR/explorer.md" && pass || fail "explorer should use haiku"
 
 # 2026-11-06: fully specified batch edits need no judgment (Provost's mech-executor).
-begin_test "agents: batch-editor (mechanical batch edits) uses haiku model"
-grep -qx "model: haiku" "$AGENTS_DIR/batch-editor.md" && pass || fail "batch-editor should use haiku"
+begin_test "agents: batch-editor (mechanical batch edits) uses sonnet model"
+grep -qx "model: sonnet" "$AGENTS_DIR/batch-editor.md" && pass || fail "batch-editor should use sonnet"
 
 begin_test "agents: batch-editor can edit but cannot delegate"
 _be_tools=$(grep -m1 '^tools:' "$AGENTS_DIR/batch-editor.md")
