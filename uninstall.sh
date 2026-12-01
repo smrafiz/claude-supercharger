@@ -123,6 +123,9 @@ if [[ "$RESTORE" == "true" ]]; then
   fi
   if [ -f "${BACKUP_DIR}settings.json" ]; then
     cp "${BACKUP_DIR}settings.json" "$HOME/.claude/" 2>/dev/null || true
+    # The backup was taken at install time and carries our hooks/statusLine/MCP: strip again.
+    remove_supercharger_hooks >/dev/null 2>&1 || true
+    remove_supercharger_mcp >/dev/null 2>&1 || true
   fi
   echo -e "  ${GREEN}✓${NC} Backup restored"
 fi
