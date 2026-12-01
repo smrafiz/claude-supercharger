@@ -54,7 +54,8 @@ fi
 # Model object text (id + display_name) joins the key so a model switch is not served stale.
 _SL_MODEL=""
 _SL_R="${_INPUT#*\"model\"}"
-if [ "$_SL_R" != "$_INPUT" ]; then _SL_MODEL="${_SL_R%%\}*}"; _SL_MODEL="${_SL_MODEL//$'\n'/ }"; fi
+# shortcut: payloads over 8 KB skip the model key (%% expansion is superlinear on bash 3.2); they still render, just uncached by model.
+if [ "${#_INPUT}" -le 8192 ] && [ "$_SL_R" != "$_INPUT" ]; then _SL_MODEL="${_SL_R%%\}*}"; _SL_MODEL="${_SL_MODEL//$'\n'/ }"; fi
 _SL_NOW="${SUPERCHARGER_SL_NOW:-${EPOCHSECONDS:-}}"; [ -z "$_SL_NOW" ] && _SL_NOW=$(date +%s 2>/dev/null || echo 0)
 _SL_STAMP="${_SL_NOW}|${_SL_CWD}|${_SL_MODEL}"
 _SL_CACHE=""

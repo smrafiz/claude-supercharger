@@ -49,5 +49,14 @@ begin_test "cache stamp holds the model"
 K=$(head -1 "$ST/scope/.statusline-cache-slfable")
 case "$K" in 5\|*fable*) pass ;; *) fail "stamp lacks model: $K" ;; esac
 
+begin_test "a 300000-char display_name payload finishes under 10s with rc 0, and a fable payload is still red"
+BIG=$(python3 -c 'import sys;print("x"*300000)')
+BIGPAY=$(_pay ",\"model\":{\"id\":\"o\",\"display_name\":\"$BIG\"}")
+_T0=$SECONDS
+printf '%s' "$BIGPAY" | SUPERCHARGER_STATE="$ST" SUPERCHARGER_SL_NOW=9 timeout 10 bash "${SL_UNDER_TEST:-$SL}" >/dev/null 2>&1; RC=$?
+_DT=$((SECONDS - _T0))
+OUT=$(NOW=10 _render "$(_pay ',"model":{"id":"claude-fable-5","display_name":"Fable 5"}')")
+{ [ "$RC" = 0 ] && [ "$_DT" -lt 10 ] && printf '%s' "$OUT" | _all_red; } && pass || fail "rc=$RC secs=$_DT"
+
 rm -rf "$ST"
 report
