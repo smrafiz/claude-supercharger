@@ -150,31 +150,35 @@ JSON
   cp "$HOME/.claude/settings.json" "$HOME/.claude/backups/20260101-000000/settings.json"
 }
 _sc_left() { grep -c '#supercharger' "$HOME/.claude/settings.json" 2>/dev/null || true; }
+# User hook and user MCP server `mine` must survive the re-strip.
+_user_kept() { grep -q "mine.sh" "$HOME/.claude/settings.json" && grep -q "\"mine\"" "$HOME/.claude/settings.json"; }
 
 begin_test "uninstall: yy (restore backup) leaves no supercharger entries, keeps user hook"
 _uninstall_fixture
 printf 'yy' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
-[ "$(_sc_left)" = "0" ] && assert_file_contains "$HOME/.claude/settings.json" "mine.sh" && pass || fail "supercharger entries remain or user hook lost"
+[ "$(_sc_left)" = "0" ] && _user_kept && pass || fail "supercharger entries remain or user hook lost"
 teardown_test_home
 
 begin_test "uninstall: yn (no restore) leaves no supercharger entries"
 _uninstall_fixture
 printf 'yn' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
-[ "$(_sc_left)" = "0" ] && assert_file_contains "$HOME/.claude/settings.json" "mine.sh" && pass || fail "supercharger entries remain or user hook lost"
+[ "$(_sc_left)" = "0" ] && _user_kept && pass || fail "supercharger entries remain or user hook lost"
 teardown_test_home
 
 begin_test "uninstall: no backup present leaves no supercharger entries"
 _uninstall_fixture
 rm -rf "$HOME/.claude/backups"
 printf 'y' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
-[ "$(_sc_left)" = "0" ] && assert_file_contains "$HOME/.claude/settings.json" "mine.sh" && pass || fail "supercharger entries remain or user hook lost"
+[ "$(_sc_left)" = "0" ] && _user_kept && pass || fail "supercharger entries remain or user hook lost"
 teardown_test_home
 
-# Old input form: the second read -n 1 takes the newline and defaults to restore.
-begin_test "uninstall: old form y-newline-n restores yet leaves no supercharger entries"
+# PRE-EXISTING prompt-parsing quirk, documented not endorsed: Enter after y leaves a newline for
+# the second read -n 1; the empty reply restores the backup without consent (fix is a separate PR).
+# Asserts only that the restored hooks are re-stripped.
+begin_test "uninstall: pre-existing quirk (y-newline-n restores without consent) still re-strips hooks"
 _uninstall_fixture
 printf 'y\nn\n' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
-[ "$(_sc_left)" = "0" ] && assert_file_contains "$HOME/.claude/settings.json" "mine.sh" && pass || fail "supercharger entries remain or user hook lost"
+[ "$(_sc_left)" = "0" ] && _user_kept && pass || fail "supercharger entries remain or user hook lost"
 teardown_test_home
 
 report
