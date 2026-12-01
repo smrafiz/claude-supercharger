@@ -54,13 +54,15 @@ BIG=$(python3 -c 'import sys;print("x"*300000)')
 BIGPAY=$(_pay ",\"model\":{\"id\":\"o\",\"display_name\":\"$BIG\"}")
 _T0=$SECONDS
 # bounded with python (stock macOS runners have no `timeout`); prints the rc or TIMEOUT
-RC=$(BIGPAY="$BIGPAY" SUPERCHARGER_STATE="$ST" SUPERCHARGER_SL_NOW=9 python3 -c '
-import os, subprocess, sys
+# the payload goes through a file, never an env var (Linux caps one env string at 128 KB)
+printf '%s' "$BIGPAY" > "$ST/big.json"
+RC=$(SUPERCHARGER_STATE="$ST" SUPERCHARGER_SL_NOW=9 python3 -c '
+import subprocess, sys
 try:
-    r = subprocess.run([sys.argv[1], sys.argv[2]], input=os.environ["BIGPAY"], capture_output=True, text=True, timeout=10)
+    r = subprocess.run([sys.argv[1], sys.argv[2]], input=open(sys.argv[3]).read(), capture_output=True, text=True, timeout=10)
     print(r.returncode)
 except subprocess.TimeoutExpired:
-    print("TIMEOUT")' "${BASH:-bash}" "${SL_UNDER_TEST:-$SL}")
+    print("TIMEOUT")' "${BASH:-bash}" "${SL_UNDER_TEST:-$SL}" "$ST/big.json")
 _DT=$((SECONDS - _T0))
 OUT=$(NOW=10 _render "$(_pay ',"model":{"id":"claude-fable-5","display_name":"Fable 5"}')")
 { [ "$RC" = 0 ] && [ "$_DT" -lt 10 ] && printf '%s' "$OUT" | _all_red; } && pass || fail "rc=$RC secs=$_DT"
