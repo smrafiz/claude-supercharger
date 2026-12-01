@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Statusline: a Fable main-thread model renders the whole line red; the render
+# cache key includes the model so a switch is not served stale.
+REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
+
+SL="$REPO_DIR/hooks/statusline.sh"
+export SUPERCHARGER_HOME="$REPO_DIR"
+echo "=== Statusline Fable Banner Tests ==="
+
+ST=$(mktemp -d); mkdir -p "$ST/scope"
+# $1 = model json fragment (or empty for no model field)
+_pay() { printf '{"session_id":"slfable","cwd":"%s","workspace":{"current_dir":"%s"}%s}' "$REPO_DIR" "$REPO_DIR" "$1"; }
+_render() { printf '%s' "$1" | SUPERCHARGER_STATE="$ST" SUPERCHARGER_SL_NOW="${NOW:-1000}" bash "$SL" 2>/dev/null; }
+# a line is red iff it starts with bold+red and holds no other colour code
+_all_red() { python3 -c '
+import sys,re
+ls=[l for l in sys.stdin.read().split("\n") if l]
+ok=len(ls)>=1 and all(l.startswith("\x1b[1m\x1b[31m") and re.findall(r"\x1b\[[0-9;]*m",l)==["\x1b[1m","\x1b[31m","\x1b[0m"] for l in ls)
+sys.exit(0 if ok else 1)'; }
+
+begin_test "fable model id renders every line red"
+OUT=$(NOW=1 _render "$(_pay ',"model":{"id":"claude-fable-5","display_name":"Fable 5"}')")
+printf '%s' "$OUT" | _all_red && pass || fail "not all red: $OUT"
+
+begin_test "fable matched case-insensitively on display_name alone"
+OUT=$(NOW=2 _render "$(_pay ',"model":{"id":"x","display_name":"FaBLe"}')")
+printf '%s' "$OUT" | _all_red && pass || fail "not all red"
+
+begin_test "opus and sonnet are not made red"
+BAD=""
+for M in 'claude-opus-5|Opus 5' 'claude-sonnet-5-5|Sonnet 5.5'; do
+  OUT=$(NOW=3 _render "$(_pay ",\"model\":{\"id\":\"${M%|*}\",\"display_name\":\"${M#*|}\"}")")
+  printf '%s' "$OUT" | _all_red && BAD="$BAD red:$M"
+  case "$OUT" in *$'\033[36m['*) : ;; *) BAD="$BAD nocyan:$M" ;; esac
+done
+[ -z "$BAD" ] && pass || fail "$BAD"
+
+begin_test "missing model field renders without crashing and is not red"
+OUT=$(NOW=4 _render "$(_pay '')"); RC=$?
+{ [ -n "$OUT" ] && ! printf '%s' "$OUT" | _all_red && [ "$RC" = 0 ]; } && pass || fail "rc=$RC out=$OUT"
+
+begin_test "cache key includes the model: a switch within the same second is not stale"
+A=$(NOW=5 _render "$(_pay ',"model":{"id":"claude-opus-5","display_name":"Opus 5"}')")
+B=$(NOW=5 _render "$(_pay ',"model":{"id":"claude-fable-5","display_name":"Fable 5"}')")
+{ [ "$A" != "$B" ] && printf '%s' "$B" | _all_red; } && pass || fail "model switch served stale line"
+
+begin_test "cache stamp holds the model"
+K=$(head -1 "$ST/scope/.statusline-cache-slfable")
+case "$K" in 5\|*fable*) pass ;; *) fail "stamp lacks model: $K" ;; esac
+
+rm -rf "$ST"
+report

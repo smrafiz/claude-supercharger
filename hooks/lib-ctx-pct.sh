@@ -19,8 +19,8 @@
 #
 # COVERAGE LIMIT, on purpose: the sidecar exists only where Supercharger owns the
 # statusLine (settings.json, written by lib/hooks.sh). A plugin install cannot set
-# statusLine (tools/gen-plugin-hooks.sh), and lib/hooks.sh deliberately leaves a
-# statusLine the user set themselves alone. Both cases get no sidecar and the
+# statusLine (tools/gen-plugin-hooks.sh), and lib/hooks.sh REPLACES a
+# statusLine the user set themselves (any existing one). Both cases get no sidecar and the
 # callers degrade to exactly their pre-4.1.8 behaviour: silent exit 0. Absence is
 # the normal case, not an error — never fail closed on it.
 
