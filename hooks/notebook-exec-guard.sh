@@ -33,7 +33,7 @@ EXTRACT=$(python3 3<<<"$_INPUT" <<'PYEOF' 2>/dev/null
 import os, sys, json, re
 
 try:
-    d = json.loads(os.fdopen(3).read())
+    d = json.loads(os.fdopen(3, encoding='utf-8', errors='replace').read())
 except Exception:
     sys.exit(0)
 

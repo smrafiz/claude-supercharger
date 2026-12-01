@@ -87,10 +87,19 @@ done
 # timeout. A quoted-path glob was too: 4s idle and 14s on a CI runner at 6000, which
 # a 10s ceiling let through locally. At 12000 a quadratic step costs ~4x that; the
 # linear path takes ~1s, so the ceiling holds ~10x headroom for a loaded runner.
-_big="echo \$($RM)"; for _i in $(seq 12000); do _big="$_big 'a'"; done
-begin_test "PR A: 12000 quoted spans still block, inside the hook timeout"
+_big="echo \$($RM)"; for _i in $(seq 7000); do _big="$_big 'a'"; done
+begin_test "PR A: 7000 quoted spans (under the work cap) still block, inside the hook timeout"
 _t0=$SECONDS; _v=$(verdict "$_big"); _dt=$((SECONDS - _t0))
-# over the work cap (W > 32768) the verdict is a keep ASK ("NOT checked"); either way it must never be ALLOW
-{ [ "$_v" = BLOCK ] || [ "$_v" = ASK ]; } && [ "$_dt" -lt 10 ] && pass || fail "verdict=$_v after ${_dt}s"
+[ "$_v" = BLOCK ] && [ "$_dt" -lt 10 ] && pass || fail "verdict=$_v after ${_dt}s"
+
+_big="echo \$($RM)"; for _i in $(seq 12000); do _big="$_big 'a'"; done
+begin_test "PR A: 12000 quoted spans (over the work cap) block or keep-ask NOT checked, inside the hook timeout"
+_t0=$SECONDS; _v=$(verdict "$_big"); _dt=$((SECONDS - _t0))
+_j=$(printf '%s' "$_big" | python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":sys.stdin.read()}}))')
+_o=$(SUPERCHARGER_STATE="$(mktemp -d)" SUPERCHARGER_NO_DEDUP=1 bash "$REPO_DIR/hooks/safety.sh" <<<"$_j" 2>/dev/null); _r=$?
+_ok=
+[ "$_v" = BLOCK ] && _ok=1
+[ "$_v" = ASK ] && case "$_o" in *'NOT checked'*) _ok=1 ;; esac
+[ -n "$_ok" ] && [ "$_dt" -lt 10 ] && pass || fail "verdict=$_v after ${_dt}s (safety rc=$_r)"
 
 report
