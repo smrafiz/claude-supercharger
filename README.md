@@ -613,6 +613,12 @@ Supercharger maps to the [**OWASP Top 10 for Agentic Applications 2026**](https:
 
 ---
 
+## Works with readback
+
+Pairs with [readback](https://github.com/smrafiz/readback), a tiered plan/test/review loop for Claude Code. readback's overlapping hooks stand down while Supercharger runs the matching guard (Supercharger 4.5.0+).
+
+---
+
 ## Going deeper
 
 - Every hook documented: [`docs/HOOKS.md`](docs/HOOKS.md) — event, matcher, purpose
