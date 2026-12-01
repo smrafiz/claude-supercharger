@@ -1022,9 +1022,14 @@ for line in hooks_input.strip().split('\n'):
 # all (tools/gen-plugin-hooks.sh:11), so there is no parity risk here.
 statusline_path = os.environ.get('STATUSLINE_PATH', '')
 if statusline_path and os.path.isfile(statusline_path):
+    # refreshInterval: the harness re-runs the statusline only on events, which stop
+    # while subagents run. Keep a value the user set.
+    _prev = settings.get('statusLine')
+    _ri = _prev.get('refreshInterval') if isinstance(_prev, dict) else None
     settings['statusLine'] = {
         'type': 'command',
-        'command': statusline_path + ' ' + tag
+        'command': statusline_path + ' ' + tag,
+        'refreshInterval': _ri if _ri is not None else 3
     }
 
 # Enable 1-hour prompt cache TTL (regressed to 5min in March 2026; restores 20-32% cost savings)

@@ -340,6 +340,25 @@ rm -f "$_RM"
 # The path now comes from bash, whose $HOME is POSIX on Git Bash. This asserts
 # the OUTCOME (no backslash in the emitted command) rather than the mechanism,
 # so a future refactor that reintroduces a native path still fails here.
+# --- statusLine.refreshInterval (the statusline froze while subagents ran) -----
+_ri_install() {  # $1 = initial settings.json body or ""; prints refreshInterval ("" if absent)
+  local T; T=$(mktemp -d); mkdir -p "$T/.claude/supercharger/hooks"
+  printf '#!/usr/bin/env bash\necho x\n' > "$T/.claude/supercharger/hooks/statusline.sh"
+  chmod +x "$T/.claude/supercharger/hooks/statusline.sh"
+  [ -n "$1" ] && printf '%s' "$1" > "$T/.claude/settings.json"
+  ( export HOME="$T"; . "$REPO_DIR/lib/hooks.sh"; merge_hooks_into_settings full true; merge_hooks_into_settings full true ) >/dev/null 2>&1
+  python3 -c "
+import json,sys
+print((json.load(open(sys.argv[1]+'/.claude/settings.json')).get('statusLine') or {}).get('refreshInterval',''))" "$T"
+  rm -rf "$T"
+}
+begin_test "install: fresh install writes statusLine.refreshInterval 3, a second run keeps it"
+[ "$(_ri_install '')" = "3" ] && pass || fail "refreshInterval not 3"
+begin_test "install: a user-set statusLine.refreshInterval (10) is kept"
+[ "$(_ri_install '{"statusLine":{"type":"command","command":"x","refreshInterval":10}}')" = "10" ] && pass || fail "user value not kept"
+begin_test "install: a foreign statusLine's refreshInterval (7) is carried over"
+[ "$(_ri_install '{"statusLine":{"type":"command","command":"/usr/bin/other","refreshInterval":7}}')" = "7" ] && pass || fail "foreign value not carried"
+
 begin_test "install: statusLine.command contains no backslash (Git Bash portability)"
 SLT=$(mktemp -d)
 mkdir -p "$SLT/.claude/supercharger/hooks"

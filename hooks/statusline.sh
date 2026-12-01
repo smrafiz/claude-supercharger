@@ -51,8 +51,13 @@ if [ "$_SL_R" != "$_INPUT" ]; then
 fi
 # $EPOCHSECONDS is fork-free (bash 5+); `date` is one cheap fork on bash 3.2.
 # SUPERCHARGER_SL_NOW pins the clock for tests: under heavy load two renders never share a second.
+# Model object text (id + display_name) joins the key so a model switch is not served stale.
+_SL_MODEL=""
+_SL_R="${_INPUT#*\"model\"}"
+# shortcut: payloads over 8 KB skip the model key (%% expansion is superlinear on bash 3.2); they still render, just uncached by model.
+if [ "${#_INPUT}" -le 8192 ] && [ "$_SL_R" != "$_INPUT" ]; then _SL_MODEL="${_SL_R%%\}*}"; _SL_MODEL="${_SL_MODEL//$'\n'/ }"; fi
 _SL_NOW="${SUPERCHARGER_SL_NOW:-${EPOCHSECONDS:-}}"; [ -z "$_SL_NOW" ] && _SL_NOW=$(date +%s 2>/dev/null || echo 0)
-_SL_STAMP="${_SL_NOW}|${_SL_CWD}"
+_SL_STAMP="${_SL_NOW}|${_SL_CWD}|${_SL_MODEL}"
 _SL_CACHE=""
 case "$_SL_SID" in
   ''|*[!A-Za-z0-9._-]*) : ;;                       # no/unsafe session id -> no cache
@@ -752,6 +757,11 @@ try:
  # string — which is exactly what a Windows console did with the autopilot bolt.
  # Lines 2 and 3 already degraded independently; line 1 now does too, so the worst
  # case is one blank line instead of a dead statusline.
+ # Main-thread model is Fable: the whole statusline goes red (colours stripped first, so inner resets cannot break it).
+ if 'fable' in (str((data.get('model') or {}).get('id') or '') + ' ' + str(model)).lower():
+     import re as _re
+     _red = lambda t: f'{BOLD}{RED}' + _re.sub(r'\x1b\[[0-9;]*m', '', t) + RESET
+     line1, line2, line3 = _red(line1), _red(line2), _red(line3)
  try:
      print(line1)
  except Exception:
