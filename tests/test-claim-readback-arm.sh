@@ -107,7 +107,7 @@ cat > "$RBR/READBACK.md" <<'EOF'
 |---|---|---|
 | New warnings | `ruff check` | x |
 EOF
-mkm() { # name, command (python-escaped), output, want rc, label [, err]
+mkm() { # name, command (python-escaped), output, want rc, label [, err [, stderr pattern for a deny]]
   mk "$1" 'ed("src/a.py") + asst(cmd="'"$2"'", tid="g1") + res("g1", "'"$3"'", err='"${6:-False}"') + asst(text="exit 0. Done.")'
   begin_test "masked gate: $5"
   local g=0
@@ -115,7 +115,7 @@ mkm() { # name, command (python-escaped), output, want rc, label [, err]
   # a deny must be THIS verdict, not the unevidenced_edit block a missed gate also gives
   if [ "$4" = 2 ] && [ "${6:-False}" = False ]; then
     printf '{"transcript_path":"%s","stop_hook_active":false}' "$TD/$1.jsonl" \
-      | CLAUDE_PROJECT_DIR="$RBR" bash "$GATE" 2>&1 >/dev/null | grep -q "hides its exit status" || g=1
+      | CLAUDE_PROJECT_DIR="$RBR" bash "$GATE" 2>&1 >/dev/null | grep -q "${7:-hides its exit status}" || g=1
   fi
   [ "$g" = 0 ] && pass || fail "rc=$(rc "$1" "$RBR") want $4"
 }
@@ -130,6 +130,19 @@ mkm m_paren '(ruff check)' 'All checks passed!' 0 "subshell-wrapped gate counts"
 mkm m_time  'time ruff check' 'All checks passed!' 0 "time-prefixed gate counts"
 mkm m_env   'env CI=1 ruff check' 'All checks passed!' 0 "env-prefixed gate counts"
 mkm m_plain 'ruff check' 'All checks passed!' 0 "plain green gate passes"
+NOGATE='no test or gate command ran'
+mkm m_msg   'git commit -m \"gates:\nruff check\n\"' '[x 1 file]' 2 "a gate name inside a quoted commit message is not a run" False "$NOGATE"
+mkm m_msg2  'git commit -m \"gates:\nruff check clean\"' '[x 1 file]' 2 "a message line starting with the gate is not a run" False "$NOGATE"
+mkm m_heredoc 'cat > notes.md <<EOF\nruff check\nEOF' 'ok' 2 "a heredoc line equal to the gate is not a run" False "$NOGATE"
+mkm m_cont2 'cd app &&\\\nruff check' 'All checks passed!' 0 "'&&' then continuation counts"
+mkm m_nl    'cd app\nruff check' 'All checks passed!' 0 "a plain two-line command counts"
+mkm m_rc    'pytest; echo \"rc=$?\"' '12 passed\nrc=0' 0 "printing the status is not masking it"
+mkm m_exitp 'ruff check; echo EXIT=$?' 'All checks passed!\nEXIT=0' 0 "'echo EXIT=\$?' is not a mask"
+mkm m_orecho 'ruff check || echo failed' 'Found 1 error.' 2 "'|| echo failed' is still a mask"
+mkm m_rm    'ruff check; rm -f tmp' 'Found 1 error.' 2 "a gate followed by rm is not a run" False "$NOGATE"
+mkm m_ws    "ruff check; echo$(printf '%32000s' '')|x" 'All checks passed!' 0 "32000 spaces after echo"
+begin_test "masked gate: 32000 spaces after echo finishes in under 2s"
+_t0=$(date +%s); rc m_ws "$RBR" >/dev/null; [ $(( $(date +%s) - _t0 )) -le 1 ] && pass || fail "slow (ReDoS)"
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"
 [ "$(rc m_nonrb "$PLAIN")" = 0 ] && pass || fail "mode leaked outside readback"

@@ -153,20 +153,29 @@ RB_CLAIM = re.compile(r"\bdone\b|\b(is|are|now|been)\s+fixed\b", re.I)
 RB_NEG = re.compile(r"\bnot\s+(done|fixed|checked|run)\b", re.I)
 
 # Wrappers that do not change which gate runs: ( { time env VAR=x python -m
-_WRAP = re.compile(r"(^|&& |; )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?\s+-m\s+)+")
+_WRAP = re.compile(r"(^|&& )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?\s+-m\s+)+")
+
+# A gate segment counts only if what follows it cannot replace its exit status.
+_SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^$")
 
 def is_gate(cmd):
-    cmd = re.sub(r"\s*\\\r?\n\s*", " ", cmd)      # line continuation
-    cmd = re.sub(r"\s*\r?\n\s*", "; ", cmd)         # a newline separates commands like `; `
-    cmd = _WRAP.sub(r"\1", cmd.replace(";", " ;")).rstrip(" ;)}")   # `gate;` is the gate
+    cmd = re.sub(r"&&[ \t]+", "&& ", re.sub(r"\\\r?\n\s*", " ", cmd))      # line continuation
+    # A newline separates commands like `;` -- but not inside a quoted message or a heredoc.
+    if "<<" not in cmd and not any(l.count('"') % 2 or l.count("'") % 2 for l in cmd.split("\n")):
+        cmd = re.sub(r"\r?\n\s*", "; ", cmd)
+    cmd = cmd.strip()
     # shortcut: any absolute-path command with a shrink word before ` -- ` counts as a gate; caveman form only, upgrade if seen
     w = ""
     if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or re.match(r"[\x27\x22]?[A-Za-z]:[/\\]", cmd):
         head, sep, tail = cmd.partition(" -- ")
         if sep and not any(c in head for c in "|;&<>") and "shrink" in head.replace("'", " ").replace('"', " ").replace("/", " ").split(" "):
             w = tail
-    return any((w != "" and (w == g or w.startswith(g + " "))) or cmd == g or cmd.startswith(g + " ") or cmd.endswith("&& " + g)
-               or ("&& " + g + " ") in cmd or cmd.endswith("; " + g) or ("; " + g + " ") in cmd
+    segs = [_WRAP.sub(r"\1", x.strip()).rstrip(" )}") for x in cmd.split(";")]
+    rest = [re.sub(r"^[)}\s]+", "", x) for x in cmd.split(";")]
+    return any((w != "" and (w == g or w.startswith(g + " ")))
+               or any((x == g or x.startswith(g + " ") or x.endswith("&& " + g) or ("&& " + g + " ") in x)
+                      and all(_SAFE_TAIL.match(y) for y in rest[i + 1:])
+                      for i, x in enumerate(segs))
                for g in RB_GATES)
 
 # Evidence-only: consulted ONLY to suppress the unevidenced advisory. Deliberately
@@ -193,11 +202,11 @@ EVIDENCE_CMD = re.compile(
 # right after "=" is a value, and "N failed: 0" is a key followed by ITS value —
 # neither is a count of failures; the key=value form is judged by its own value.
 # ("Test Suites: 1 failed" must still count: the colon there belongs to a label.)
-# v4.5.1: the number may not END in a comma, and may not follow "passed "/"pass ":
-# in "passed 871, failed 0" the 871 belongs to the earlier key. The third arm keeps
+# v4.5.1: the number may not END in a comma: in "passed 871, failed 0" the 871
+# belongs to the earlier key, and "N failed M" reads as key/value. The third arm keeps
 # "passed 871, failed 2" red.
 FAIL_NUM = re.compile(
-    r"(?<![\d,=])(?<!passed )(?<!pass )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]\s*\d)"
+    r"(?<![\d,=])(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]?\s*\d)"
     r"|\bfail(ed|ures?)\s*(=|:\s*)(?!0\b)\d"
     r"|\bpass(?:ed)?\s+\d[\d,]*,?\s+fail(?:ed|ures?)\s+(?!0\b)\d", re.I)
 FAIL_UPPER = re.compile(r"\bFAILED\b|\bFAIL\b|\bAssertionError\b|✗|✘")
@@ -569,8 +578,9 @@ if not is_error and not is_failure(out) and edited_after:
 # Readback only: a gate whose exit status is swallowed (`|| true`, `; echo done`,
 # `& wait`) proves nothing when its output has no failure text (ruff, mypy, a secret
 # scan). Runs after the failure-text arm above, so real failure text still wins.
-MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)\s*$")
-if RB and not is_error and not is_failure(out) and MASK.search(cmd.strip()):
+_ST = r"(?![^;&|]*(?:\$\?|PIPESTATUS|pipestatus))"   # a printed status is not a hidden one
+MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b" + _ST + r"[^;&|]*|printf\b" + _ST + r"[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b" + _ST + r"[^;&|]*|printf\b" + _ST + r"[^;&|]*)|&\s*wait)$")
+if RB and not is_error and not is_failure(out) and MASK.search(cmd.strip()[-512:]):
     print(json.dumps({"verdict": "masked", "claim": last_claim,
                       "cmd": cmd[:120], "evidence": "the command ends in a construct that hides its exit status"}))
     sys.exit(0)
