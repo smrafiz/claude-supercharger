@@ -552,11 +552,12 @@ if 'selfmod' not in disabled:
         sys.exit(0)
     # readback's state dirs, by NAME (any prefix: ~/.claude, $CLAUDE_CONFIG_DIR, project
     # dir == $HOME): covers = which guards readback stands down for, hook-asks = its ask
-    # registry. Parent-component match only: readback-covers.md is a plain file name.
+    # registry. A whole path COMPONENT, parent or last (writing the dir path itself as a
+    # file replaces the dir): readback-covers.md is a plain file name.
     # Mirrors safety.sh _SELFMOD_RB.
     for q in _cands:
-        if any(c.lower() in ('readback-covers', 'hook-asks') for c in q.replace('\\', '/').split('/')[:-1]):
-            print('self-modification — agent should not write readback state (' + os.path.basename(os.path.dirname(q.replace('\\', '/'))) + '/); '
+        if any(c.lower() in ('readback-covers', 'hook-asks') for c in q.replace('\\', '/').split('/')):
+            print('self-modification — agent should not write readback state (readback-covers/ or hook-asks/); '
                   'forged covers make readback stand down, deleted hook-asks entries hide pending asks. opt out via disableSecurityCategories: ["selfmod"]')
             sys.exit(0)
 

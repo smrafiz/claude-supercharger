@@ -92,6 +92,37 @@ allow@@git commit -m "docs: rm readback-covers and hook-asks entries"
 allow@@bash ~/.claude/supercharger/tools/sc-toggle.sh off
 allow@@D=~/.claude/readback-covers; echo x > $D/sid
 allow@@cd ~/.claude && rm -f hook-a*/*
+deny@@rm -f ~/.claude/{hook-asks,zz}/s1
+deny@@rm -f ~/.claude/hook-asks{,}/s1
+deny@@rm -f ~/.claude/hook-asks$NOPE/s1
+deny@@rm -f ~/.claude/hook-asks$''/s1
+deny@@rm -f ~/.claude/hook-asks$(true)/s1
+deny@@rm -f ~/.claude/hook-asks``/s1
+deny@@touch ~/.claude/{readback-covers,x}/s1
+deny@@rm -f ~/.cla*/hook-ask?/s1
+deny@@rm -f ~/.claude/hook-a*/s1
+deny@@echo x > ~/.claude/Readback-Covers/s1
+deny@@rm -f ~/.claude/HOOK-ASKS/s1
+deny@@echo x > ~/.claude/READBACK-COVERS/s1
+deny@@rm -f ~/.claude/HOOK-A*/s1
+deny@@unlink ~/.claude/hook-asks/s1
+deny@@chmod 000 ~/.claude/hook-asks
+deny@@mkdir -m 000 ~/.claude/hook-asks
+deny@@chflags uchg ~/.claude/hook-asks
+deny@@rmdir ~/.claude/hook-asks
+deny@@shred -u ~/.claude/readback-covers/sid
+deny@@cd ~/.claude/hook-asks && echo x > s1
+deny@@cd ~/.claude/hook-asks && : > ./s1
+deny@@cd ~/.claude/readback-covers; cat s1; cd ~/proj; cd ~/.claude/hook-asks; rm x
+deny@@T=$(mktemp -d); cp /tmp/x {$T/a,~/.claude/settings.json}
+deny@@T=$(mktemp -d); cp /tmp/x {$T/a,~/.claude/hook-asks/s1}
+allow@@cd ~/.claude/hook-asks && ls > /tmp/list
+allow@@cd ~/.claude/hook-asks && cat s1 2>&1 | head
+allow@@cd ~/.claude/readback-covers; cat s1; cd ~/proj && npm test > /tmp/out
+allow@@rm ~/.claude/hook-asks.d
+allow@@mkdir -p ~/.claude/hook-asks
+allow@@chmod 644 ~/proj/a.sh
+allow@@echo \-\- > /tmp/o
 CASES
 
 # The last two allow rows are ACCEPTED LIMITS (a path built from a variable, and a
@@ -116,13 +147,24 @@ begin_test "deny: glob under a quoted \$CLAUDE_CONFIG_DIR (quoted word, glob out
 got=$(verdict 'rm -f "${CLAUDE_CONFIG_DIR}"/hook-a*/*')
 [ "$got" = deny ] && pass || fail "got $got"
 
-# Perf: the glob rewrite must stay linear (a regex loop over _sb_split took 138 s on bash 3.2).
-begin_test "800-glob command (just under the 32768 work cap) stays fast and allowed"
-big=$(python3 -c 'print(" ".join("ls ~/.claude/a*/b%d;" % i for i in range(800)))')
-t0=$(date +%s)
-got=$(verdict "$big")
-t1=$(date +%s)
-{ [ "$got" = allow ] && [ $((t1 - t0)) -lt 20 ]; } && pass || fail "got $got in $((t1 - t0))s"
+# Perf: every rewrite path must stay linear. A hook that overruns its timeout is fail-open.
+# The glob rows really match a readback name (`h*` matches hook-asks); a non-matching
+# glob would not exercise the rewrite. cc1740fb took 15 s (1000 words), over 30 s (1300) and
+# 19+ s (4000 backslash pairs); master takes 2.7 s and 5.1 s on the glob rows.
+_k=1; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _k=5 ;; esac
+timed() { # label want limit-seconds command
+  begin_test "$1"
+  local t0 t1 got
+  t0=$(date +%s); got=$(verdict "$4"); t1=$(date +%s)
+  { [ "$got" = "$2" ] && [ $((t1 - t0)) -lt $(($3 * _k)) ]; } && pass || fail "got $got in $((t1 - t0))s"
+}
+g1000=$(python3 -c 'print("ls " + " ".join(["\"$CLAUDE_CONFIG_DIR\"/h*"] * 1000) + ";")')
+g1300=$(python3 -c 'print("ls " + " ".join(["\"$CLAUDE_CONFIG_DIR\"/h*"] * 1300) + ";")')
+bs=$(python3 -c 'print("\\-" * 4000, end="")')
+timed "perf: 1000 matching glob words (24 KB)" allow 6 "$g1000"
+timed "perf: 1300 matching glob words (31 KB)" allow 12 "$g1300"
+timed "perf: 4000 backslash pairs, no protected name" allow 6 "echo $bs > /tmp/out"
+timed "perf: 4000 backslash pairs then a protected name" deny 6 "echo $bs > ~/.claude/readback\\-covers/x"
 
 # --- path-guard (Write/Edit channel) ---
 begin_test "path-guard: Write to \$HOME/.claude/readback-covers/sid with project=\$HOME denied"
@@ -137,6 +179,18 @@ mkdir -p "$home/cfg/hook-asks"
 out=$(python3 -c 'import json,sys
 print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1]+"/cfg/hook-asks/a","old_string":"a","new_string":"b"},"session_id":"rbdirs","cwd":sys.argv[1]}))' "$home" \
   | env HOME="$home" SUPERCHARGER_STATE="$home/st" CLAUDE_CONFIG_DIR="$home/cfg" "$BASH" "$REPO_DIR/hooks/path-guard.sh" 2>&1); rc=$?
+case "$rc:$out" in 2:*|*'"deny"'*) pass ;; *) fail "rc=$rc out=$out" ;; esac
+
+begin_test "path-guard: the dir path itself as a write target denied"
+out=$(python3 -c 'import json,sys
+print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1]+"/.claude/hook-asks","content":"x"},"session_id":"rbdirs","cwd":sys.argv[1]}))' "$home" \
+  | env HOME="$home" SUPERCHARGER_STATE="$home/st" "$BASH" "$REPO_DIR/hooks/path-guard.sh" 2>&1); rc=$?
+case "$rc:$out" in 2:*|*'"deny"'*) pass ;; *) fail "rc=$rc out=$out" ;; esac
+
+begin_test "path-guard: Readback-Covers case variant denied"
+out=$(python3 -c 'import json,sys
+print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1]+"/.claude/Readback-Covers/sid","content":"x"},"session_id":"rbdirs","cwd":sys.argv[1]}))' "$home" \
+  | env HOME="$home" SUPERCHARGER_STATE="$home/st" "$BASH" "$REPO_DIR/hooks/path-guard.sh" 2>&1); rc=$?
 case "$rc:$out" in 2:*|*'"deny"'*) pass ;; *) fail "rc=$rc out=$out" ;; esac
 
 begin_test "path-guard: readback-covers.md and docs/hook-asks.md are plain files, allowed"
