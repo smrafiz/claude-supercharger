@@ -100,4 +100,38 @@ mk tab_wrap 'ed("src/a.py") + asst(cmd="\x27/abs/node /abs/caveman\tshrink -- ma
 begin_test "readback: a tab before shrink is not the word (matches the shell matcher)"
 [ "$(rc tab_wrap "$RBP")" = 2 ] && pass || fail "rc=$(rc tab_wrap "$RBP")"
 
+# --- masked gate (v4.5.1): a gate whose exit status is swallowed is not evidence ---
+RBR="$TD/rbr"; mkdir -p "$RBR"
+cat > "$RBR/READBACK.md" <<'EOF'
+| Item | Your value | Example |
+|---|---|---|
+| New warnings | `ruff check` | x |
+EOF
+mkm() { # name, command (python-escaped), output, want rc, label [, err]
+  mk "$1" 'ed("src/a.py") + asst(cmd="'"$2"'", tid="g1") + res("g1", "'"$3"'", err='"${6:-False}"') + asst(text="exit 0. Done.")'
+  begin_test "masked gate: $5"
+  local g=0
+  [ "$(rc "$1" "$RBR")" = "$4" ] || g=1
+  # a deny must be THIS verdict, not the unevidenced_edit block a missed gate also gives
+  if [ "$4" = 2 ] && [ "${6:-False}" = False ]; then
+    printf '{"transcript_path":"%s","stop_hook_active":false}' "$TD/$1.jsonl" \
+      | CLAUDE_PROJECT_DIR="$RBR" bash "$GATE" 2>&1 >/dev/null | grep -q "hides its exit status" || g=1
+  fi
+  [ "$g" = 0 ] && pass || fail "rc=$(rc "$1" "$RBR") want $4"
+}
+mkm m_true  'ruff check || true' 'Found 1 error.' 2 "'|| true' blocks"
+mkm m_wait  'ruff check & wait' 'Found 1 error.' 2 "'& wait' blocks"
+mkm m_echo  'ruff check; echo done' 'Found 1 error.' 2 "'; echo done' blocks"
+mkm m_redir 'ruff check > log 2>&1 || true' 'Found 1 error.' 2 "redirect then '|| true' blocks"
+mkm m_ok    'ruff check && echo ok' 'All checks passed!' 0 "'&& echo ok' is not a mask"
+mkm m_exit1 '{ ruff check; } || exit 1' 'Found 1 error.' 2 "a failing run (is_error) still contradicts" True
+mkm m_cont  'cd app && \\\nruff check' 'All checks passed!' 0 "continuation line is still the gate (clears an edit)"
+mkm m_paren '(ruff check)' 'All checks passed!' 0 "subshell-wrapped gate counts"
+mkm m_time  'time ruff check' 'All checks passed!' 0 "time-prefixed gate counts"
+mkm m_env   'env CI=1 ruff check' 'All checks passed!' 0 "env-prefixed gate counts"
+mkm m_plain 'ruff check' 'All checks passed!' 0 "plain green gate passes"
+mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
+begin_test "masked gate: a non-readback project is unchanged"
+[ "$(rc m_nonrb "$PLAIN")" = 0 ] && pass || fail "mode leaked outside readback"
+
 report

@@ -115,6 +115,27 @@ mk jest_suites_fail 'asst(cmd="npx jest", tid="t1") + res("t1", "Test Suites: 1 
 begin_test "jest 'Test Suites: 1 failed' still blocks"
 [ "$(rc_for jest_suites_fail)" = "2" ] && pass || fail "label colon must not hide a failure count"
 
+# v4.5.1: the count before "failed" may belong to the PREVIOUS key ("passed 871, failed 0").
+fc() { # name, summary output, want rc
+  mk "$1" 'asst(cmd="pytest", tid="t1") + res("t1", "'"$2"'") + asst(text="All tests pass.")'
+  begin_test "fail-count: '$2' -> rc $3"
+  [ "$(rc_for "$1")" = "$3" ] && pass || fail "rc=$(rc_for "$1") want $3"
+}
+fc keyfirst_green 'hooks rc=0\npassed 871, failed 0\npassed 9, failed 0' 0
+fc kf_comma_green 'passed 1,234, failed 0' 0
+fc kf_nocomma_green 'passed 871 failed 0' 0
+fc kf_lead_green '10 passed, 0 failed' 0
+fc kf_kv_green 'total=2719 passed=2711 failed=0' 0
+fc keyfirst_red 'hooks rc=0\npassed 871, failed 2' 2
+fc kf_comma_red 'passed 1,234, failed 12' 2
+fc kf_lead_red '3 passed, 2 failed' 2
+fc kf_total_red 'Total: 3040 passed, 3 failed' 2
+fc kf_thousands_red '1,234 failed' 2
+fc kf_suites_red 'Test Suites: 1 failed' 2
+fc kf_failures_red 'failures: 3' 2
+fc kf_first_red '1 failed, 86 passed' 2
+fc kf_nocomma_red 'passed 871 failed 2' 2
+
 mk recovered 'asst(cmd="bash tests/run.sh", tid="t1") + res("t1", "Total: 3040 passed, 3 failed") + asst(cmd="bash tests/run.sh", tid="t2") + res("t2", "Total: 3043 passed, 0 failed") + asst(text="Fixed. Suite is green.")'
 begin_test "a failing run followed by a passing re-run does NOT block"
 [ "$(rc_for recovered)" = "0" ] && pass || fail "the LAST run must be the one that counts"

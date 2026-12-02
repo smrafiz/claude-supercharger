@@ -152,7 +152,13 @@ RB_GATES = [g for g in os.environ.get("RB_GATES", "").split("\x1f") if g]
 RB_CLAIM = re.compile(r"\bdone\b|\b(is|are|now|been)\s+fixed\b", re.I)
 RB_NEG = re.compile(r"\bnot\s+(done|fixed|checked|run)\b", re.I)
 
+# Wrappers that do not change which gate runs: ( { time env VAR=x python -m
+_WRAP = re.compile(r"(^|&& |; )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?\s+-m\s+)+")
+
 def is_gate(cmd):
+    cmd = re.sub(r"\s*\\\r?\n\s*", " ", cmd)      # line continuation
+    cmd = re.sub(r"\s*\r?\n\s*", "; ", cmd)         # a newline separates commands like `; `
+    cmd = _WRAP.sub(r"\1", cmd.replace(";", " ;")).rstrip(" ;)}")   # `gate;` is the gate
     # shortcut: any absolute-path command with a shrink word before ` -- ` counts as a gate; caveman form only, upgrade if seen
     w = ""
     if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or re.match(r"[\x27\x22]?[A-Za-z]:[/\\]", cmd):
@@ -187,9 +193,13 @@ EVIDENCE_CMD = re.compile(
 # right after "=" is a value, and "N failed: 0" is a key followed by ITS value —
 # neither is a count of failures; the key=value form is judged by its own value.
 # ("Test Suites: 1 failed" must still count: the colon there belongs to a label.)
+# v4.5.1: the number may not END in a comma, and may not follow "passed "/"pass ":
+# in "passed 871, failed 0" the 871 belongs to the earlier key. The third arm keeps
+# "passed 871, failed 2" red.
 FAIL_NUM = re.compile(
-    r"(?<![\d,=])(?!0\b)\d[\d,]*\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]\s*\d)"
-    r"|\bfail(ed|ures?)\s*(=|:\s*)(?!0\b)\d", re.I)
+    r"(?<![\d,=])(?<!passed )(?<!pass )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]\s*\d)"
+    r"|\bfail(ed|ures?)\s*(=|:\s*)(?!0\b)\d"
+    r"|\bpass(?:ed)?\s+\d[\d,]*,?\s+fail(?:ed|ures?)\s+(?!0\b)\d", re.I)
 FAIL_UPPER = re.compile(r"\bFAILED\b|\bFAIL\b|\bAssertionError\b|✗|✘")
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -556,6 +566,15 @@ if not is_error and not is_failure(out) and edited_after:
                       "cmd": cmd[:120], "evidence": edited_after[:160]}))
     sys.exit(0)
 
+# Readback only: a gate whose exit status is swallowed (`|| true`, `; echo done`,
+# `& wait`) proves nothing when its output has no failure text (ruff, mypy, a secret
+# scan). Runs after the failure-text arm above, so real failure text still wins.
+MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)\s*$")
+if RB and not is_error and not is_failure(out) and MASK.search(cmd.strip()):
+    print(json.dumps({"verdict": "masked", "claim": last_claim,
+                      "cmd": cmd[:120], "evidence": "the command ends in a construct that hides its exit status"}))
+    sys.exit(0)
+
 if is_error or is_failure(out):
     excerpt = ""
     for line in out.splitlines():
@@ -642,6 +661,21 @@ if [ "$KIND" = "stale" ]; then
   # Blocks once: a Stop continuation carries stop_hook_active and exits at the top.
   # Exit 0 stderr reaches neither the agent nor a -p user (verified live, CC 2.1.318).
   exit 2
+fi
+
+if [ "$KIND" = "masked" ]; then
+  CLAIM=$(printf '%s' "$VERDICT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('claim',''))" 2>/dev/null || true)
+  CMD=$(printf '%s' "$VERDICT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('cmd',''))" 2>/dev/null || true)
+  {
+    echo "[Supercharger] claim-evidence-gate: you stated a passing result, but the last gate run ended in a construct that hides its exit status."
+    echo "  You wrote : ${CLAIM}"
+    echo "  Last ran  : ${CMD}"
+    echo "  '|| true', '; echo ...' and '& wait' make a failing gate look like exit 0. Re-run it unmasked and report the real result."
+  } >&2
+  BLOG="$SUPERCHARGER_STATE/scope/.blocked-commands"
+  mkdir -p "$(dirname "$BLOG")" 2>/dev/null || true
+  printf '[%s] readback project: pass claimed on a gate run whose exit status was masked — stop blocked\n' "$(date '+%Y-%m-%d %H:%M')" >> "$BLOG" 2>/dev/null || true
+  exit 2   # once: the continuation carries stop_hook_active
 fi
 
 if [ "$KIND" = "unevidenced_edit" ]; then
