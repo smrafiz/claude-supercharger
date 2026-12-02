@@ -1595,10 +1595,10 @@ if _cat_enabled "credentials"; then
   for _env_in in "$CMD_SCAN" "$COMMAND"; do
   if [ -z "$_env_hit" ] && [[ "$_env_in" =~ $_ENV_DUMP ]]; then
     _ENV_SRC=$(printf '%s\n' "$_env_in" | awk '
-      skip { t = $0; sub(/\r$/, "", t); sub(/^\t+/, "", t); if (t == term) skip = 0; next }
+      skip { t = $0; if (dash) sub(/^\t+/, "", t); if (t == term) skip = 0; next }
       { print }
-      match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][A-Za-z0-9_]*/) && index($0, "<<<") == 0 {
-        term = substr($0, RSTART, RLENGTH); sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", term); skip = 1 }' \
+      match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][^ \t;|&<>()\047\042]*[\047\042]?[^ \t;|&<>()\047\042]*/) && index($0, "<<<") == 0 {
+        term = substr($0, RSTART, RLENGTH); dash = (substr(term, 3, 1) == "-"); sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", term); gsub("[\047\042]", "", term); skip = 1 }' \
       | tr '\n' '\036' | LC_ALL=C sed -E -e "s/'[^']*'/''/g" -e 's/"[^"]*"/""/g' | tr '\036' '\n')
     [[ "$_ENV_SRC" =~ $_ENV_DUMP ]] && _env_hit=1
   fi
@@ -1644,10 +1644,10 @@ if _cat_enabled "credentials"; then
   # Heredoc bodies are code or data for another program, not shell output; drop them.
   # _SP_BLANK also blanks quoted strings, for flags that must sit outside quotes.
   _SP_SRC=$(printf '%s\n' "$CMD_SCAN" | awk '
-    skip { t = $0; sub(/\r$/, "", t); sub(/^\t+/, "", t); if (t == term) skip = 0; next }
+    skip { t = $0; if (dash) sub(/^\t+/, "", t); if (t == term) skip = 0; next }
     { print }
-    match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][A-Za-z0-9_]*/) && index($0, "<<<") == 0 {
-      term = substr($0, RSTART, RLENGTH); sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", term); skip = 1 }' || true)
+    match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][^ \t;|&<>()\047\042]*[\047\042]?[^ \t;|&<>()\047\042]*/) && index($0, "<<<") == 0 {
+      term = substr($0, RSTART, RLENGTH); dash = (substr(term, 3, 1) == "-"); sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", term); gsub("[\047\042]", "", term); skip = 1 }' || true)
   _SP_BLANK=$(printf '%s\n' "$_SP_SRC" | tr '\n' '\036' | LC_ALL=C sed -E -e "s/'[^']*'/''/g" -e 's/"[^"]*"/""/g' | tr '\036' '\n' || true)
   case "$CMD_SCAN" in *'|'*wc*) ;; *)
     while IFS= read -r _sp_seg; do

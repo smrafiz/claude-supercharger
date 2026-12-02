@@ -84,7 +84,9 @@ def shellout_cmds(line, ticks):
 
 
 # <<- allows a tab-indented terminator; <<< is a herestring and is NOT a heredoc.
-START = re.compile(r'<<(?!<)(-?)\s*(["\']?)([A-Za-z_][A-Za-z0-9_]*)\2')
+# The delimiter is the whole shell word: CR is not a shell metacharacter, so CRs glued to it are part of it
+# and the terminator must match EXACTLY (a CRLF command's opener `<<EOF<CR>` ends at `EOF<CR>`, not `EOF`).
+START = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(["\']?)((?(2)[^"\'\n]+|[A-Za-z_][^ \t\n;|&<>()"\']*))\2([^ \t\n;|&<>()"\']*)')
 SUBST = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
 
 
@@ -152,7 +154,7 @@ while i < len(lines):
         out.append(line)
         i += 1
         continue
-    dash, delim = m.group(1), m.group(3)
+    dash, delim = m.group(1), m.group(3) + m.group(4)
     recv = body_receivers(line, m.start(), m.end())
     keep_body = bool(recv)
     # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
@@ -166,7 +168,7 @@ while i < len(lines):
     expands = not m.group(2)
     # Consume through the terminator either way; only the body's fate differs.
     while i < len(lines):
-        candidate = (lines[i].strip() if dash else lines[i]).rstrip('\r')  # CRLF input: `EOF\r` still terminates
+        candidate = lines[i].lstrip('\t') if dash else lines[i]  # bash strips TABS only, and compares exactly
         if candidate == delim:
             out.append(lines[i])
             i += 1
@@ -526,8 +528,8 @@ sc_join_cont_into() {
   [ "${#1}" -gt 3000 ] && _jc_k="\\\\"$'\n'
   case "$_jc_k" in
     *\\\\$'\n'*|*\\\\$'\r\n'*)
-      _SC_JC=$(printf '%sX' "$1" | LC_ALL=C awk -v j="$2" '{ l=$0; c=""; if (sub(/\r$/,"",l)) c="\r"; n=0; i=length(l)
-        while (i>0 && substr(l,i,1)=="\\") { n++; i-- }
+      _SC_JC=$(printf '%sX' "$1" | LC_ALL=C awk -v j="$2" '{ l=$0; c=""; if (sub(/\r$/,"",l)) c="\r"; n=0
+        if (match(l, /\\+$/)) n=RLENGTH
         if (n%2) printf "%s%s", substr(l,1,length(l)-1), j; else printf "%s%s\n", l, c }') && _SC_JC="${_SC_JC%X}" || _SC_JC="$1" ;;
     *\\$'\n'*|*\\$'\r\n'*) _SC_JC="${_SC_JC//\\$'\r\n'/$2}"; _SC_JC="${_SC_JC//\\$'\n'/$2}" ;;
   esac
