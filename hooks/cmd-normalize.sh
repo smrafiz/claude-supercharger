@@ -84,7 +84,9 @@ def shellout_cmds(line, ticks):
 
 
 # <<- allows a tab-indented terminator; <<< is a herestring and is NOT a heredoc.
-START = re.compile(r'<<(?!<)(-?)\s*(["\']?)([A-Za-z_][A-Za-z0-9_]*)\2')
+# The delimiter is the whole shell word: CR is not a shell metacharacter, so CRs glued to it are part of it
+# and the terminator must match EXACTLY (a CRLF command's opener `<<EOF<CR>` ends at `EOF<CR>`, not `EOF`).
+START = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:(?P<q>["\'])(?P<qw>[A-Za-z_][^"\'\n]*)(?P=q)|(?P<uw>[A-Za-z_][^ \t\n;|&<>()"\']*))(?P<tail>[^ \t\n;|&<>()"\']*)')
 SUBST = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
 
 
@@ -143,42 +145,72 @@ def body_receivers(line, start, end):
 
 
 lines = cmd.split('\n')
-out = []
-i = 0
-while i < len(lines):
-    line = lines[i]
-    m = START.search(line)
-    if not m:
-        out.append(line)
-        i += 1
-        continue
-    dash, delim = m.group(1), m.group(3)
-    recv = body_receivers(line, m.start(), m.end())
-    keep_body = bool(recv)
-    # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
-    prose_free = code_mode and keep_body and all(t in INTERP for t in recv)
-    ticks = any(t in ('perl', 'ruby', 'php') for t in recv)
-    interp_body = keep_body and all(t in INTERP for t in recv)
-    out.append(line)
-    i += 1
-    # An UNQUOTED delimiter expands the body: its $(...) and backticks RUN even
-    # when the receiver is cat, so keep those commands as lines of their own.
-    expands = not m.group(2)
-    # Consume through the terminator either way; only the body's fate differs.
+
+
+def scan(crlf):
+    # em[k]: what this reading emits for source line k. crlf=True is the Windows reading: a CR glued to
+    # the end of the opener word or the terminator line is a transport artifact (jq CRLF), not part of it.
+    em = [[] for _ in lines]
+    i = 0
     while i < len(lines):
-        candidate = lines[i].strip() if dash else lines[i]
-        if candidate == delim:
-            out.append(lines[i])
+        line = lines[i]
+        m = START.search(line)
+        if m:
+            nxt = line[m.end():m.end() + 1]
+            delim = (m.group('qw') or m.group('uw')) + m.group('tail')
+            # A word the regex only partly read (quote, backslash or paren glued on) is not an opener: scan the body.
+            if (nxt and nxt in '"\'\\(') or '\\' in delim:
+                m = None
+        if not m:
+            em[i].append(line)
             i += 1
-            break
-        if expands and not keep_body:
-            out.extend(a or b for a, b in SUBST.findall(lines[i]))
-        if keep_body and (not prose_free or SHELLOUT.search(lines[i])
-                          or (ticks and '`' in lines[i])):
-            out.append(lines[i])
-            if interp_body:
-                out.extend(shellout_cmds(lines[i], ticks))
+            continue
+        dash = m.group(1)
+        if crlf and delim.endswith('\r'):
+            delim = delim[:-1]
+        recv = body_receivers(line, m.start(), m.end())
+        keep_body = bool(recv)
+        # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
+        prose_free = code_mode and keep_body and all(t in INTERP for t in recv)
+        ticks = any(t in ('perl', 'ruby', 'php') for t in recv)
+        interp_body = keep_body and all(t in INTERP for t in recv)
+        em[i].append(line)
         i += 1
+        # An UNQUOTED delimiter expands the body: its $(...) and backticks RUN even
+        # when the receiver is cat, so keep those commands as lines of their own.
+        expands = not m.group('q')
+        # Consume through the terminator either way; only the body's fate differs.
+        while i < len(lines):
+            candidate = lines[i].lstrip('\t') if dash else lines[i]  # bash strips TABS only, and compares exactly
+            if crlf and candidate.endswith('\r'):
+                candidate = candidate[:-1]
+            if candidate == delim:
+                em[i].append(lines[i])
+                i += 1
+                break
+            if expands and not keep_body:
+                em[i].extend(a or b for a, b in SUBST.findall(lines[i]))
+            if keep_body and (not prose_free or SHELLOUT.search(lines[i])
+                              or (ticks and '`' in lines[i])):
+                em[i].append(lines[i])
+                if interp_body:
+                    em[i].extend(shellout_cmds(lines[i], ticks))
+            i += 1
+    return em
+
+
+# No CR in the command: one reading, byte-identical to before. With a CR the two readings can disagree about
+# where a heredoc ends (POSIX bash: `EOF<CR>` is not the terminator; Windows jq: every LF arrives as CR LF), so a
+# body line is dropped only if BOTH readings drop it: fail closed, the union of what each keeps.
+ems = [scan(False)]
+if '\r' in cmd:
+    ems.append(scan(True))
+out = []
+for k in range(len(lines)):
+    seen = list(ems[0][k])
+    for e in ems[1:]:
+        seen.extend(x for x in e[k] if x not in seen)
+    out.extend(seen)
 
 sys.stdout.write('\n'.join(out))
 SCPYEOF
@@ -515,6 +547,24 @@ sc_join_word_into() {
   done
 }
 
+# A backslash-newline is a continuation only when the backslash run before the newline
+# is ODD: `\\<newline>` is a literal backslash and then a real command separator.
+# Fast path (no `\\` before a newline): every backslash-newline is a continuation.
+# Otherwise one awk pass counts each line's trailing run (linear; ${v//x/y} is quadratic on bash 3.2).
+# Result in $_SC_JC. $2 is what a continuation becomes ('' or ' ').
+sc_join_cont_into() {
+  _SC_JC="$1"
+  local _jc_k="$1"
+  [ "${#1}" -gt 3000 ] && _jc_k="\\\\"$'\n'
+  case "$_jc_k" in
+    *\\\\$'\n'*|*\\\\$'\r\n'*)
+      _SC_JC=$(printf '%sX' "$1" | LC_ALL=C awk -v j="$2" '{ l=$0; c=""; if (sub(/\r$/,"",l)) c="\r"; n=0
+        if (match(l, /\\+$/)) n=RLENGTH
+        if (n%2) printf "%s%s", substr(l,1,length(l)-1), j; else printf "%s%s\n", l, c }') && _SC_JC="${_SC_JC%X}" || _SC_JC="$1" ;;
+    *\\$'\n'*|*\\$'\r\n'*) _SC_JC="${_SC_JC//\\$'\r\n'/$2}"; _SC_JC="${_SC_JC//\\$'\n'/$2}" ;;
+  esac
+}
+
 normalize_cmd() {
   # Bytes, not characters: in a UTF-8 locale bash 3.2's ${v/pat/} and =~ walk
   # multibyte, ~10-16x slower; a 57KB command with 1600 $( ) took 158s against 16s
@@ -530,7 +580,7 @@ normalize_cmd() {
   # runs git. Guarded by a case: ${v//x/y} is not free on a large command.
   # Windows jq emits CRLF, so the continuation can arrive as backslash-CR-LF.
   # The case must admit that spelling too, or the CR-LF removal never runs.
-  case "$cmd" in *\\$'\n'*|*\\$'\r\n'*) cmd="${cmd//\\$'\r\n'/}"; cmd="${cmd//\\$'\n'/}" ;; esac
+  sc_join_cont_into "$cmd" ''; cmd="$_SC_JC"
   # Pre-prelude text for the substitution scan below. A heredoc body still here is
   # CODE for another language (python, node), where `$(` and backticks are not
   # shell: replaying real commands showed 3 python heredocs newly denied when it
@@ -1183,9 +1233,8 @@ split_segments() {
   # v4.2.0: a backslash-newline is a line continuation: the shell joins the lines, so
   # `rm \<newline> -rf /` IS `rm -rf /`. Unjoined, the newline split cut it into
   # `rm \` and `-rf /`, neither a complete rm (self-audit). Joined HERE, for the
-  # segment rules only: joining in normalize_cmd also fed the whole-command pattern
-  # scan, which newly denied 9 of 325 real continuation commands (token headers to a
-  # project's own API, `curl | node` JSON parsing). Costs per continuation.
+  # segment rules only (here, with a space). normalize_cmd also joins (with ''), by parity: an even
+  # backslash run before the newline is literal backslashes plus a real separator (sc_join_cont_into).
   # Windows python prints CRLF, so the continuation can arrive as backslash-CR-LF,
   # and a CRLF already in the command doubles to CR-CR-LF. Drop CRs before LF.
   # Past 3000 chars ${v//x/y} is quadratic on bash 3.2 (16 KB of CRLF lines took 30 s): one sed pass
@@ -1194,7 +1243,7 @@ split_segments() {
     case "$cmd" in *$'\r\n'*) _crlf=$(printf '%sX' "$cmd" | LC_ALL=C sed $'s/\r*$//') && cmd="${_crlf%X}" ;; esac
   fi
   while :; do case "$cmd" in *$'\r\n'*) cmd="${cmd//$'\r\n'/$'\n'}" ;; *) break ;; esac; done
-  case "$cmd" in *\\$'\n'*) cmd="${cmd//\\$'\n'/ }" ;; esac
+  sc_join_cont_into "$cmd" ' '; cmd="$_SC_JC"
   # v2.8.12: fork-free fast-path. The python splitter only earns its ~31ms fork
   # when the command actually contains a shell separator (&& || ; |). Most Bash
   # calls (npm test, git status, cat x) have none → a single segment. Any of

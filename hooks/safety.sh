@@ -102,7 +102,7 @@ if [ "${#COMMAND}" -gt 2000 ]; then
   #   `echo | ` + `time ` x6500 + rm -rf ~/ ~45 s                   } keyword per pass; the same with
   #   chroot/nice/flock/timeout/sudo/xargs 11-36 s                   } O(length) per pass
   #   `echo | git ` + `-c a=b ` x4600 + push --force  ~23 s (W 32223; split_segments git option loop, pipeline path)
-  #   `git -c` / `git -C` / `env ` option loops ~3-4.5 s at W 32k; line continuations 3-7 s at 16 KB
+  #   `git -c` / `git -C` / `env ` option loops ~3-4.5 s at W 32k
   # Planned net: a scan deadline (safety.sh + git-safety.sh, ask "NOT checked" after ~8 s) in a follow-up PR.
   # On Claude Code >= 2.1.295 a hook timeout with onFailure:block is a DENY, so these are not bypasses there.
   # SUPERCHARGER_ONFAILURE=0 turns that hook-timeout deny off.
@@ -1595,10 +1595,17 @@ if _cat_enabled "credentials"; then
   for _env_in in "$CMD_SCAN" "$COMMAND"; do
   if [ -z "$_env_hit" ] && [[ "$_env_in" =~ $_ENV_DUMP ]]; then
     _ENV_SRC=$(printf '%s\n' "$_env_in" | awk '
-      skip { t = $0; sub(/^\t+/, "", t); if (t == term) skip = 0; next }
-      { print }
-      match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][A-Za-z0-9_]*/) && index($0, "<<<") == 0 {
-        term = substr($0, RSTART, RLENGTH); sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", term); skip = 1 }' \
+      { pr = 0
+  for (r = 0; r < 2; r++) {
+    if (skip[r]) { t = $0; if (dash[r]) sub(/^\t+/, "", t); if (r) sub(/\r$/, "", t); if (t == term[r]) skip[r] = 0; continue }
+    pr = 1
+    if (match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][^ \t;|&<>()\047\042]*[\047\042]?[^ \t;|&<>()\047\042]*/) && index($0, "<<<") == 0) {
+      tm = substr($0, RSTART, RLENGTH); ds = (substr(tm, 3, 1) == "-"); nx = substr($0, RSTART + RLENGTH, 1)
+      sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", tm); gsub("[\047\042]", "", tm)
+      if (tm !~ /\\/ && nx !~ /[\047\042(]/) { if (r) sub(/\r$/, "", tm); term[r] = tm; dash[r] = ds; skip[r] = 1 }
+    }
+  }
+  if (pr) print }' \
       | tr '\n' '\036' | LC_ALL=C sed -E -e "s/'[^']*'/''/g" -e 's/"[^"]*"/""/g' | tr '\036' '\n')
     [[ "$_ENV_SRC" =~ $_ENV_DUMP ]] && _env_hit=1
   fi
@@ -1644,10 +1651,17 @@ if _cat_enabled "credentials"; then
   # Heredoc bodies are code or data for another program, not shell output; drop them.
   # _SP_BLANK also blanks quoted strings, for flags that must sit outside quotes.
   _SP_SRC=$(printf '%s\n' "$CMD_SCAN" | awk '
-    skip { t = $0; sub(/^\t+/, "", t); if (t == term) skip = 0; next }
-    { print }
-    match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][A-Za-z0-9_]*/) && index($0, "<<<") == 0 {
-      term = substr($0, RSTART, RLENGTH); sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", term); skip = 1 }' || true)
+    { pr = 0
+  for (r = 0; r < 2; r++) {
+    if (skip[r]) { t = $0; if (dash[r]) sub(/^\t+/, "", t); if (r) sub(/\r$/, "", t); if (t == term[r]) skip[r] = 0; continue }
+    pr = 1
+    if (match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][^ \t;|&<>()\047\042]*[\047\042]?[^ \t;|&<>()\047\042]*/) && index($0, "<<<") == 0) {
+      tm = substr($0, RSTART, RLENGTH); ds = (substr(tm, 3, 1) == "-"); nx = substr($0, RSTART + RLENGTH, 1)
+      sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", tm); gsub("[\047\042]", "", tm)
+      if (tm !~ /\\/ && nx !~ /[\047\042(]/) { if (r) sub(/\r$/, "", tm); term[r] = tm; dash[r] = ds; skip[r] = 1 }
+    }
+  }
+  if (pr) print }' || true)
   _SP_BLANK=$(printf '%s\n' "$_SP_SRC" | tr '\n' '\036' | LC_ALL=C sed -E -e "s/'[^']*'/''/g" -e 's/"[^"]*"/""/g' | tr '\036' '\n' || true)
   case "$CMD_SCAN" in *'|'*wc*) ;; *)
     while IFS= read -r _sp_seg; do

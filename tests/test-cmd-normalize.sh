@@ -55,6 +55,30 @@ begin_test "normalize_cmd: leaves benign commands alone"
 OUT=$(normalize_cmd "git status")
 [ "$OUT" = "git status" ] && pass || fail "got: '$OUT'"
 
+# --- backslash-newline parity ---
+BS2='\\'; BS3='\\\'
+begin_test "split_segments: 2 backslashes + LF is a separator, not a join"
+OUT=$(split_segments "echo a ${BS2}"$'\n'"ls -la")
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = "2" ] && printf '%s\n' "$OUT" | grep -qx "ls -la" && pass || fail "got: $OUT"
+begin_test "split_segments: 3 backslashes + LF joins"
+OUT=$(split_segments "echo a ${BS3}"$'\n'"ls -la")
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = "1" ] && pass || fail "got: $OUT"
+begin_test "normalize_cmd: 3 backslashes + CR-LF joins (drops one backslash)"
+OUT=$(normalize_cmd "echo a ${BS3}"$'\r\n'"b")
+[ "$OUT" = 'echo a \\b' ] && pass || fail "got: $OUT"
+begin_test "normalize_cmd: 2 backslashes + LF keeps the newline"
+OUT=$(normalize_cmd "echo a ${BS2}"$'\n'"b")
+[ "$OUT" = "echo a ${BS2}"$'\n'"b" ] && pass || fail "got: $OUT"
+begin_test "sc_join_cont_into: one line of 1000000 backslashes stays linear (BSD awk per-char loop was quadratic)"
+# bytes via .buffer: a text-mode print() writes CR LF for the newline on Windows, and the length check below would differ by one
+_BIG=$(python3 -c 'import sys; sys.stdout.buffer.write(b"a " + bytes([92]) * 1000000 + b"\nb")')
+_BL=3; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _BL=12 ;; esac
+_t0=$SECONDS; sc_join_cont_into "$_BIG" ''; _el=$((SECONDS - _t0))
+[ "$_el" -lt "$_BL" ] && [ "$_SC_JC" = "$_BIG" ] && pass || fail "took ${_el}s (limit ${_BL}s), len ${#_SC_JC} vs ${#_BIG}"
+begin_test "sc_join_cont_into: real trailing X survives the awk path"
+sc_join_cont_into "a ${BS2}"$'\n'"bX" ''
+[ "$_SC_JC" = "a ${BS2}"$'\n'"bX" ] && pass || fail "got: $_SC_JC"
+
 # --- split_segments ---
 
 begin_test "split_segments: splits on &&"
