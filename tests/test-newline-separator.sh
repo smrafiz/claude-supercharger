@@ -126,7 +126,15 @@ for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" "c
            "git commit --allow-empty -F - <<EOF; true"; do
   expect DENY  "CRLF opener ends at metachar: ${_op} then rm" "${_op}${CRNL}x${CRNL}EOF${CRNL}${WIPE}"
 done
-expect DENY  "CRLF two heredocs on one opener line, then rm"  "cat <<A <<B${CRNL}x${CRNL}A${CRNL}y${CRNL}B${CRNL}${WIPE}"
+# Windows jq turns a CR LF we already hold into CR CR LF: the terminator line then ends in two CRs.
+CRCRNL="${CR}${CR}${NL}"
+for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" \
+           "git commit --allow-empty -F - <<EOF; true"; do
+  expect DENY  "CR-CR-LF opener ends at metachar: ${_op} then rm" "${_op}${CRCRNL}x${CRCRNL}EOF${CRCRNL}${WIPE}"
+done
+expect DENY  "CR-CR-LF two heredocs on one opener line, then rm" "cat <<A <<B${CRCRNL}x${CRCRNL}A${CRCRNL}y${CRCRNL}B${CRCRNL}${WIPE}"
+expect ALLOW "CR-CR-LF <<EOF; true heredoc, data body quoting the wipe" "cat <<EOF; true${CRCRNL}${WIPE}${CRCRNL}EOF${CRCRNL}echo ok"
+expect DENY  "CRLF two heredocs on one opener line, then rm" "cat <<A <<B${CRNL}x${CRNL}A${CRNL}y${CRNL}B${CRNL}${WIPE}"
 expect DENY  "CRLF <<EOF-1 heredoc then rm"                   "cat <<EOF-1${CRNL}x${CRNL}EOF-1${CRNL}${WIPE}"
 expect ALLOW "CRLF <<'EOF' heredoc, data body quoting the wipe" "cat <<'EOF'${CRNL}${WIPE}${CRNL}EOF${CRNL}echo ok"
 expect ALLOW "CRLF <<EOF; true heredoc, data body quoting the wipe" "cat <<EOF; true${CRNL}${WIPE}${CRNL}EOF${CRNL}echo ok"
