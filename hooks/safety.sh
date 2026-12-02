@@ -1597,12 +1597,12 @@ if _cat_enabled "credentials"; then
     _ENV_SRC=$(printf '%s\n' "$_env_in" | awk '
       { pr = 0
   for (r = 0; r < 2; r++) {
-    if (skip[r]) { t = $0; if (dash[r]) sub(/^\t+/, "", t); if (r) sub(/\r+$/, "", t); if (t == term[r]) skip[r] = 0; continue }
+    if (skip[r]) { t = $0; if (dash[r]) sub(/^\t+/, "", t); if (r) sub(/\r$/, "", t); if (t == term[r]) skip[r] = 0; continue }
     pr = 1
     if (match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][^ \t;|&<>()\047\042]*[\047\042]?[^ \t;|&<>()\047\042]*/) && index($0, "<<<") == 0) {
       tm = substr($0, RSTART, RLENGTH); ds = (substr(tm, 3, 1) == "-"); nx = substr($0, RSTART + RLENGTH, 1)
       sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", tm); gsub("[\047\042]", "", tm)
-      if (tm !~ /\\/ && nx !~ /[\047\042(]/) { if (r) sub(/\r+$/, "", tm); term[r] = tm; dash[r] = ds; skip[r] = 1 }
+      if (tm !~ /\\/ && nx !~ /[\047\042(]/) { if (r) sub(/\r$/, "", tm); term[r] = tm; dash[r] = ds; skip[r] = 1 }
     }
   }
   if (pr) print }' \
@@ -1653,12 +1653,12 @@ if _cat_enabled "credentials"; then
   _SP_SRC=$(printf '%s\n' "$CMD_SCAN" | awk '
     { pr = 0
   for (r = 0; r < 2; r++) {
-    if (skip[r]) { t = $0; if (dash[r]) sub(/^\t+/, "", t); if (r) sub(/\r+$/, "", t); if (t == term[r]) skip[r] = 0; continue }
+    if (skip[r]) { t = $0; if (dash[r]) sub(/^\t+/, "", t); if (r) sub(/\r$/, "", t); if (t == term[r]) skip[r] = 0; continue }
     pr = 1
     if (match($0, /<<-?[ \t]*[^ \t<A-Za-z0-9_]?[A-Za-z_][^ \t;|&<>()\047\042]*[\047\042]?[^ \t;|&<>()\047\042]*/) && index($0, "<<<") == 0) {
       tm = substr($0, RSTART, RLENGTH); ds = (substr(tm, 3, 1) == "-"); nx = substr($0, RSTART + RLENGTH, 1)
       sub(/^<<-?[ \t]*[^ \t<A-Za-z0-9_]?/, "", tm); gsub("[\047\042]", "", tm)
-      if (tm !~ /\\/ && nx !~ /[\047\042(]/) { if (r) sub(/\r+$/, "", tm); term[r] = tm; dash[r] = ds; skip[r] = 1 }
+      if (tm !~ /\\/ && nx !~ /[\047\042(]/) { if (r) sub(/\r$/, "", tm); term[r] = tm; dash[r] = ds; skip[r] = 1 }
     }
   }
   if (pr) print }' || true)

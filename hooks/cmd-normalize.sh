@@ -166,8 +166,8 @@ def scan(crlf):
             i += 1
             continue
         dash = m.group(1)
-        if crlf:
-            delim = delim.rstrip('\r')
+        if crlf and delim.endswith('\r'):
+            delim = delim[:-1]
         recv = body_receivers(line, m.start(), m.end())
         keep_body = bool(recv)
         # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
@@ -182,8 +182,8 @@ def scan(crlf):
         # Consume through the terminator either way; only the body's fate differs.
         while i < len(lines):
             candidate = lines[i].lstrip('\t') if dash else lines[i]  # bash strips TABS only, and compares exactly
-            if crlf:
-                candidate = candidate.rstrip('\r')  # jq may emit CR CR LF
+            if crlf and candidate.endswith('\r'):
+                candidate = candidate[:-1]
             if candidate == delim:
                 em[i].append(lines[i])
                 i += 1

@@ -69,20 +69,26 @@ print(json.dumps({"tool_name": "Bash", "tool_input": {"command": os.environ["CMD
 }
 gexpect() { begin_test "$2"; local got; got=$(gverdict "$3"); [ "$got" = "$1" ] && pass || fail "expected $1, got $got"; }
 BS1='\'; BS2='\\'; BS3='\\\'; BS4='\\\\'; CR=$'\r'; NL=$'\n'
+# Windows: the jq that builds the hook payload turns every LF in the command into CR LF, so a row that already
+# holds a CR would arrive as CR CR LF. On MINGW/MSYS/CYGWIN the transport supplies the CR: CRNL is a bare LF there
+# and CR2 a single CR (still two CRs on the wire). On POSIX the bytes are exactly what the row says.
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) CRNL="${NL}"; CR2="${CR}"; _WIN=1 ;;
+  *) CRNL="${CR}${NL}"; CR2="${CR}${CR}"; _WIN=0 ;;
+esac
 expect DENY  "even run (2): echo a BS2 LF rm"          "echo a ${BS2}${NL}${HOME_WIPE}/"
-expect DENY  "even run (2) with CR-LF"                 "echo a ${BS2}${CR}${NL}${HOME_WIPE}/"
+expect DENY  "even run (2) with CR-LF"                 "echo a ${BS2}${CRNL}${HOME_WIPE}/"
 expect DENY  "even run (4)"                            "echo a ${BS4}${NL}${HOME_WIPE}/"
 expect DENY  "even then odd: r BS LF m"                "echo a ${BS2}${NL}r${BS1}${NL}m -rf ~/"
 expect DENY  "heredoc to bash with an even run"        "bash <<'EOF'${NL}echo a ${BS2}${NL}${HOME_WIPE}/${NL}EOF"
 expect ALLOW "odd run (1) is a real continuation"      "echo a ${BS1}${NL}${HOME_WIPE}/"
 expect ALLOW "odd run (3)"                             "echo a ${BS3}${NL}${HOME_WIPE}/"
-expect ALLOW "odd run (3) with CR-LF (documented Windows-jq design: bash itself would run the rm)"                "echo a ${BS3}${CR}${NL}${HOME_WIPE}/"
+expect ALLOW "odd run (3) with CR-LF (documented Windows-jq design: bash itself would run the rm)"                "echo a ${BS3}${CRNL}${HOME_WIPE}/"
 expect DENY  "continuation inside rm still joins"      "rm ${BS1}${NL} -rf ~/"
 expect DENY  "continuation inside the word rm"         "r${BS1}${NL}m -rf ~/"
 expect DENY  "single-quoted BS2 then LF then rm"       "echo 'x${BS2}'${NL}${HOME_WIPE}/"
 expect DENY  "double-quoted BS2 then LF then rm"       "echo \"a${BS2}\"${NL}${HOME_WIPE}/"
 expect DENY  "cat <<EOF body ending BS2, then rm"      "cat <<EOF${NL}x ${BS2}${NL}EOF${NL}${HOME_WIPE}/"
-CRNL="${CR}${NL}"
 expect DENY  "CRLF heredoc: body ends BS2, EOF CR, then rm"  "cat <<EOF${CRNL}x ${BS2}${CRNL}EOF${CRNL}${HOME_WIPE}/"
 expect DENY  "CRLF heredoc then rm"                    "cat <<EOF${CRNL}x${CRNL}EOF${CRNL}${HOME_WIPE}/"
 expect ALLOW "CRLF heredoc then echo ok"               "cat <<EOF${CRNL}x${CRNL}EOF${CRNL}echo ok"
@@ -92,8 +98,13 @@ expect DENY  "CRLF <<-EOF, tab-indented terminator, then rm" "cat <<-EOF${CRNL}x
 expect DENY  "CRLF quoted <<'EOF' then rm"             "cat <<'EOF'${CRNL}x${CRNL}EOF${CRNL}${HOME_WIPE}/"
 expect DENY  "CRLF two heredocs then rm"               "cat <<A${CRNL}x${CRNL}A${CRNL}cat <<B${CRNL}y${CRNL}B${CRNL}${HOME_WIPE}/"
 # Exact delimiter (the word INCLUDES glued CRs; bash compares exactly). Rows from Opus R1 on aeaaff86.
-CR2="${CR}${CR}"
 expect DENY  "LF opener: a CR-ending line is body, bare EOF ends it, rm runs" "cat <<EOF${NL}EOF${CR}${NL}cat <<X${NL}EOF${NL}${HOME_WIPE}/${NL}X"
+# Documents POSIX bash semantics: a GENUINE CR on the terminator means `EOF<CR>` is body and the bare EOF ends it, so
+# the rm runs. Windows jq rewrites that CR, so the shape cannot be sent there.
+if [ "$_WIN" = 1 ]; then echo "  SKIP semicolon-opener genuine-CR terminator row: Windows jq rewrites the CR"
+else
+expect DENY  "POSIX semantics: <<EOF; true then genuine-CR terminator body line, rm runs" "cat <<EOF; true${NL}EOF${CR}${NL}cat <<X${NL}EOF${NL}${HOME_WIPE}/${NL}X"
+fi
 expect DENY  "same, quoted <<'EOF' / <<'X'"            "cat <<'EOF'${NL}EOF${CR}${NL}cat <<'X'${NL}EOF${NL}${HOME_WIPE}/${NL}X"
 gexpect DENY "git-safety: same shape then push --force" "cat <<EOF${NL}EOF${CR}${NL}cat <<X${NL}EOF${NL}git push --force origin master${NL}X"
 expect DENY  "awk path: same shape then printenv"      "cat <<EOF${NL}EOF${CR}${NL}cat <<X${NL}EOF${NL}printenv"
@@ -126,15 +137,7 @@ for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" "c
            "git commit --allow-empty -F - <<EOF; true"; do
   expect DENY  "CRLF opener ends at metachar: ${_op} then rm" "${_op}${CRNL}x${CRNL}EOF${CRNL}${WIPE}"
 done
-# Windows jq turns a CR LF we already hold into CR CR LF: the terminator line then ends in two CRs.
-CRCRNL="${CR}${CR}${NL}"
-for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" \
-           "git commit --allow-empty -F - <<EOF; true"; do
-  expect DENY  "CR-CR-LF opener ends at metachar: ${_op} then rm" "${_op}${CRCRNL}x${CRCRNL}EOF${CRCRNL}${WIPE}"
-done
-expect DENY  "CR-CR-LF two heredocs on one opener line, then rm" "cat <<A <<B${CRCRNL}x${CRCRNL}A${CRCRNL}y${CRCRNL}B${CRCRNL}${WIPE}"
-expect ALLOW "CR-CR-LF <<EOF; true heredoc, data body quoting the wipe" "cat <<EOF; true${CRCRNL}${WIPE}${CRCRNL}EOF${CRCRNL}echo ok"
-expect DENY  "CRLF two heredocs on one opener line, then rm" "cat <<A <<B${CRNL}x${CRNL}A${CRNL}y${CRNL}B${CRNL}${WIPE}"
+expect DENY  "CRLF two heredocs on one opener line, then rm"  "cat <<A <<B${CRNL}x${CRNL}A${CRNL}y${CRNL}B${CRNL}${WIPE}"
 expect DENY  "CRLF <<EOF-1 heredoc then rm"                   "cat <<EOF-1${CRNL}x${CRNL}EOF-1${CRNL}${WIPE}"
 expect ALLOW "CRLF <<'EOF' heredoc, data body quoting the wipe" "cat <<'EOF'${CRNL}${WIPE}${CRNL}EOF${CRNL}echo ok"
 expect ALLOW "CRLF <<EOF; true heredoc, data body quoting the wipe" "cat <<EOF; true${CRNL}${WIPE}${CRNL}EOF${CRNL}echo ok"
