@@ -103,7 +103,38 @@ expect DENY  "CRLF heredoc then printenv (awk skipper)" "cat <<EOF${CRNL}x${CRNL
 expect ALLOW "CRLF heredoc body printenv is data"      "cat <<EOF${CRNL}printenv${CRNL}EOF${CRNL}echo ok"
 expect DENY  "<<- with space-indented terminator is body (bash strips TABS only)" "cat <<-EOF${NL}  EOF${NL}cat <<X${NL}EOF${NL}${HOME_WIPE}/${NL}X"
 expect DENY  "P3: delimiter EOF-1 whole word"          "cat <<EOF-1${NL}x${NL}EOF-1${NL}${HOME_WIPE}/"
-expect DENY  "here-string then rm"                     "cat <<< a${NL}${HOME_WIPE}/"
+# A heredoc fed to a shell/interpreter keeps its body as CODE (regression guard for the delimiter capture:
+# a conditional group once swallowed ` | proxychains bash` into the delimiter and dropped the body).
+for _rcv in "cat <<EOF | bash" "cat <<EOF | sh" "cat <<EOF | proxychains bash" "cat <<EOF | sudo bash" \
+            "cat <<EOF | env bash" "cat <<EOF | python3" "bash <<EOF" "bash <<'EOF'" "bash -s <<EOF"; do
+  expect DENY "receiver LF: ${_rcv} body is code" "${_rcv}${NL}${WIPE}${NL}EOF"
+  expect DENY "receiver CRLF: ${_rcv} body is code" "${_rcv}${CRNL}${WIPE}${CRNL}EOF${CRNL}"
+done
+expect ALLOW "receiver cat: body is data (LF)"   "cat <<EOF${NL}${WIPE}${NL}EOF"
+expect ALLOW "receiver cat: body is data (CRLF)" "cat <<EOF${CRNL}${WIPE}${CRNL}EOF${CRNL}"
+expect ALLOW "receiver tee: body is data (LF)"   "tee f <<EOF${NL}${WIPE}${NL}EOF"
+expect ALLOW "receiver tee: body is data (CRLF)" "tee f <<EOF${CRNL}${WIPE}${CRNL}EOF${CRNL}"
+# The opener word must end at a shell metacharacter (a regex that ran to end of line dropped everything after it).
+for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" "cat <<EOF > f.sh && bash f.sh" \
+           "git commit --allow-empty -F - <<EOF; true"; do
+  expect DENY  "opener ends at metachar: ${_op} then rm" "${_op}${NL}x${NL}EOF${NL}${WIPE}"
+done
+expect DENY  "two heredocs on one opener line, then rm"   "cat <<A <<B${NL}x${NL}A${NL}y${NL}B${NL}${WIPE}"
+expect DENY  'arithmetic shift $((1<<2)) is not an opener, then rm' 'echo $((1<<2))'"${NL}${WIPE}"
+expect ALLOW 'arithmetic shift $((1<<2)) then echo ok'               'echo $((1<<2))'"${NL}echo ok"
+expect DENY  'quoted << is not an opener (double quotes)'  'grep -n "<<" "x"'"${NL}${WIPE}"
+expect DENY  'quoted << is not an opener (single quotes)'  "grep -n '<<' 'x'${NL}${WIPE}"
+expect DENY  'echo "<<" && echo "x" then rm'              'echo "<<" && echo "x"'"${NL}${WIPE}"
+expect DENY  'sed -n "/<</p" "f" then rm'                  'sed -n "/<</p" "f"'"${NL}${WIPE}"
+expect DENY  'backslash-escaped delimiter <<\EOF then rm'  'cat <<\EOF'"${NL}x${NL}EOF${NL}${WIPE}"
+gexpect DENY "git-safety: heredoc fed to bash then push --force" "cat <<EOF | bash${NL}git push --force origin master${NL}EOF"
+gexpect DENY "git-safety: heredoc fed to sh -s then push --force" "cat <<EOF | sh -s${NL}git push --force origin master${NL}EOF"
+# awk _SP_SRC / _ENV_SRC skippers: a whole-word delimiter (EOF-1) and a delimiter followed by a metachar.
+expect DENY  "awk: <<EOF-1 body then bare printenv"           "cat <<EOF-1${NL}x${NL}EOF-1${NL}printenv"
+expect DENY  "awk: <<EOF-1 CR-CR-LF then bare printenv"       "cat <<EOF-1${CR2}${NL}x${CR2}${NL}EOF-1${CR2}${NL}printenv"
+expect DENY  "awk: <<EOF; true then bare printenv"            "cat <<EOF; true${NL}x${NL}EOF${NL}printenv"
+expect DENY  'awk: $((1<<2)) then bare printenv'              'echo $((1<<2))'"${NL}printenv"
+expect DENY  "here-string then rm"                   "cat <<< a${NL}${HOME_WIPE}/"
 expect ALLOW "here-string then echo ok"                "cat <<< a${NL}echo ok"
 gexpect DENY "git-safety: here-string then push --force" "cat <<< a${NL}git push --force origin master"
 gexpect DENY "git-safety: even run then push --force" "echo a ${BS2}${NL}git push --force origin master"

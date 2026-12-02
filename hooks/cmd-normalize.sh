@@ -86,7 +86,7 @@ def shellout_cmds(line, ticks):
 # <<- allows a tab-indented terminator; <<< is a herestring and is NOT a heredoc.
 # The delimiter is the whole shell word: CR is not a shell metacharacter, so CRs glued to it are part of it
 # and the terminator must match EXACTLY (a CRLF command's opener `<<EOF<CR>` ends at `EOF<CR>`, not `EOF`).
-START = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(["\']?)((?(2)[^"\'\n]+|[A-Za-z_][^ \t\n;|&<>()"\']*))\2([^ \t\n;|&<>()"\']*)')
+START = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:(?P<q>["\'])(?P<qw>[A-Za-z_][^"\'\n]*)(?P=q)|(?P<uw>[A-Za-z_][^ \t\n;|&<>()"\']*))(?P<tail>[^ \t\n;|&<>()"\']*)')
 SUBST = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
 
 
@@ -154,7 +154,7 @@ while i < len(lines):
         out.append(line)
         i += 1
         continue
-    dash, delim = m.group(1), m.group(3) + m.group(4)
+    dash, delim = m.group(1), (m.group('qw') or m.group('uw')) + m.group('tail')
     recv = body_receivers(line, m.start(), m.end())
     keep_body = bool(recv)
     # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
@@ -165,7 +165,7 @@ while i < len(lines):
     i += 1
     # An UNQUOTED delimiter expands the body: its $(...) and backticks RUN even
     # when the receiver is cat, so keep those commands as lines of their own.
-    expands = not m.group(2)
+    expands = not m.group('q')
     # Consume through the terminator either way; only the body's fate differs.
     while i < len(lines):
         candidate = lines[i].lstrip('\t') if dash else lines[i]  # bash strips TABS only, and compares exactly

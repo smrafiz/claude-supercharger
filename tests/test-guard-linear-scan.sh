@@ -133,8 +133,8 @@ row allow 'nested \$(echo x200 + 20KB q'       "'\$(echo '*200+'q'*20000+')'*200
 row deny  'echo $API_TOKEN among many echoes'  "'echo ok;'*300+'echo \$API_TOKEN'"
 row allow 'many echoes, no secret name'        "'echo ok \$HOME;'*300"
 
-# --- backslash-newline parity at size (v4.5.1): one awk pass, linear; bound 3 s (Windows relaxed) ---
-_PLIM=3; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _PLIM=30 ;; esac
+# --- backslash-newline parity at size (v4.5.1): one awk pass, linear; bound 6 s = 5x the 1.2 s measured alone, old code 48 s (Windows relaxed) ---
+_PLIM=6; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _PLIM=30 ;; esac
 prow() {  # prow <verdict> <label> <python expr>: verdict right AND under the bound
   local o; o=$(python3 - "$H" "$3" "$BASH" <<'PY'
 import json, os, subprocess, sys, time
