@@ -120,6 +120,29 @@ for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" "c
   expect DENY  "opener ends at metachar: ${_op} then rm" "${_op}${NL}x${NL}EOF${NL}${WIPE}"
 done
 expect DENY  "two heredocs on one opener line, then rm"   "cat <<A <<B${NL}x${NL}A${NL}y${NL}B${NL}${WIPE}"
+# Windows jq turns every LF into CR LF, but a POSIX bash keeps a genuine CR in the delimiter word: the guard must
+# not end the heredoc under only one reading (fail closed). Same openers as above, CRLF-built, then rm.
+for _op in "cat <<EOF; true" "cat <<EOF|cat" "cat <<EOF>out" "cat <<EOF >out" "cat <<EOF > f.sh && bash f.sh" \
+           "git commit --allow-empty -F - <<EOF; true"; do
+  expect DENY  "CRLF opener ends at metachar: ${_op} then rm" "${_op}${CRNL}x${CRNL}EOF${CRNL}${WIPE}"
+done
+expect DENY  "CRLF two heredocs on one opener line, then rm"  "cat <<A <<B${CRNL}x${CRNL}A${CRNL}y${CRNL}B${CRNL}${WIPE}"
+expect DENY  "CRLF <<EOF-1 heredoc then rm"                   "cat <<EOF-1${CRNL}x${CRNL}EOF-1${CRNL}${WIPE}"
+expect ALLOW "CRLF <<'EOF' heredoc, data body quoting the wipe" "cat <<'EOF'${CRNL}${WIPE}${CRNL}EOF${CRNL}echo ok"
+expect ALLOW "CRLF <<EOF; true heredoc, data body quoting the wipe" "cat <<EOF; true${CRNL}${WIPE}${CRNL}EOF${CRNL}echo ok"
+expect DENY  "CRLF awk path: <<EOF >out then bare printenv"   "cat <<EOF >out${CRNL}x${CRNL}EOF${CRNL}printenv"
+# An opener word the regex read only partly (quote, backslash or paren glued on) is not an opener: scan the body.
+expect DENY  'partial word <<E"O"F'                "cat <<E\"O\"F${NL}x${NL}EOF${NL}${WIPE}"
+expect DENY  "partial word <<E'O'F"                "cat <<E'O'F${NL}x${NL}EOF${NL}${WIPE}"
+expect DENY  'partial word <<E\OF'                 'cat <<E\OF'"${NL}x${NL}EOF${NL}${WIPE}"
+expect DENY  "partial word <<'EOF'\"x\""           "cat <<'EOF'\"x\"${NL}x${NL}EOFx${NL}${WIPE}"
+expect DENY  'partial word <<EOF\x'                'cat <<EOF\x'"${NL}EOF${NL}EOFx${NL}${WIPE}"
+expect DENY  'partial word <<EOF$(true)'           'cat <<EOF$(true)'"${NL}EOF${NL}"'EOF$(true)'"${NL}${WIPE}"
+expect DENY  'awk path: partial word <<E"O"F then bare printenv' "cat <<E\"O\"F${NL}x${NL}EOF${NL}printenv"
+expect ALLOW "ordinary <<'EOF' data body"          "cat <<'EOF'${NL}${WIPE}${NL}EOF${NL}echo ok"
+expect ALLOW 'ordinary <<"EOF" data body'          "cat <<\"EOF\"${NL}${WIPE}${NL}EOF${NL}echo ok"
+expect ALLOW "ordinary <<EOF data body"            "cat <<EOF${NL}${WIPE}${NL}EOF${NL}echo ok"
+expect ALLOW "git commit -F - <<'EOF' message body" "git commit -F - <<'EOF'${NL}fix: mention ${WIPE} in docs${NL}EOF"
 expect DENY  'arithmetic shift $((1<<2)) is not an opener, then rm' 'echo $((1<<2))'"${NL}${WIPE}"
 expect ALLOW 'arithmetic shift $((1<<2)) then echo ok'               'echo $((1<<2))'"${NL}echo ok"
 expect DENY  'quoted << is not an opener (double quotes)'  'grep -n "<<" "x"'"${NL}${WIPE}"

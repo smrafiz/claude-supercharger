@@ -145,42 +145,72 @@ def body_receivers(line, start, end):
 
 
 lines = cmd.split('\n')
-out = []
-i = 0
-while i < len(lines):
-    line = lines[i]
-    m = START.search(line)
-    if not m:
-        out.append(line)
-        i += 1
-        continue
-    dash, delim = m.group(1), (m.group('qw') or m.group('uw')) + m.group('tail')
-    recv = body_receivers(line, m.start(), m.end())
-    keep_body = bool(recv)
-    # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
-    prose_free = code_mode and keep_body and all(t in INTERP for t in recv)
-    ticks = any(t in ('perl', 'ruby', 'php') for t in recv)
-    interp_body = keep_body and all(t in INTERP for t in recv)
-    out.append(line)
-    i += 1
-    # An UNQUOTED delimiter expands the body: its $(...) and backticks RUN even
-    # when the receiver is cat, so keep those commands as lines of their own.
-    expands = not m.group('q')
-    # Consume through the terminator either way; only the body's fate differs.
+
+
+def scan(crlf):
+    # em[k]: what this reading emits for source line k. crlf=True is the Windows reading: a CR glued to
+    # the end of the opener word or the terminator line is a transport artifact (jq CRLF), not part of it.
+    em = [[] for _ in lines]
+    i = 0
     while i < len(lines):
-        candidate = lines[i].lstrip('\t') if dash else lines[i]  # bash strips TABS only, and compares exactly
-        if candidate == delim:
-            out.append(lines[i])
+        line = lines[i]
+        m = START.search(line)
+        if m:
+            nxt = line[m.end():m.end() + 1]
+            delim = (m.group('qw') or m.group('uw')) + m.group('tail')
+            # A word the regex only partly read (quote, backslash or paren glued on) is not an opener: scan the body.
+            if (nxt and nxt in '"\'\\(') or '\\' in delim:
+                m = None
+        if not m:
+            em[i].append(line)
             i += 1
-            break
-        if expands and not keep_body:
-            out.extend(a or b for a, b in SUBST.findall(lines[i]))
-        if keep_body and (not prose_free or SHELLOUT.search(lines[i])
-                          or (ticks and '`' in lines[i])):
-            out.append(lines[i])
-            if interp_body:
-                out.extend(shellout_cmds(lines[i], ticks))
+            continue
+        dash = m.group(1)
+        if crlf and delim.endswith('\r'):
+            delim = delim[:-1]
+        recv = body_receivers(line, m.start(), m.end())
+        keep_body = bool(recv)
+        # code mode: every receiver is a non-shell interpreter -> keep shell-outs only.
+        prose_free = code_mode and keep_body and all(t in INTERP for t in recv)
+        ticks = any(t in ('perl', 'ruby', 'php') for t in recv)
+        interp_body = keep_body and all(t in INTERP for t in recv)
+        em[i].append(line)
         i += 1
+        # An UNQUOTED delimiter expands the body: its $(...) and backticks RUN even
+        # when the receiver is cat, so keep those commands as lines of their own.
+        expands = not m.group('q')
+        # Consume through the terminator either way; only the body's fate differs.
+        while i < len(lines):
+            candidate = lines[i].lstrip('\t') if dash else lines[i]  # bash strips TABS only, and compares exactly
+            if crlf and candidate.endswith('\r'):
+                candidate = candidate[:-1]
+            if candidate == delim:
+                em[i].append(lines[i])
+                i += 1
+                break
+            if expands and not keep_body:
+                em[i].extend(a or b for a, b in SUBST.findall(lines[i]))
+            if keep_body and (not prose_free or SHELLOUT.search(lines[i])
+                              or (ticks and '`' in lines[i])):
+                em[i].append(lines[i])
+                if interp_body:
+                    em[i].extend(shellout_cmds(lines[i], ticks))
+            i += 1
+    return em
+
+
+# No CR in the command: one reading, byte-identical to before. With a CR the two readings can disagree about
+# where a heredoc ends (POSIX bash: `EOF<CR>` is not the terminator; Windows jq: every LF arrives as CR LF), so a
+# body line is dropped only if BOTH readings drop it: fail closed, the union of what each keeps.
+ems = [scan(False)]
+if '\r' in cmd:
+    ems.append(scan(True))
+out = []
+for k in range(len(lines)):
+    seen = list(ems[0][k])
+    for e in ems[1:]:
+        seen.extend(x for x in e[k] if x not in seen)
+    out.extend(seen)
 
 sys.stdout.write('\n'.join(out))
 SCPYEOF

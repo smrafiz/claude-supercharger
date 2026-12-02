@@ -70,10 +70,11 @@ begin_test "normalize_cmd: 2 backslashes + LF keeps the newline"
 OUT=$(normalize_cmd "echo a ${BS2}"$'\n'"b")
 [ "$OUT" = "echo a ${BS2}"$'\n'"b" ] && pass || fail "got: $OUT"
 begin_test "sc_join_cont_into: one line of 1000000 backslashes stays linear (BSD awk per-char loop was quadratic)"
-_BIG=$(python3 -c 'print("a " + chr(92) * 1000000 + chr(10) + "b", end="")')
+# bytes via .buffer: a text-mode print() writes CR LF for the newline on Windows, and the length check below would differ by one
+_BIG=$(python3 -c 'import sys; sys.stdout.buffer.write(b"a " + bytes([92]) * 1000000 + b"\nb")')
 _BL=3; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _BL=12 ;; esac
 _t0=$SECONDS; sc_join_cont_into "$_BIG" ''; _el=$((SECONDS - _t0))
-[ "$_el" -lt "$_BL" ] && [ "${#_SC_JC}" -eq "${#_BIG}" ] && pass || fail "took ${_el}s (limit ${_BL}s), len ${#_SC_JC} vs ${#_BIG}"
+[ "$_el" -lt "$_BL" ] && [ "$_SC_JC" = "$_BIG" ] && pass || fail "took ${_el}s (limit ${_BL}s), len ${#_SC_JC} vs ${#_BIG}"
 begin_test "sc_join_cont_into: real trailing X survives the awk path"
 sc_join_cont_into "a ${BS2}"$'\n'"bX" ''
 [ "$_SC_JC" = "a ${BS2}"$'\n'"bX" ] && pass || fail "got: $_SC_JC"
