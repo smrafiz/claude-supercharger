@@ -166,7 +166,7 @@ while i < len(lines):
     expands = not m.group(2)
     # Consume through the terminator either way; only the body's fate differs.
     while i < len(lines):
-        candidate = lines[i].strip() if dash else lines[i]
+        candidate = (lines[i].strip() if dash else lines[i]).rstrip('\r')  # CRLF input: `EOF\r` still terminates
         if candidate == delim:
             out.append(lines[i])
             i += 1
