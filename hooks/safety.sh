@@ -1870,12 +1870,21 @@ fi
 # Suffixed forms (.autopilot-until-<session>, .allow-patterns-<projectkey>) need
 # no extra alternative: these patterns are matched as substrings, not anchored.
 _SELFMOD_CFG='(\.claude/settings(\.local)?\.json|\.claude/CLAUDE\.md|\.claude\.json|\.supercharger\.json|\.mcp\.json|\.disabled-security-categories|\.disabled-hooks|\.supercharger-disabled|\.allow-patterns|\.autopilot-until|\.autopilot-full|\.readonly-until|\.strict-until|\.gate-granted)'
+# readback's state dirs (covers = which guards readback stands down for; hook-asks =
+# its ask registry), matched by NAME so every prefix (~/.claude, $HOME, absolute,
+# $CLAUDE_CONFIG_DIR, C:\Users\..\.claude) is covered. The right-hand boundary keeps
+# readback-covers.md and docs/hook-asks.md allowed. Known false positive: copying OUT
+# of these dirs is denied, like settings.json. Accepted limits (same class as the
+# concatenation note below): `D=~/.claude/readback-covers; echo x > $D/sid` and
+# `cd ~/.claude && rm -f hook-a*/*` (relative glob) stay allowed.
+_SELFMOD_RB="(readback-covers|hook-asks)([/\\\\\"'[:space:];&|)]|\$)"
+_SELFMOD_CFG="${_SELFMOD_CFG%)}|$_SELFMOD_RB)"
 # (a) redirect INTO a config file: `> cfg`, `>> cfg`, `2> cfg`, `>| cfg` (noclobber override)
 _SELFMOD_REDIR="[0-9]*>[>|]?[[:space:]]*[^[:space:];&|]*$_SELFMOD_CFG"
 # (b) in-place edit / move / copy / remove / truncate whose argument is a config file
 # v4.1.23: a verb must be a whole word: "installer", "installed" and "install.sh"
 # in an echo line matched `install` (fp-triage on a real ledger, 2026-09-29).
-_SELFMOD_VERB="(^|[[:space:];&|])(sed[[:space:]]+-i|(tee|mv|cp|rm|truncate|install|ln|rsync|touch)[[:space:]])[^;&|]*$_SELFMOD_CFG"
+_SELFMOD_VERB="(^|[[:space:];&|])(sed[[:space:]]+-i|(tee|mv|cp|rm|truncate|install|ln|rsync|touch|Remove-Item|Move-Item|Copy-Item|Set-Content|Add-Content|Clear-Content|Out-File|New-Item)[[:space:]])[^;&|]*$_SELFMOD_CFG"
 # 2026-10-15: dd's `of=` can come after `if=`, and the config must be the of= target:
 # `dd if=cfg of=/tmp/b` is a read and stays allowed.
 _SELFMOD_DD="(^|[[:space:];&|])dd[[:space:]]([^;&|]*[[:space:]])?of=[^[:space:];&|]*$_SELFMOD_CFG"
@@ -1914,8 +1923,32 @@ _selfmod_interp_write() {
 # could point the temp dir at ~/.claude). Detection reads the RAW $COMMAND:
 # the normalizer strips a leading `T=$(mktemp -d)` assignment from CMD.
 # Every loop consumes left to right.
+# A glob right under .claude/ or $CLAUDE_CONFIG_DIR/ that matches a readback dir name is
+# that name to the shell: rewrite the word in place. Words, not a regex loop: a loop of
+# _sb_split over every match is quadratic on a long command (bash 3.2).
+_selfmod_rb_glob() {
+  case "$_SM_SCAN" in *.claude*|*CLAUDE_CONFIG_DIR*) ;; *) return 0 ;; esac
+  local w f n c pre IFS=$' \t\n;&|()<>'
+  local _rbg='(\.claude|CLAUDE_CONFIG_DIR).*[][*?]'
+  local -a ws; read -ra ws <<< "$_SM_SCAN"
+  for w in "${ws[@]}"; do
+    [[ "$w" =~ $_rbg ]] || continue
+    f="${w//[\"\']/}"; f="${f//\\//}"
+    pre="${f%%.claude/*}"; [ "$pre" != "$f" ] || pre="${f%%CLAUDE_CONFIG_DIR*}"
+    c="${f#"$pre"}"; c="${c#*/}"; c="${c%%/*}"
+    case "$c" in *[*?[]*) ;; *) continue ;; esac
+    for n in readback-covers hook-asks; do
+      # shellcheck disable=SC2053 # $c is the glob on purpose
+      [[ $n == $c ]] && { _sb_split "$_SM_SCAN" "$w"; _SM_SCAN="$_sb_h ~/.claude/$n/ $_sb_t"; break; }
+    done
+  done
+}
 _selfmod_scan() {
   _SM_SCAN="$CMD_SCAN"
+  _selfmod_rb_glob
+  # an escaped name (readback\-covers) is the same path to the shell
+  local _rbn='(readback-covers|hook-asks)'
+  [[ "${_SM_SCAN//\\/}" =~ $_rbn && ! "$_SM_SCAN" =~ $_rbn ]] && _SM_SCAN="${_SM_SCAN//\\/}"
   [[ "$COMMAND" == *mktemp* ]] || return 0
   [[ "$COMMAND" =~ (^|[[:space:];&|])ln[[:space:]] ]] && return 0
   # Anything that can re-point V or climb out of the temp dir voids the exemption:
@@ -1941,8 +1974,17 @@ _selfmod_scan() {
 # v4.1.19: redirect/verb/in-place arms read CMD_SCAN, so a commit or PR message
 # that merely names a config file and a verb is prose, not an edit. The
 # interpreter-write arm keeps reading CMD: code inside `python -c` is not blanked.
+# cd INTO a readback dir, then write by a relative name (`cd ~/.claude/hook-asks; rm -f *`)
+_SELFMOD_RB_CD="(^|[[:space:];&|(])(cd|pushd|Set-Location)[[:space:]]+[^;&|]*(readback-covers|hook-asks)([/\\\\\"'[:space:];&|)]|\$)"
+_selfmod_rb_cd() {
+  [[ "$_SM_SCAN" =~ $_SELFMOD_RB_CD ]] || return 1
+  _sb_split "$_SM_SCAN" "${BASH_REMATCH[0]}"
+  local t="$_sb_t"; t="${t//2>\/dev\/null/}"
+  local w='(^|[[:space:];&|(])(rm|mv|cp|tee|truncate|touch|ln|install|dd|sed[[:space:]]+-i|perl|python3?|node|ruby|Remove-Item|Set-Content|Clear-Content|Out-File)[[:space:]]'
+  [[ "$t" =~ $w || "$t" == *">"* ]]
+}
 if _cat_enabled "selfmod" && _selfmod_scan \
-   && { [[ "$_SM_SCAN" =~ $_SELFMOD_REDIR ]] || [[ "$_SM_SCAN" =~ $_SELFMOD_VERB ]] || [[ "$_SM_SCAN" =~ $_SELFMOD_DD ]] \
+   && { _selfmod_rb_cd || [[ "$_SM_SCAN" =~ $_SELFMOD_REDIR ]] || [[ "$_SM_SCAN" =~ $_SELFMOD_VERB ]] || [[ "$_SM_SCAN" =~ $_SELFMOD_DD ]] \
         || { [[ "$_SM_SCAN" =~ $_SELFMOD_INPLACE ]] && [[ "$_SM_SCAN" =~ (^|[[:space:]])-[a-zA-Z]*i ]]; } \
         || _selfmod_interp_write; }; then
   block "self-modification — agent should not directly edit its own guardrail config files"
