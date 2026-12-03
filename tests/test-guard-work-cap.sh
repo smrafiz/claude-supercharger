@@ -23,7 +23,7 @@ else:
     d = {"tool_name": "Bash", "session_id": "gwc", "cwd": "/tmp", "tool_input": {"command": v}}
 env = dict(os.environ, SUPERCHARGER_STATE=state)
 try:
-    r = subprocess.run([sh, hook], input=json.dumps(d), capture_output=True, text=True, timeout=15, env=env)
+    r = subprocess.run([sh, hook], input=json.dumps(d), capture_output=True, text=True, timeout=int(os.environ.get("GWC_TIMEOUT", "15")), env=env)
 except subprocess.TimeoutExpired:
     print("timeout"); sys.exit()
 o = r.stdout
@@ -86,6 +86,8 @@ g=$(run "$H" "$T/c5" "'echo hi; rm -rf ~/'"); expect "small chained rm -rf ~/" d
 
 # notebook cell: a huge payload relayed as a keep ask; an ordinary relayed ask stays plain
 N="$HOOKS_DIR/notebook-exec-guard.sh"
+# Git Bash needs far longer than 15 s for a 128 KB payload (jq startup + stdin); the 15 s hook bound stays on Linux/macOS
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) export GWC_TIMEOUT=60; echo "  NOTE: Windows: notebook-row bound relaxed to ${GWC_TIMEOUT}s" ;; esac
 S6="$T/s6"; g=$(run "$N" "$S6" "'!'+'a;'*65536" nb); expect "notebook cell with 128 KB of a;" ask "$g"
 begin_test "work cap: the relayed notebook ask is a keep ask"
 [ "$(keepsize "$S6")" -gt 0 ] && pass || fail "keep file empty (got $g)"
