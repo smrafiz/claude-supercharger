@@ -4,6 +4,7 @@
 # ask registry. safety.sh's selfmod arms matched config FILE names only, so an agent
 # could forge a covers file or delete ask entries. Matched by NAME, so every prefix works.
 # Accepted limits (not handled): cd in a subshell `(cd /tmp)`, `cd /tmp | true`, a failed cd (`cd /nonexistent`), `cd "$OLDPWD"`.
+# Also accepted limits (not handled): `cd ->/dev/null`, `cd ~-/.`, dir-stack tildes `cd ~1` / `~+1` / `~-1`.
 # safety.sh: only safety.sh's verdict is asserted (harness-tamper may still ask on its own).
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
@@ -154,6 +155,14 @@ allow@@cd ~/.claude/hook-asks; cd ..; echo x > notes.txt
 allow@@rm -f ~/.claude/todos/*
 allow@@rm ~/.claude/projects/*/old.jsonl
 allow@@cp -r ~/.claude/projects/*/memory /backup
+deny@@rm -f ~/.claude/a/b/../../h*/s1
+deny@@rm -f ~/.claude/projects/*/../../h*/s1
+deny@@rm -f ~/.claude/plugins/cache/../../h*/s1
+allow@@rm -f ~/.claude/projects/x/../*
+deny@@pushd ~/.claude/hook-asks; pushd /tmp; cd /var; pushd >/dev/null; echo y > s1
+deny@@pushd ~/.claude/hook-asks; pushd /tmp; cd /var; pushd >/dev/null 2>&1; echo y > s1
+deny@@rm -f ~/.claude/todos/.?/h*/s1
+deny@@rm -f ~/.claude/todos/.[.]/h*/s1
 CASES
 
 # Accepted limits, no code (documented, not promised): a variable-built path, a relative glob

@@ -1944,7 +1944,7 @@ _selfmod_rb_norm() {
   if [[ "$_SM_SCAN" == *\\* && "$_SM_SCAN" =~ $_RBT ]]; then :
   elif [[ "$_SM_SCAN" == *[*?[]* && ( "$_SM_SCAN" =~ [/\\]\.[cC*?[] || "$_SM_SCAN" == *CLAUDE_CONFIG_DIR* ) ]]; then :
   else return 0; fi
-  local LC_ALL=C IFS ncm=0 nof=0 w f q i k n c cc trail pok inc g=0 nre="$_RBN"
+  local LC_ALL=C IFS ncm=0 nof=0 w f q i k n c cc trail d g=0 nre="$_RBN"
   local -a W P
   # unquoted expansions split on IFS (no here-string temp file per word); -f stops globbing
   [[ $- == *f* ]] && nof=1 || set -f
@@ -1970,14 +1970,19 @@ _selfmod_rb_norm() {
     IFS=$'/\\'
     # shellcheck disable=SC2206
     P=($q); IFS=
-    pok=0 n=0 inc=0
+    # d = depth below .claude (-1 = not inside it); the name check runs only at depth 0
+    d=-1 n=0
     for i in "${!P[@]}"; do
       c="${P[i]}"
-      # `..` inside .claude walks back up: the next component may be the dir name again
-      if [ "$c" = .. ] && [ "$inc" = 1 ] && [ "$pok" = 0 ]; then pok=1; continue; fi
-      # only the first real component after .claude may be the dir name (todos/*, projects/*/x are not)
-      if [ "$pok" = 1 ] && [ -n "$c" ] && [ "$c" != . ]; then
-        pok=0 inc=1
+      case "$c" in ''|.) continue ;; esac
+      # `..`, or a glob bash 3.2 expands to `..` (.? .[.]; `.*` stays .claude), walks back up
+      # shellcheck disable=SC2053 # $c is the glob on purpose
+      if [ "$d" -ge 0 ] && case "$c" in .*) [[ .. == $c && ! .claude == $c ]] ;; *) false ;; esac; then
+        if [ "$d" -gt 0 ]; then d=$((d - 1)); else d=-1; fi
+        continue
+      fi
+      # only a component directly under .claude may be the dir name (todos/*, projects/*/x are not)
+      if [ "$d" = 0 ]; then
         cc="${c%%[;&|()<>$'\n\t']*}"; trail="${c:${#cc}}"
         case "$cc" in *[*?[]*)
           for f in readback-covers hook-asks; do
@@ -1986,8 +1991,9 @@ _selfmod_rb_norm() {
           done ;;
         esac
       fi
+      [ "$d" -ge 0 ] && d=$((d + 1))
       # shellcheck disable=SC2053 # $c is the glob on purpose
-      case "$c" in *CLAUDE_CONFIG_DIR*) pok=1 ;; *[!*?]*) [[ .claude == $c ]] && pok=1 ;; esac
+      case "$c" in *CLAUDE_CONFIG_DIR*) d=0 ;; *[!*?]*) [[ .claude == $c ]] && d=0 ;; esac
     done
     [ "$n" = 1 ] && { IFS=/; W[k]="${P[*]}"; IFS=; g=1; }
   done
@@ -2030,7 +2036,7 @@ _selfmod_scan() {
 _SELFMOD_RB_CDS="^[[:space:](]*(cd|pushd|Set-Location)[[:space:]]+[^;&|]*$_SELFMOD_RB"
 _selfmod_rb_cd() {
   [[ "$_SM_SCAN" =~ (cd|pushd|Set-Location)[[:space:]] && "$_SM_SCAN" =~ $_SELFMOD_RB ]] || return 1
-  local IFS=$';&\n' st in=0 was=0 nof=0 bk='^[[:space:](]*(popd|(cd|Set-Location)([[:space:]]+-[-LPe@]*)*[[:space:]]+(-|~-/?))([[:space:]]|$)' bk2='^[[:space:](]*pushd([[:space:]]+[-+][0-9]+)?[[:space:]]*$'
+  local IFS=$';&\n' st in=0 was=0 nof=0 bk='^[[:space:](]*(popd|(cd|Set-Location)([[:space:]]+-[-LPe@]*)*[[:space:]]+(-|~-/?))([[:space:]]|$)' bk2='^[[:space:](]*pushd([[:space:]]+[-+][0-9]+)?([[:space:]]*([0-9]*>>?[[:space:]]*[^[:space:];&|]*|&>[^[:space:];&|]+))*[[:space:]]*$'
   local -a S
   [[ $- == *f* ]] && nof=1 || set -f
   # shellcheck disable=SC2206 # split on purpose (globbing is off)
