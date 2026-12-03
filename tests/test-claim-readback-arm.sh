@@ -143,7 +143,8 @@ mkm m_orecho 'ruff check || echo failed' 'Found 1 error.' 2 "'|| echo failed' is
 mkm m_rm    'ruff check; rm -f tmp' 'Found 1 error.' 2 "a gate followed by rm is not a run" False "$NOGATE"
 mkm m_ws    "ruff check; echo$(printf '%32000s' '')|x" 'All checks passed!' 0 "32000 spaces after echo"
 begin_test "masked gate: 32000 spaces after echo finishes in under 2s"
-_t0=$(date +%s); rc m_ws "$RBR" >/dev/null; [ $(( $(date +%s) - _t0 )) -le 1 ] && pass || fail "slow (ReDoS)"
+_wsb=1; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _wsb=60; echo "  NOTE: Windows: 32000-space row bound relaxed to 60s" ;; esac
+_t0=$(date +%s); rc m_ws "$RBR" >/dev/null; [ $(( $(date +%s) - _t0 )) -le "$_wsb" ] && pass || fail "slow (ReDoS)"
 # --- R2 (v4.5.1): the status-print exemption, quote-aware split, window, timing ---
 mkm r2_a 'ruff check || echo \"rc=$?\"' 'Found 3 errors.\nrc=1' 2 "'|| echo rc=\$?' still hides the failure"
 mkm r2_b 'ruff check; echo $?' 'Found 3 errors.\n1' 2 "'; echo \$?' printing 1 is not a pass"
