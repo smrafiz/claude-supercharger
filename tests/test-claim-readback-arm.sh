@@ -3,7 +3,7 @@
 # declared gate command counts as a test run, a bare "done" / "is fixed" is a claim, and
 # code edited this turn with no test or gate run after it blocks once. A project
 # without READBACK.md is unchanged.
-# Known mask limits (not detected): newline-separated mask, grouped `{ ...; }` forms, `$((1<<2))`, `$?` tied to the gate, a quoted ;&| after a `;` echo (r2_g), `_ZERO` over-block.
+# Known mask limits (not detected): newline-separated mask, grouped `{ ...; }` forms, `$((1<<2))`, `$?` tied to the gate, a quoted ;&| after a `;` echo (r2_g), `_ZERO` over-block, a pipeline mask (`| tail`), `exit $?` after a pipe.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
@@ -166,16 +166,42 @@ mkm r3_d 'ruff check || true  # lint is advisory' 'Found 3 errors.' 2 "'|| true 
 mkm r3_e 'ruff check || echo x >&2' 'Found 3 errors.' 2 "'|| echo x >&2' is still a mask"
 mkm r3_f 'ruff check || true 2>/dev/null' 'Found 3 errors.' 2 "'|| true 2>/dev/null' is still a mask"
 mkm r3_g 'ruff check  # all good; ok' 'All checks passed!' 0 "a ';' in a comment after an honest gate is not a mask"
+# --- R4 (v4.5.1): trailing operators, `|| true &&`, continuation, substitutions, redirect operators ---
+mkm r4_a 'ruff check || echo \"lint failed\";' 'Found 3 errors.' 2 "a trailing ';' does not hide '|| echo'"
+mkm r4_b 'ruff check || true;' 'Found 3 errors.' 2 "'|| true;' is a mask"
+mkm r4_c 'ruff check || exit 0;' 'Found 3 errors.' 2 "'|| exit 0;' is a mask"
+mkm r4_d 'ruff check || echo failed 1>&2;' 'Found 3 errors.' 2 "'|| echo failed 1>&2;' is a mask"
+mkm r4_e 'ruff check || true ; ' 'Found 3 errors.' 2 "'|| true ; ' (trailing space) is a mask"
+mkm r4_f 'ruff check || true && echo ok' 'Found 3 errors.' 2 "'|| true && echo ok' is a mask"
+mkm r4_g 'ruff check || \\\n  echo \"ruff failed\"' 'Found 3 errors.' 2 "backslash-newline after '||' is still a mask"
+mkm r4_h 'ruff check || echo failed $(git log -1 | head -1)' 'Found 3 errors.' 2 "a pipe inside \$(...) is not the last operator"
+mkm r4_i 'ruff check || echo `date | cut -c1`' 'Found 3 errors.' 2 "a pipe inside backticks is not the last operator"
+mkm r4_j 'ruff check || true >|/dev/null' 'Found 3 errors.' 2 "'>|' is a redirect, not an operator"
+mkm r4_k 'ruff check; echo done &>/dev/null' 'Found 3 errors.' 2 "'; echo done &>/dev/null' is a mask"
+mkm r4_l 'ruff check; echo $(date | cut -c1)' 'Found 3 errors.' 2 "'; echo \$(a | b)' is a mask"
+mkm r4_m 'ruff check && wait' 'All checks passed!' 0 "'&& wait' is not '& wait'"
+mkm r4_n 'ruff check 2>&1 | tee /dev/null; exit ${PIPESTATUS[0]}' 'All checks passed!' 0 "an honest 'exit \${PIPESTATUS[0]}' tail still counts as the gate"
+mkm r4_o 'ruff check && echo \"x || true\"' 'All checks passed!' 0 "'|| true' inside quotes is not a mask"
+mkm r4_p 'ruff check || true; ruff check' 'All checks passed!' 0 "a second gate after '|| true;' is the evidence"
 begin_test "R2: 660 KB 'ruff check;' x60000 finishes under the hook timeout"
 # Relative to a 1/10-size run under the same load: linear measured ~5x (startup-bound), the b4c132ea quadratic slice ~30x.
 _ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 mk r2_small 'ed("src/a.py") + asst(cmd="ruff check;"*6000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
 mk r2_big 'ed("src/a.py") + asst(cmd="ruff check;"*60000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
-_lim=3000; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
+_lim=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
 _t0=$(_ms); rc r2_small "$RBR" >/dev/null; _base=$(( $(_ms) - _t0 ))
-[ $(( _base * 12 )) -gt "$_lim" ] && _lim=$(( _base * 12 ))
+[ $(( _base * 12 )) -gt "$_lim" ] && _lim=$(( _base * 12 ))   # no fixed floor: a fast runner must not let a quadratic through
 _t0=$(_ms); _r=$(rc r2_big "$RBR"); _dt=$(( $(_ms) - _t0 ))
 [ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms, 1/10 size ${_base}ms)"
+
+begin_test "R4: 40 Bash calls of 100 KB (4 MB) cost about as much as the 1 MB work budget admits (10 of them)"
+mk r4_40x 'ed("src/a.py") + "".join(asst(cmd="ruff check;"*9000, tid="g%d" % i) + res("g%d" % i, "All checks passed!") for i in range(40)) + asst(text="Done.")'
+mk r4_10x 'ed("src/a.py") + "".join(asst(cmd="ruff check;"*9000, tid="g%d" % i) + res("g%d" % i, "All checks passed!") for i in range(10)) + asst(text="Done.")'
+_lim=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
+_t0=$(_ms); rc r4_10x "$RBR" >/dev/null; _one=$(( $(_ms) - _t0 ))     # 1 MB, all admitted; 4 MB should cost about the same, unbudgeted ~4x
+[ $(( _one * 2 + 300 )) -gt "$_lim" ] && _lim=$(( _one * 2 + 300 ))
+_t0=$(_ms); _r=$(rc r4_40x "$RBR"); _dt=$(( $(_ms) - _t0 ))
+[ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms, 1 MB run ${_one}ms)"
 
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"
