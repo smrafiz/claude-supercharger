@@ -1944,7 +1944,7 @@ _selfmod_rb_norm() {
   if [[ "$_SM_SCAN" == *\\* && "$_SM_SCAN" =~ $_RBT ]]; then :
   elif [[ "$_SM_SCAN" == *[*?[]* && ( "$_SM_SCAN" =~ [/\\]\.[cC*?[] || "$_SM_SCAN" == *CLAUDE_CONFIG_DIR* ) ]]; then :
   else return 0; fi
-  local LC_ALL=C IFS ncm=0 nof=0 w f q i k n c cc trail pok g=0 nre="$_RBN"
+  local LC_ALL=C IFS ncm=0 nof=0 w f q i k n c cc trail pok inc g=0 nre="$_RBN"
   local -a W P
   # unquoted expansions split on IFS (no here-string temp file per word); -f stops globbing
   [[ $- == *f* ]] && nof=1 || set -f
@@ -1970,12 +1970,14 @@ _selfmod_rb_norm() {
     IFS=$'/\\'
     # shellcheck disable=SC2206
     P=($q); IFS=
-    pok=0 n=0
+    pok=0 n=0 inc=0
     for i in "${!P[@]}"; do
       c="${P[i]}"
+      # `..` inside .claude walks back up: the next component may be the dir name again
+      if [ "$c" = .. ] && [ "$inc" = 1 ] && [ "$pok" = 0 ]; then pok=1; continue; fi
       # only the first real component after .claude may be the dir name (todos/*, projects/*/x are not)
       if [ "$pok" = 1 ] && [ -n "$c" ] && [ "$c" != . ]; then
-        pok=0
+        pok=0 inc=1
         cc="${c%%[;&|()<>$'\n\t']*}"; trail="${c:${#cc}}"
         case "$cc" in *[*?[]*)
           for f in readback-covers hook-asks; do
@@ -2028,18 +2030,18 @@ _selfmod_scan() {
 _SELFMOD_RB_CDS="^[[:space:](]*(cd|pushd|Set-Location)[[:space:]]+[^;&|]*$_SELFMOD_RB"
 _selfmod_rb_cd() {
   [[ "$_SM_SCAN" =~ (cd|pushd|Set-Location)[[:space:]] && "$_SM_SCAN" =~ $_SELFMOD_RB ]] || return 1
-  local IFS=$';&\n' st in=0 was=0 nof=0 bk='^[[:space:](]*(popd|(cd|Set-Location)[[:space:]]+(-|~-))([[:space:]]|$)'
+  local IFS=$';&\n' st in=0 was=0 nof=0 bk='^[[:space:](]*(popd|(cd|Set-Location)([[:space:]]+-[-LPe@]*)*[[:space:]]+(-|~-/?))([[:space:]]|$)' bk2='^[[:space:](]*pushd([[:space:]]+[-+][0-9]+)?[[:space:]]*$'
   local -a S
   [[ $- == *f* ]] && nof=1 || set -f
   # shellcheck disable=SC2206 # split on purpose (globbing is off)
   S=($_SM_SCAN)
   [ "$nof" = 1 ] || set +f
   local wv='(^|[[:space:];&|(])(rm|mv|cp|tee|truncate|touch|ln|install|dd|sed[[:space:]]+-i|perl|python3?|node|ruby|Remove-Item|Set-Content|Clear-Content|Out-File|'"$_RBV"')[[:space:]]'
-  local rel='>[>|]?[[:space:]]*[^[:space:]/~&>|]' cdo='^[[:space:](]*(cd|Set-Location)(([[:space:]]+-[LPe@]+)*[[:space:]]+(/|~/|~([[:space:]]|$)|"?\$\{?HOME\}?(/|"|[[:space:]]|$)|\.\.))'
+  local rel='>[>|]?[[:space:]]*[^[:space:]/~&>|]' cdo='^[[:space:](]*(cd|Set-Location)(([[:space:]]+-[-LPe@]+)*[[:space:]]+(/|~/|~([[:space:]]|$)|"?\$\{?HOME\}?(/|"|[[:space:]]|$)|\.\.))'
   for st in "${S[@]}"; do
     if [[ "$st" =~ $_SELFMOD_RB_CDS ]]; then in=1 was=1; continue; fi
     # `cd -` / `cd ~-` / popd can return to the dir an earlier cd left: once entered, re-enter
-    if [ "$was" = 1 ] && [[ "$st" =~ $bk ]]; then in=1; continue; fi
+    if [ "$was" = 1 ] && [[ "$st" =~ $bk || "$st" =~ $bk2 ]]; then in=1; continue; fi
     if [[ "$st" =~ $cdo ]]; then in=0; continue; fi
     [ "$in" = 1 ] && { [[ "$st" =~ $wv || "$st" =~ $rel ]] && return 0; }
   done

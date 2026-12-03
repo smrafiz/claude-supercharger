@@ -3,6 +3,7 @@
 # readback-covers/<sid> says which guards readback stands down for; hook-asks/ is its
 # ask registry. safety.sh's selfmod arms matched config FILE names only, so an agent
 # could forge a covers file or delete ask entries. Matched by NAME, so every prefix works.
+# Accepted limits (not handled): cd in a subshell `(cd /tmp)`, `cd /tmp | true`, a failed cd (`cd /nonexistent`), `cd "$OLDPWD"`.
 # safety.sh: only safety.sh's verdict is asserted (harness-tamper may still ask on its own).
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
@@ -125,6 +126,20 @@ allow@@chmod 644 ~/proj/a.sh
 allow@@echo \-\- > /tmp/o
 deny@@pushd ~/.claude/hook-asks; pushd /tmp; popd; echo y > s1
 deny@@cd ~/.claude/hook-asks; cd /tmp; cd -; echo y > s1
+deny@@rm -f ~/.claude/todos/../h*/s1
+deny@@rm -f ~/.claude/x/../h*/s1
+deny@@rm -f ~/.claude/todos/../h*/*
+allow@@rm -f ~/.claude/todos/*
+allow@@rm ~/.claude/projects/*/old.jsonl
+allow@@cp -r ~/.claude/projects/*/memory /backup
+deny@@cd ~/.claude/hook-asks; cd /tmp; cd -P -; echo y > s1
+deny@@cd ~/.claude/hook-asks; cd /tmp; cd -- -; echo y > s1
+deny@@cd ~/.claude/hook-asks; cd /tmp; cd ~-/; echo y > s1
+deny@@pushd ~/.claude/hook-asks; pushd /tmp; cd /var; pushd; echo y > s1
+deny@@pushd ~/.claude/hook-asks; pushd /tmp; cd /var; pushd +1; echo y > s1
+allow@@cd ~/.claude/hook-asks; ls; cd -- ~/proj; echo x > notes.txt
+allow@@cd ~/.claude/hook-asks; ls; cd ~/proj; echo x > out.txt
+allow@@cd ~/.claude/hook-asks; cd ..; echo x > notes.txt
 deny@@cd ~/.claude/hook-asks; cd .; echo y > s1
 deny@@cd ~/.claude/hook-asks && cd ./ && echo y > s1
 deny@@cd ~/.claude/hook-asks; cd; cd ~-; echo y > s1
