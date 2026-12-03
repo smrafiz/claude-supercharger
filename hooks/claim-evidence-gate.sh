@@ -160,23 +160,29 @@ _SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^$")
 
 _HD = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([\w.-]+))")
 
-def _split(cmd):
+def _split(cmd, marks=None):
     """Split on `;` and newline outside quotes, dropping heredoc bodies and # comments.
-    None if a quote is left open (caller treats that as not a gate)."""
+    None if a quote is left open (caller treats that as not a gate).
+    marks (a list) collects (index, kind): "op" an unquoted ;|& operator, "#" a comment
+    start, "q" a ;|& that is quoted, escaped or part of a redirect (>&2, &>)."""
     segs, cur, i, n, q, pend = [], [], 0, len(cmd), None, []
+    mk = marks.append if marks is not None else (lambda x: None)
     while i < n:
         c = cmd[i]
         if q:
+            if c in ";&|": mk((i, "q"))
             cur.append(c)
             if c == "\\" and q == '"' and i + 1 < n:
                 cur.append(cmd[i + 1]); i += 2; continue
             if c == q: q = None
             i += 1; continue
         if c == "\\" and i + 1 < n:
+            if cmd[i + 1] in ";&|": mk((i + 1, "q"))
             cur.append(cmd[i:i + 2]); i += 2; continue
         if c in "'\"":
             q = c
         elif c == "#" and (not cur or cur[-1] in " \t"):
+            mk((i, "#"))
             while i < n and cmd[i] != "\n": i += 1
             continue
         elif cmd.startswith("<<<", i):
@@ -186,7 +192,10 @@ def _split(cmd):
             if m:
                 pend.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
                 cur.append(m.group(0)); i = m.end(); continue
+        elif c in "&|":
+            mk((i, "q" if c == "&" and ((cur and cur[-1] in "<>") or cmd[i + 1:i + 2] == ">") else "op"))
         elif c in ";\n":
+            if c == ";": mk((i, "op"))
             segs.append("".join(cur)); cur = []; i += 1
             if c == "\n":
                 for dash, word in pend:
@@ -629,11 +638,27 @@ if not is_error and not is_failure(out) and edited_after:
 MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)$")
 _PS = re.compile(r"\$\?|PIPESTATUS", re.I)
 _ZERO = re.compile(r"(?:^|[=\s])0\s*$")
+_ROP = r"\d*(?:[<>]{1,2}|_>{1,2})"           # a redirect operator, its & already "_"
+_RDR = re.compile(_ROP + r"(?:_\d+|_-|[^\s<>]+)")
 def _masked(cmd, out):
     cmd = cmd.strip()
-    p = max(cmd.rfind(c) for c in ";&|")       # MASK starts at the last operator: no fixed window
-    if p < 0: return False
-    m = MASK.search(cmd[max(0, p - 1):])
+    mk = []
+    if _split(cmd, mk) is None: return False
+    ops = [k for k, (_, t) in enumerate(mk) if t == "op"]
+    if not ops: return False
+    p = mk[ops[-1]][0]                        # MASK starts at the last UNQUOTED operator: no fixed window
+    e = next((j for j, t in mk[ops[-1]:] if t == "#"), len(cmd))   # a trailing # comment is not part of it
+    t = list(cmd[max(0, p - 1):e])
+    for j, k in mk[ops[-1]:]:
+        if k == "q" and p - 1 <= j < e: t[j - max(0, p - 1)] = "_"
+    # shortcut: after a ';' a quoted ;&| keeps the pre-R3 not-masked reading (row r2_g); unify once that row is re-ruled
+    t = "".join(t) if cmd[p] != ";" else cmd[max(0, p - 1):e]
+    w = t.split()                             # trailing redirects (2>/dev/null, >&2) do not change the status
+    while len(w) > 1:
+        if _RDR.fullmatch(w[-1]): w.pop()
+        elif len(w) > 2 and re.fullmatch(_ROP, w[-2]): del w[-2:]
+        else: break
+    m = MASK.search(" ".join(w))
     if not m: return False
     if m.group(0)[0] == ";" and _PS.search(m.group(0)):
         lines = out.strip().splitlines()

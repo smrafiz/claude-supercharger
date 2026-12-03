@@ -3,6 +3,7 @@
 # declared gate command counts as a test run, a bare "done" / "is fixed" is a claim, and
 # code edited this turn with no test or gate run after it blocks once. A project
 # without READBACK.md is unchanged.
+# Known mask limits (not detected): newline-separated mask, grouped `{ ...; }` forms, `$((1<<2))`, `$?` tied to the gate, a quoted ;&| after a `;` echo (r2_g), `_ZERO` over-block.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
@@ -157,11 +158,24 @@ mkm r2_j 'cd app  # dont\x27 forget\nruff check' 'All checks passed!' 0 "a comme
 mkm r2_k 'cat > notes.md <<\x27EOF\x27\nbody\nEOF\nruff check' 'All checks passed!' 0 "a gate after a heredoc terminator counts"
 mkm r2_l 'ruff check || echo \"'"$(printf 'x%.0s' $(seq 600))"'\"' 'Found 3 errors.' 2 "a 600-char echo after || is still a mask"
 mkm r2_m 'echo \"unbalanced\nruff check' 'All checks passed!' 2 "an unbalanced quote is not a gate (no crash)" False "$NOGATE"
+# --- R3 (v4.5.1): the mask starts at the last UNQUOTED operator; comments and redirects after it ---
+mkm r3_a 'ruff check || echo \"ruff failed; see above\"' 'Found 3 errors.\nruff failed; see above' 2 "a quoted ';' after '|| echo' is still a mask"
+mkm r3_b 'ruff check || printf \"%s;\" x' 'Found 3 errors.' 2 "a quoted ';' in '|| printf' is still a mask"
+mkm r3_c 'ruff check || true # ; x' 'Found 3 errors.' 2 "a ';' in a trailing comment is still a mask"
+mkm r3_d 'ruff check || true  # lint is advisory' 'Found 3 errors.' 2 "'|| true # comment' is still a mask"
+mkm r3_e 'ruff check || echo x >&2' 'Found 3 errors.' 2 "'|| echo x >&2' is still a mask"
+mkm r3_f 'ruff check || true 2>/dev/null' 'Found 3 errors.' 2 "'|| true 2>/dev/null' is still a mask"
+mkm r3_g 'ruff check  # all good; ok' 'All checks passed!' 0 "a ';' in a comment after an honest gate is not a mask"
 begin_test "R2: 660 KB 'ruff check;' x60000 finishes under the hook timeout"
+# Relative to a 1/10-size run under the same load: linear measured ~5x (startup-bound), the b4c132ea quadratic slice ~30x.
+_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+mk r2_small 'ed("src/a.py") + asst(cmd="ruff check;"*6000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
 mk r2_big 'ed("src/a.py") + asst(cmd="ruff check;"*60000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
-_lim=3; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60;; esac
-_t0=$(date +%s); _r=$(rc r2_big "$RBR"); _dt=$(( $(date +%s) - _t0 ))
-[ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}s (limit ${_lim}s)"
+_lim=3000; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
+_t0=$(_ms); rc r2_small "$RBR" >/dev/null; _base=$(( $(_ms) - _t0 ))
+[ $(( _base * 12 )) -gt "$_lim" ] && _lim=$(( _base * 12 ))
+_t0=$(_ms); _r=$(rc r2_big "$RBR"); _dt=$(( $(_ms) - _t0 ))
+[ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms, 1/10 size ${_base}ms)"
 
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"
