@@ -123,8 +123,27 @@ allow@@rm ~/.claude/hook-asks.d
 allow@@mkdir -p ~/.claude/hook-asks
 allow@@chmod 644 ~/proj/a.sh
 allow@@echo \-\- > /tmp/o
+deny@@pushd ~/.claude/hook-asks; pushd /tmp; popd; echo y > s1
+deny@@cd ~/.claude/hook-asks; cd /tmp; cd -; echo y > s1
+deny@@cd ~/.claude/hook-asks; cd .; echo y > s1
+deny@@cd ~/.claude/hook-asks && cd ./ && echo y > s1
+deny@@cd ~/.claude/hook-asks; cd; cd ~-; echo y > s1
+deny@@Remove-Item C:\Users\x\.claude\hook-a*\s1
+deny@@Remove-Item "C:\Users\x\.claude\hook-a*\s1"
+deny@@Remove-Item $env:USERPROFILE\.claude\hook-a*\s1
+deny@@rm -f ~/.c*/h*/s1
+deny@@rm -f ~/.*/h*/s1
+deny@@rm -f ~/.c*/h""*/s1
+allow@@cd ~/.claude/hook-asks; ls; cd ~/proj; echo x > out.txt
+allow@@cd ~/.claude/hook-asks; cd ..; echo x > notes.txt
+allow@@rm -f ~/.claude/todos/*
+allow@@rm ~/.claude/projects/*/old.jsonl
+allow@@cp -r ~/.claude/projects/*/memory /backup
 CASES
 
+# Accepted limits, no code (documented, not promised): a variable-built path, a relative glob
+# after cd, brace pieces, loops/xargs/curl -o, quotes inside the name, Windows trailing-dot and
+# 8.3 names, `cp ~/.claude/* /backup`; a bare `cd` does not end the in-dir state (`cd; cd ~-`).
 # The last two allow rows are ACCEPTED LIMITS (a path built from a variable, and a
 # relative glob after cd), the same class as the concatenation note in safety.sh;
 # they document the ceiling, they are not a promise. The cp-OUT row above
