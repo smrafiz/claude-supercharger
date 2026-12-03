@@ -156,7 +156,7 @@ RB_NEG = re.compile(r"\bnot\s+(done|fixed|checked|run)\b", re.I)
 _WRAP = re.compile(r"(^|&& )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?\s+-m\s+)+")
 
 # A gate segment counts only if what follows it cannot replace its exit status.
-_SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^exit\s+(?:\$\?|\$\{PIPESTATUS\[\d+\]\})\s*$|^$")
+_SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^$")
 
 _HD = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([\w.-]+))")
 
@@ -166,7 +166,6 @@ def _split(cmd, marks=None):
     marks (a list) collects (index, kind): "op" an unquoted ;|& operator, "#" a comment
     start, "q" a ;|& that is quoted, escaped or part of a redirect (>&2, &>)."""
     segs, cur, i, n, q, pend = [], [], 0, len(cmd), None, []
-    dep, bt = 0, False                   # open $( ... ) depth, inside `...`: their ;|& are "c", not operators
     mk = marks.append if marks is not None else (lambda x: None)
     while i < n:
         c = cmd[i]
@@ -193,17 +192,10 @@ def _split(cmd, marks=None):
             if m:
                 pend.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
                 cur.append(m.group(0)); i = m.end(); continue
-        elif c == "`":
-            bt = not bt
-        elif c == "$" and cmd[i + 1:i + 2] == "(":
-            dep += 1; cur.append("$("); i += 2; continue
-        elif c == ")" and dep:
-            dep -= 1
         elif c in "&|":
-            mk((i, "c" if (dep or bt or (c == "|" and cur and cur[-1] == ">")) else
-                   "q" if c == "&" and ((cur and cur[-1] in "<>") or cmd[i + 1:i + 2] == ">") else "op"))
+            mk((i, "q" if c == "&" and ((cur and cur[-1] in "<>") or cmd[i + 1:i + 2] == ">") else "op"))
         elif c in ";\n":
-            if c == ";": mk((i, "c" if dep or bt else "op"))
+            if c == ";": mk((i, "op"))
             segs.append("".join(cur)); cur = []; i += 1
             if c == "\n":
                 for dash, word in pend:
@@ -473,24 +465,6 @@ def is_turn_start(entry):
                        for b in c)
     return False
 
-# Work budget (hook timeout 15 s): the parser is linear but slow in Python. Newest Bash calls
-# get their gate scan first; once ~1 MB of command text is spent, older ones are not evidence.
-_BUDGET_OK = set()
-if RB:
-    _left = 1000000
-    for ln in reversed(lines):
-        try:
-            e = json.loads(ln)
-        except Exception:
-            continue
-        if e.get("type") != "assistant":
-            continue
-        for b in blocks(e):
-            if b.get("type") == "tool_use" and b.get("name") == "Bash":
-                _n = len((b.get("input") or {}).get("command", "") or "")
-                if _n <= _left:
-                    _left -= _n; _BUDGET_OK.add(b.get("id"))
-
 for ln in lines:
     try:
         e = json.loads(ln)
@@ -504,7 +478,7 @@ for ln in lines:
                 scan_text(b.get("text") or "")
             elif b.get("type") == "tool_use" and b.get("name") == "Bash":
                 cmd = (b.get("input") or {}).get("command", "") or ""
-                if TEST_CMD.search(cmd) or (RB and b.get("id") in _BUDGET_OK and is_gate(cmd)):
+                if TEST_CMD.search(cmd) or (RB and is_gate(cmd)):
                     test_calls[b.get("id")] = cmd
                 elif EVIDENCE_CMD.search(cmd):
                     other_evidence = True
@@ -661,46 +635,30 @@ if not is_error and not is_failure(out) and edited_after:
 # scan). Runs after the failure-text arm above, so real failure text still wins.
 # `||` runs only when the gate FAILED, so `|| echo` / `|| printf` always hides it. A `;` form that
 # prints the status ($?, PIPESTATUS) is honest only when the output's last line shows a zero.
-MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|(?<!&)&\s*wait)$")
+MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)$")
 _PS = re.compile(r"\$\?|PIPESTATUS", re.I)
 _ZERO = re.compile(r"(?:^|[=\s])0\s*$")
 _ROP = r"\d*(?:[<>]{1,2}|_>{1,2})"           # a redirect operator, its & already "_"
 _RDR = re.compile(_ROP + r"(?:_\d+|_-|[^\s<>]+)")
-def _clean(t):                            # trailing redirects (2>/dev/null, >&2) do not change the status
-    w = t.split()
-    while len(w) > 1:
-        if _RDR.fullmatch(w[-1]): w.pop()
-        elif len(w) > 2 and re.fullmatch(_ROP, w[-2]): del w[-2:]
-        else: break
-    return " ".join(w)
 def _masked(cmd, out):
     cmd = cmd.strip()
     mk = []
     if _split(cmd, mk) is None: return False
-    cm = [j for j, t in mk if t == "#"]
-    def cut(a):                           # a trailing # comment is not part of the command
-        return next((j for j in cm if j >= a), len(cmd))
-    def view(a, e, raw):                  # cmd[a:e], quoted/substituted ;&| -> "_", continuation lines joined
-        t = list(cmd[a:e])
-        for j, k in mk:
-            if a <= j < e and (k == "c" or (k == "q" and (not raw or cmd[j] == "&"))): t[j - a] = "_"
-        return re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1 ", "".join(t))
-    ops = [j for j, t in mk if t == "op"]
-    # F2: `|| true` (always status 0) hides the gate even when `&&`/`;` of only harmless commands follows
-    for k in range(len(ops) - 1):
-        if ops[k + 1] == ops[k] + 1 and cmd[ops[k]] == "|":
-            nxt = [x for x in ops[k + 2:] if x < cut(ops[k])] 
-            pieces = [view(a + 1, b, False).strip() for a, b in zip([ops[k + 1]] + nxt, nxt + [cut(ops[k])])]
-            if MASK.search("|| " + _clean(pieces[0])) and all(_SAFE_TAIL.match(x.lstrip("&;|\n ")) for x in pieces[1:]):
-                return True
-    # F1: an operator with nothing after it (`;`, trailing space) is not the last one
-    while ops and not cmd[ops[-1] + 1:cut(ops[-1])].strip(" \t;"): ops.pop()
+    ops = [k for k, (_, t) in enumerate(mk) if t == "op"]
     if not ops: return False
-    p, e = ops[-1], cut(ops[-1])         # MASK starts at the last UNQUOTED operator: no fixed window
+    p = mk[ops[-1]][0]                        # MASK starts at the last UNQUOTED operator: no fixed window
+    e = next((j for j, t in mk[ops[-1]:] if t == "#"), len(cmd))   # a trailing # comment is not part of it
+    t = list(cmd[max(0, p - 1):e])
+    for j, k in mk[ops[-1]:]:
+        if k == "q" and p - 1 <= j < e: t[j - max(0, p - 1)] = "_"
     # shortcut: after a ';' a quoted ;&| keeps the pre-R3 not-masked reading (row r2_g); unify once that row is re-ruled
-    t = view(max(0, p - 1), e, cmd[p] == ";").rstrip(" \t;")
-    w = [_clean(t)]
-    m = MASK.search(w[0])
+    t = "".join(t) if cmd[p] != ";" else cmd[max(0, p - 1):e]
+    w = t.split()                             # trailing redirects (2>/dev/null, >&2) do not change the status
+    while len(w) > 1:
+        if _RDR.fullmatch(w[-1]): w.pop()
+        elif len(w) > 2 and re.fullmatch(_ROP, w[-2]): del w[-2:]
+        else: break
+    m = MASK.search(" ".join(w))
     if not m: return False
     if m.group(0)[0] == ";" and _PS.search(m.group(0)):
         lines = out.strip().splitlines()
