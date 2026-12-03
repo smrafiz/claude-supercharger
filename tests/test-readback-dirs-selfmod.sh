@@ -5,6 +5,7 @@
 # could forge a covers file or delete ask entries. Matched by NAME, so every prefix works.
 # Accepted limits (not handled): cd in a subshell `(cd /tmp)`, `cd /tmp | true`, a failed cd (`cd /nonexistent`), `cd "$OLDPWD"`.
 # Also accepted limits (not handled): `cd ->/dev/null`, `cd ~-/.`, dir-stack tildes `cd ~1` / `~+1` / `~-1`.
+# Also accepted limits (user accepted in writing 2026-12-03, not handled): a `.*` that bash 3.2 expands to `..` followed by a `..` (`~/.claude/projects/*/.*/../h*/s1`), a second literal `.claude` component (`~/.claude/.claude/../h*/s1`), `.\.` (POSIX `..` that the Windows `\` split reads as two `.`), `pushd` return spellings `pushd >|/dev/null` / `pushd </dev/null` / `pushd --`.
 # safety.sh: only safety.sh's verdict is asserted (harness-tamper may still ask on its own).
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
