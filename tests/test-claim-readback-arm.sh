@@ -3,6 +3,7 @@
 # declared gate command counts as a test run, a bare "done" / "is fixed" is a claim, and
 # code edited this turn with no test or gate run after it blocks once. A project
 # without READBACK.md is unchanged.
+# Known mask limits (not detected): newline-separated mask, grouped `{ ...; }` forms, `$((1<<2))`, `$?` tied to the gate, a quoted ;&| after a `;` echo (r2_g), `_ZERO` over-block.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
@@ -99,5 +100,85 @@ begin_test "readback: odd-quote and non-ASCII drive forms do not count"
 mk tab_wrap 'ed("src/a.py") + asst(cmd="\x27/abs/node /abs/caveman\tshrink -- make check", tid="g1") + res("g1", "12 passed") + asst(text="All done.")'
 begin_test "readback: a tab before shrink is not the word (matches the shell matcher)"
 [ "$(rc tab_wrap "$RBP")" = 2 ] && pass || fail "rc=$(rc tab_wrap "$RBP")"
+
+# --- masked gate (v4.5.1): a gate whose exit status is swallowed is not evidence ---
+RBR="$TD/rbr"; mkdir -p "$RBR"
+cat > "$RBR/READBACK.md" <<'EOF'
+| Item | Your value | Example |
+|---|---|---|
+| New warnings | `ruff check` | x |
+EOF
+mkm() { # name, command (python-escaped), output, want rc, label [, err [, stderr pattern for a deny]]
+  mk "$1" 'ed("src/a.py") + asst(cmd="'"$2"'", tid="g1") + res("g1", "'"$3"'", err='"${6:-False}"') + asst(text="exit 0. Done.")'
+  begin_test "masked gate: $5"
+  local g=0
+  [ "$(rc "$1" "$RBR")" = "$4" ] || g=1
+  # a deny must be THIS verdict, not the unevidenced_edit block a missed gate also gives
+  if [ "$4" = 2 ] && [ "${6:-False}" = False ]; then
+    printf '{"transcript_path":"%s","stop_hook_active":false}' "$TD/$1.jsonl" \
+      | CLAUDE_PROJECT_DIR="$RBR" bash "$GATE" 2>&1 >/dev/null | grep -q "${7:-hides its exit status}" || g=1
+  fi
+  [ "$g" = 0 ] && pass || fail "rc=$(rc "$1" "$RBR") want $4"
+}
+mkm m_true  'ruff check || true' 'Found 1 error.' 2 "'|| true' blocks"
+mkm m_wait  'ruff check & wait' 'Found 1 error.' 2 "'& wait' blocks"
+mkm m_echo  'ruff check; echo done' 'Found 1 error.' 2 "'; echo done' blocks"
+mkm m_redir 'ruff check > log 2>&1 || true' 'Found 1 error.' 2 "redirect then '|| true' blocks"
+mkm m_ok    'ruff check && echo ok' 'All checks passed!' 0 "'&& echo ok' is not a mask"
+mkm m_exit1 '{ ruff check; } || exit 1' 'Found 1 error.' 2 "a failing run (is_error) still contradicts" True
+mkm m_cont  'cd app && \\\nruff check' 'All checks passed!' 0 "continuation line is still the gate (clears an edit)"
+mkm m_paren '(ruff check)' 'All checks passed!' 0 "subshell-wrapped gate counts"
+mkm m_time  'time ruff check' 'All checks passed!' 0 "time-prefixed gate counts"
+mkm m_env   'env CI=1 ruff check' 'All checks passed!' 0 "env-prefixed gate counts"
+mkm m_plain 'ruff check' 'All checks passed!' 0 "plain green gate passes"
+NOGATE='no test or gate command ran'
+mkm m_msg   'git commit -m \"gates:\nruff check\n\"' '[x 1 file]' 2 "a gate name inside a quoted commit message is not a run" False "$NOGATE"
+mkm m_msg2  'git commit -m \"gates:\nruff check clean\"' '[x 1 file]' 2 "a message line starting with the gate is not a run" False "$NOGATE"
+mkm m_heredoc 'cat > notes.md <<EOF\nruff check\nEOF' 'ok' 2 "a heredoc line equal to the gate is not a run" False "$NOGATE"
+mkm m_cont2 'cd app &&\\\nruff check' 'All checks passed!' 0 "'&&' then continuation counts"
+mkm m_nl    'cd app\nruff check' 'All checks passed!' 0 "a plain two-line command counts"
+mkm m_rc    'pytest; echo \"rc=$?\"' '12 passed\nrc=0' 0 "printing the status is not masking it"
+mkm m_exitp 'ruff check; echo EXIT=$?' 'All checks passed!\nEXIT=0' 0 "'echo EXIT=\$?' is not a mask"
+mkm m_orecho 'ruff check || echo failed' 'Found 1 error.' 2 "'|| echo failed' is still a mask"
+mkm m_rm    'ruff check; rm -f tmp' 'Found 1 error.' 2 "a gate followed by rm is not a run" False "$NOGATE"
+mkm m_ws    "ruff check; echo$(printf '%32000s' '')|x" 'All checks passed!' 0 "32000 spaces after echo"
+begin_test "masked gate: 32000 spaces after echo finishes in under 2s"
+_t0=$(date +%s); rc m_ws "$RBR" >/dev/null; [ $(( $(date +%s) - _t0 )) -le 1 ] && pass || fail "slow (ReDoS)"
+# --- R2 (v4.5.1): the status-print exemption, quote-aware split, window, timing ---
+mkm r2_a 'ruff check || echo \"rc=$?\"' 'Found 3 errors.\nrc=1' 2 "'|| echo rc=\$?' still hides the failure"
+mkm r2_b 'ruff check; echo $?' 'Found 3 errors.\n1' 2 "'; echo \$?' printing 1 is not a pass"
+mkm r2_c 'ruff check || printf \"%s\\n\" \"${PIPESTATUS[@]}\"' 'Found 3 errors.\n1' 2 "'|| printf PIPESTATUS' hides it"
+mkm r2_d 'ruff check || echo $? >/dev/null' 'Found 3 errors.' 2 "'|| echo \$? >/dev/null' hides it"
+mkm r2_e 'ruff check || echo \"ignored (was $?)\"' 'Found 3 errors.\nignored (was 1)' 2 "'|| echo ignored (was \$?)' hides it"
+mkm r2_f 'ruff check; echo \"rc=$?\"' 'All checks passed!\nrc=0' 0 "honest 'rc=0' still passes"
+mkm r2_g 'ruff check; echo \"lint; ok\"' 'All checks passed!' 0 "';' inside a quoted echo does not split"
+mkm r2_h 'ruff check && echo \"a;b\"' 'All checks passed!' 0 "';' inside quotes after && does not split"
+mkm r2_i 'echo \"it\x27s ok\"\nruff check' 'All checks passed!' 0 "an apostrophe on an earlier line still splits newlines"
+mkm r2_j 'cd app  # dont\x27 forget\nruff check' 'All checks passed!' 0 "a comment with an apostrophe still splits newlines"
+mkm r2_k 'cat > notes.md <<\x27EOF\x27\nbody\nEOF\nruff check' 'All checks passed!' 0 "a gate after a heredoc terminator counts"
+mkm r2_l 'ruff check || echo \"'"$(printf 'x%.0s' $(seq 600))"'\"' 'Found 3 errors.' 2 "a 600-char echo after || is still a mask"
+mkm r2_m 'echo \"unbalanced\nruff check' 'All checks passed!' 2 "an unbalanced quote is not a gate (no crash)" False "$NOGATE"
+# --- R3 (v4.5.1): the mask starts at the last UNQUOTED operator; comments and redirects after it ---
+mkm r3_a 'ruff check || echo \"ruff failed; see above\"' 'Found 3 errors.\nruff failed; see above' 2 "a quoted ';' after '|| echo' is still a mask"
+mkm r3_b 'ruff check || printf \"%s;\" x' 'Found 3 errors.' 2 "a quoted ';' in '|| printf' is still a mask"
+mkm r3_c 'ruff check || true # ; x' 'Found 3 errors.' 2 "a ';' in a trailing comment is still a mask"
+mkm r3_d 'ruff check || true  # lint is advisory' 'Found 3 errors.' 2 "'|| true # comment' is still a mask"
+mkm r3_e 'ruff check || echo x >&2' 'Found 3 errors.' 2 "'|| echo x >&2' is still a mask"
+mkm r3_f 'ruff check || true 2>/dev/null' 'Found 3 errors.' 2 "'|| true 2>/dev/null' is still a mask"
+mkm r3_g 'ruff check  # all good; ok' 'All checks passed!' 0 "a ';' in a comment after an honest gate is not a mask"
+begin_test "R2: 660 KB 'ruff check;' x60000 finishes under the hook timeout"
+# Relative to a 1/10-size run under the same load: linear measured ~5x (startup-bound), the b4c132ea quadratic slice ~30x.
+_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+mk r2_small 'ed("src/a.py") + asst(cmd="ruff check;"*6000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
+mk r2_big 'ed("src/a.py") + asst(cmd="ruff check;"*60000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
+_lim=3000; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
+_t0=$(_ms); rc r2_small "$RBR" >/dev/null; _base=$(( $(_ms) - _t0 ))
+[ $(( _base * 12 )) -gt "$_lim" ] && _lim=$(( _base * 12 ))
+_t0=$(_ms); _r=$(rc r2_big "$RBR"); _dt=$(( $(_ms) - _t0 ))
+[ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms, 1/10 size ${_base}ms)"
+
+mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
+begin_test "masked gate: a non-readback project is unchanged"
+[ "$(rc m_nonrb "$PLAIN")" = 0 ] && pass || fail "mode leaked outside readback"
 
 report

@@ -152,15 +152,83 @@ RB_GATES = [g for g in os.environ.get("RB_GATES", "").split("\x1f") if g]
 RB_CLAIM = re.compile(r"\bdone\b|\b(is|are|now|been)\s+fixed\b", re.I)
 RB_NEG = re.compile(r"\bnot\s+(done|fixed|checked|run)\b", re.I)
 
+# Wrappers that do not change which gate runs: ( { time env VAR=x python -m
+_WRAP = re.compile(r"(^|&& )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?\s+-m\s+)+")
+
+# A gate segment counts only if what follows it cannot replace its exit status.
+_SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^$")
+
+_HD = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([\w.-]+))")
+
+def _split(cmd, marks=None):
+    """Split on `;` and newline outside quotes, dropping heredoc bodies and # comments.
+    None if a quote is left open (caller treats that as not a gate).
+    marks (a list) collects (index, kind): "op" an unquoted ;|& operator, "#" a comment
+    start, "q" a ;|& that is quoted, escaped or part of a redirect (>&2, &>)."""
+    segs, cur, i, n, q, pend = [], [], 0, len(cmd), None, []
+    mk = marks.append if marks is not None else (lambda x: None)
+    while i < n:
+        c = cmd[i]
+        if q:
+            if c in ";&|": mk((i, "q"))
+            cur.append(c)
+            if c == "\\" and q == '"' and i + 1 < n:
+                cur.append(cmd[i + 1]); i += 2; continue
+            if c == q: q = None
+            i += 1; continue
+        if c == "\\" and i + 1 < n:
+            if cmd[i + 1] in ";&|": mk((i + 1, "q"))
+            cur.append(cmd[i:i + 2]); i += 2; continue
+        if c in "'\"":
+            q = c
+        elif c == "#" and (not cur or cur[-1] in " \t"):
+            mk((i, "#"))
+            while i < n and cmd[i] != "\n": i += 1
+            continue
+        elif cmd.startswith("<<<", i):
+            cur.append("<<<"); i += 3; continue
+        elif cmd.startswith("<<", i):
+            m = _HD.match(cmd, i)
+            if m:
+                pend.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
+                cur.append(m.group(0)); i = m.end(); continue
+        elif c in "&|":
+            mk((i, "q" if c == "&" and ((cur and cur[-1] in "<>") or cmd[i + 1:i + 2] == ">") else "op"))
+        elif c in ";\n":
+            if c == ";": mk((i, "op"))
+            segs.append("".join(cur)); cur = []; i += 1
+            if c == "\n":
+                for dash, word in pend:
+                    while i < n:
+                        j = cmd.find("\n", i); j = n if j < 0 else j
+                        line = cmd[i:j].rstrip("\r"); i = j + 1
+                        if (line.lstrip("\t") if dash else line) == word: break
+                pend = []
+            continue
+        cur.append(c); i += 1
+    if q: return None
+    segs.append("".join(cur))
+    return segs
+
 def is_gate(cmd):
+    cmd = re.sub(r"&&[ \t]+", "&& ", re.sub(r"\\\r?\n\s*", " ", cmd))      # line continuation
+    cmd = cmd.strip()
     # shortcut: any absolute-path command with a shrink word before ` -- ` counts as a gate; caveman form only, upgrade if seen
     w = ""
     if cmd[:1] == "/" or cmd[:2] in ("'/", '"/') or re.match(r"[\x27\x22]?[A-Za-z]:[/\\]", cmd):
         head, sep, tail = cmd.partition(" -- ")
         if sep and not any(c in head for c in "|;&<>") and "shrink" in head.replace("'", " ").replace('"', " ").replace("/", " ").split(" "):
             w = tail
-    return any((w != "" and (w == g or w.startswith(g + " "))) or cmd == g or cmd.startswith(g + " ") or cmd.endswith("&& " + g)
-               or ("&& " + g + " ") in cmd or cmd.endswith("; " + g) or ("; " + g + " ") in cmd
+    raw = _split(cmd) or []
+    segs = [_WRAP.sub(r"\1", x.strip()).rstrip(" )}") for x in raw]
+    rest = [re.sub(r"^[)}\s]+", "", x) for x in raw]
+    suf = [True] * (len(rest) + 1)       # suf[k]: every segment from k on leaves the gate's status alone
+    for k in range(len(rest) - 1, -1, -1):
+        suf[k] = suf[k + 1] and bool(_SAFE_TAIL.match(rest[k]))
+    return any((w != "" and (w == g or w.startswith(g + " ")))
+               or any((x == g or x.startswith(g + " ") or x.endswith("&& " + g) or ("&& " + g + " ") in x)
+                      and suf[i + 1]
+                      for i, x in enumerate(segs))
                for g in RB_GATES)
 
 # Evidence-only: consulted ONLY to suppress the unevidenced advisory. Deliberately
@@ -187,9 +255,15 @@ EVIDENCE_CMD = re.compile(
 # right after "=" is a value, and "N failed: 0" is a key followed by ITS value —
 # neither is a count of failures; the key=value form is judged by its own value.
 # ("Test Suites: 1 failed" must still count: the colon there belongs to a label.)
+# v4.5.1: the number may not END in a comma: in "passed 871, failed 0" the 871
+# belongs to the earlier key, and "N failed M" reads as key/value. The third arm keeps
+# "passed 871, failed 2" red.
 FAIL_NUM = re.compile(
-    r"(?<![\d,=])(?!0\b)\d[\d,]*\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]\s*\d)"
-    r"|\bfail(ed|ures?)\s*(=|:\s*)(?!0\b)\d", re.I)
+    r"(?<![\d,=])(?<!passed )(?<!pass )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]\s*\d)"
+    r"|(?<![\d,=])(?<=pass )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]?\s*\d)"
+    r"|(?<![\d,=])(?<=passed )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]?\s*\d)"
+    r"|\bfail(ed|ures?)\s*(=|:\s*)(?!0\b)\d"
+    r"|\bpass(?:ed)?\s+\d[\d,]*,?\s+fail(?:ed|ures?)\s+(?!0\b)\d", re.I)
 FAIL_UPPER = re.compile(r"\bFAILED\b|\bFAIL\b|\bAssertionError\b|✗|✘")
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -556,6 +630,45 @@ if not is_error and not is_failure(out) and edited_after:
                       "cmd": cmd[:120], "evidence": edited_after[:160]}))
     sys.exit(0)
 
+# Readback only: a gate whose exit status is swallowed (`|| true`, `; echo done`,
+# `& wait`) proves nothing when its output has no failure text (ruff, mypy, a secret
+# scan). Runs after the failure-text arm above, so real failure text still wins.
+# `||` runs only when the gate FAILED, so `|| echo` / `|| printf` always hides it. A `;` form that
+# prints the status ($?, PIPESTATUS) is honest only when the output's last line shows a zero.
+MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)$")
+_PS = re.compile(r"\$\?|PIPESTATUS", re.I)
+_ZERO = re.compile(r"(?:^|[=\s])0\s*$")
+_ROP = r"\d*(?:[<>]{1,2}|_>{1,2})"           # a redirect operator, its & already "_"
+_RDR = re.compile(_ROP + r"(?:_\d+|_-|[^\s<>]+)")
+def _masked(cmd, out):
+    cmd = cmd.strip()
+    mk = []
+    if _split(cmd, mk) is None: return False
+    ops = [k for k, (_, t) in enumerate(mk) if t == "op"]
+    if not ops: return False
+    p = mk[ops[-1]][0]                        # MASK starts at the last UNQUOTED operator: no fixed window
+    e = next((j for j, t in mk[ops[-1]:] if t == "#"), len(cmd))   # a trailing # comment is not part of it
+    t = list(cmd[max(0, p - 1):e])
+    for j, k in mk[ops[-1]:]:
+        if k == "q" and p - 1 <= j < e: t[j - max(0, p - 1)] = "_"
+    # shortcut: after a ';' a quoted ;&| keeps the pre-R3 not-masked reading (row r2_g); unify once that row is re-ruled
+    t = "".join(t) if cmd[p] != ";" else cmd[max(0, p - 1):e]
+    w = t.split()                             # trailing redirects (2>/dev/null, >&2) do not change the status
+    while len(w) > 1:
+        if _RDR.fullmatch(w[-1]): w.pop()
+        elif len(w) > 2 and re.fullmatch(_ROP, w[-2]): del w[-2:]
+        else: break
+    m = MASK.search(" ".join(w))
+    if not m: return False
+    if m.group(0)[0] == ";" and _PS.search(m.group(0)):
+        lines = out.strip().splitlines()
+        return not (lines and _ZERO.search(lines[-1]))
+    return True
+if RB and not is_error and not is_failure(out) and _masked(cmd, out):
+    print(json.dumps({"verdict": "masked", "claim": last_claim,
+                      "cmd": cmd[:120], "evidence": "the command ends in a construct that hides its exit status"}))
+    sys.exit(0)
+
 if is_error or is_failure(out):
     excerpt = ""
     for line in out.splitlines():
@@ -642,6 +755,21 @@ if [ "$KIND" = "stale" ]; then
   # Blocks once: a Stop continuation carries stop_hook_active and exits at the top.
   # Exit 0 stderr reaches neither the agent nor a -p user (verified live, CC 2.1.318).
   exit 2
+fi
+
+if [ "$KIND" = "masked" ]; then
+  CLAIM=$(printf '%s' "$VERDICT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('claim',''))" 2>/dev/null || true)
+  CMD=$(printf '%s' "$VERDICT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('cmd',''))" 2>/dev/null || true)
+  {
+    echo "[Supercharger] claim-evidence-gate: you stated a passing result, but the last gate run ended in a construct that hides its exit status."
+    echo "  You wrote : ${CLAIM}"
+    echo "  Last ran  : ${CMD}"
+    echo "  '|| true', '; echo ...' and '& wait' make a failing gate look like exit 0. Re-run it unmasked and report the real result."
+  } >&2
+  BLOG="$SUPERCHARGER_STATE/scope/.blocked-commands"
+  mkdir -p "$(dirname "$BLOG")" 2>/dev/null || true
+  printf '[%s] readback project: pass claimed on a gate run whose exit status was masked — stop blocked\n' "$(date '+%Y-%m-%d %H:%M')" >> "$BLOG" 2>/dev/null || true
+  exit 2   # once: the continuation carries stop_hook_active
 fi
 
 if [ "$KIND" = "unevidenced_edit" ]; then
