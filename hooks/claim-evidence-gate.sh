@@ -158,11 +158,51 @@ _WRAP = re.compile(r"(^|&& )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?
 # A gate segment counts only if what follows it cannot replace its exit status.
 _SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^$")
 
+_HD = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([\w.-]+))")
+
+def _split(cmd):
+    """Split on `;` and newline outside quotes, dropping heredoc bodies and # comments.
+    None if a quote is left open (caller treats that as not a gate)."""
+    segs, cur, i, n, q, pend = [], [], 0, len(cmd), None, []
+    while i < n:
+        c = cmd[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and q == '"' and i + 1 < n:
+                cur.append(cmd[i + 1]); i += 2; continue
+            if c == q: q = None
+            i += 1; continue
+        if c == "\\" and i + 1 < n:
+            cur.append(cmd[i:i + 2]); i += 2; continue
+        if c in "'\"":
+            q = c
+        elif c == "#" and (not cur or cur[-1] in " \t"):
+            while i < n and cmd[i] != "\n": i += 1
+            continue
+        elif cmd.startswith("<<<", i):
+            cur.append("<<<"); i += 3; continue
+        elif cmd.startswith("<<", i):
+            m = _HD.match(cmd, i)
+            if m:
+                pend.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
+                cur.append(m.group(0)); i = m.end(); continue
+        elif c in ";\n":
+            segs.append("".join(cur)); cur = []; i += 1
+            if c == "\n":
+                for dash, word in pend:
+                    while i < n:
+                        j = cmd.find("\n", i); j = n if j < 0 else j
+                        line = cmd[i:j].rstrip("\r"); i = j + 1
+                        if (line.lstrip("\t") if dash else line) == word: break
+                pend = []
+            continue
+        cur.append(c); i += 1
+    if q: return None
+    segs.append("".join(cur))
+    return segs
+
 def is_gate(cmd):
     cmd = re.sub(r"&&[ \t]+", "&& ", re.sub(r"\\\r?\n\s*", " ", cmd))      # line continuation
-    # A newline separates commands like `;` -- but not inside a quoted message or a heredoc.
-    if "<<" not in cmd and not any(l.count('"') % 2 or l.count("'") % 2 for l in cmd.split("\n")):
-        cmd = re.sub(r"\r?\n\s*", "; ", cmd)
     cmd = cmd.strip()
     # shortcut: any absolute-path command with a shrink word before ` -- ` counts as a gate; caveman form only, upgrade if seen
     w = ""
@@ -170,11 +210,15 @@ def is_gate(cmd):
         head, sep, tail = cmd.partition(" -- ")
         if sep and not any(c in head for c in "|;&<>") and "shrink" in head.replace("'", " ").replace('"', " ").replace("/", " ").split(" "):
             w = tail
-    segs = [_WRAP.sub(r"\1", x.strip()).rstrip(" )}") for x in cmd.split(";")]
-    rest = [re.sub(r"^[)}\s]+", "", x) for x in cmd.split(";")]
+    raw = _split(cmd) or []
+    segs = [_WRAP.sub(r"\1", x.strip()).rstrip(" )}") for x in raw]
+    rest = [re.sub(r"^[)}\s]+", "", x) for x in raw]
+    suf = [True] * (len(rest) + 1)       # suf[k]: every segment from k on leaves the gate's status alone
+    for k in range(len(rest) - 1, -1, -1):
+        suf[k] = suf[k + 1] and bool(_SAFE_TAIL.match(rest[k]))
     return any((w != "" and (w == g or w.startswith(g + " ")))
                or any((x == g or x.startswith(g + " ") or x.endswith("&& " + g) or ("&& " + g + " ") in x)
-                      and all(_SAFE_TAIL.match(y) for y in rest[i + 1:])
+                      and suf[i + 1]
                       for i, x in enumerate(segs))
                for g in RB_GATES)
 
@@ -206,7 +250,9 @@ EVIDENCE_CMD = re.compile(
 # belongs to the earlier key, and "N failed M" reads as key/value. The third arm keeps
 # "passed 871, failed 2" red.
 FAIL_NUM = re.compile(
-    r"(?<![\d,=])(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]?\s*\d)"
+    r"(?<![\d,=])(?<!passed )(?<!pass )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]\s*\d)"
+    r"|(?<![\d,=])(?<=pass )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]?\s*\d)"
+    r"|(?<![\d,=])(?<=passed )(?!0\b)\d(?:[\d,]*\d)?\s+(tests?\s+)?fail(ed|ures?)\b(?!\s*[=:]?\s*\d)"
     r"|\bfail(ed|ures?)\s*(=|:\s*)(?!0\b)\d"
     r"|\bpass(?:ed)?\s+\d[\d,]*,?\s+fail(?:ed|ures?)\s+(?!0\b)\d", re.I)
 FAIL_UPPER = re.compile(r"\bFAILED\b|\bFAIL\b|\bAssertionError\b|✗|✘")
@@ -578,9 +624,22 @@ if not is_error and not is_failure(out) and edited_after:
 # Readback only: a gate whose exit status is swallowed (`|| true`, `; echo done`,
 # `& wait`) proves nothing when its output has no failure text (ruff, mypy, a secret
 # scan). Runs after the failure-text arm above, so real failure text still wins.
-_ST = r"(?![^;&|]*(?:\$\?|PIPESTATUS|pipestatus))"   # a printed status is not a hidden one
-MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b" + _ST + r"[^;&|]*|printf\b" + _ST + r"[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b" + _ST + r"[^;&|]*|printf\b" + _ST + r"[^;&|]*)|&\s*wait)$")
-if RB and not is_error and not is_failure(out) and MASK.search(cmd.strip()[-512:]):
+# `||` runs only when the gate FAILED, so `|| echo` / `|| printf` always hides it. A `;` form that
+# prints the status ($?, PIPESTATUS) is honest only when the output's last line shows a zero.
+MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)$")
+_PS = re.compile(r"\$\?|PIPESTATUS", re.I)
+_ZERO = re.compile(r"(?:^|[=\s])0\s*$")
+def _masked(cmd, out):
+    cmd = cmd.strip()
+    p = max(cmd.rfind(c) for c in ";&|")       # MASK starts at the last operator: no fixed window
+    if p < 0: return False
+    m = MASK.search(cmd[max(0, p - 1):])
+    if not m: return False
+    if m.group(0)[0] == ";" and _PS.search(m.group(0)):
+        lines = out.strip().splitlines()
+        return not (lines and _ZERO.search(lines[-1]))
+    return True
+if RB and not is_error and not is_failure(out) and _masked(cmd, out):
     print(json.dumps({"verdict": "masked", "claim": last_claim,
                       "cmd": cmd[:120], "evidence": "the command ends in a construct that hides its exit status"}))
     sys.exit(0)

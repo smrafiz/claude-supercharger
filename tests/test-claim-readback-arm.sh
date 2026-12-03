@@ -143,6 +143,26 @@ mkm m_rm    'ruff check; rm -f tmp' 'Found 1 error.' 2 "a gate followed by rm is
 mkm m_ws    "ruff check; echo$(printf '%32000s' '')|x" 'All checks passed!' 0 "32000 spaces after echo"
 begin_test "masked gate: 32000 spaces after echo finishes in under 2s"
 _t0=$(date +%s); rc m_ws "$RBR" >/dev/null; [ $(( $(date +%s) - _t0 )) -le 1 ] && pass || fail "slow (ReDoS)"
+# --- R2 (v4.5.1): the status-print exemption, quote-aware split, window, timing ---
+mkm r2_a 'ruff check || echo \"rc=$?\"' 'Found 3 errors.\nrc=1' 2 "'|| echo rc=\$?' still hides the failure"
+mkm r2_b 'ruff check; echo $?' 'Found 3 errors.\n1' 2 "'; echo \$?' printing 1 is not a pass"
+mkm r2_c 'ruff check || printf \"%s\\n\" \"${PIPESTATUS[@]}\"' 'Found 3 errors.\n1' 2 "'|| printf PIPESTATUS' hides it"
+mkm r2_d 'ruff check || echo $? >/dev/null' 'Found 3 errors.' 2 "'|| echo \$? >/dev/null' hides it"
+mkm r2_e 'ruff check || echo \"ignored (was $?)\"' 'Found 3 errors.\nignored (was 1)' 2 "'|| echo ignored (was \$?)' hides it"
+mkm r2_f 'ruff check; echo \"rc=$?\"' 'All checks passed!\nrc=0' 0 "honest 'rc=0' still passes"
+mkm r2_g 'ruff check; echo \"lint; ok\"' 'All checks passed!' 0 "';' inside a quoted echo does not split"
+mkm r2_h 'ruff check && echo \"a;b\"' 'All checks passed!' 0 "';' inside quotes after && does not split"
+mkm r2_i 'echo \"it\x27s ok\"\nruff check' 'All checks passed!' 0 "an apostrophe on an earlier line still splits newlines"
+mkm r2_j 'cd app  # dont\x27 forget\nruff check' 'All checks passed!' 0 "a comment with an apostrophe still splits newlines"
+mkm r2_k 'cat > notes.md <<\x27EOF\x27\nbody\nEOF\nruff check' 'All checks passed!' 0 "a gate after a heredoc terminator counts"
+mkm r2_l 'ruff check || echo \"'"$(printf 'x%.0s' $(seq 600))"'\"' 'Found 3 errors.' 2 "a 600-char echo after || is still a mask"
+mkm r2_m 'echo \"unbalanced\nruff check' 'All checks passed!' 2 "an unbalanced quote is not a gate (no crash)" False "$NOGATE"
+begin_test "R2: 660 KB 'ruff check;' x60000 finishes under the hook timeout"
+mk r2_big 'ed("src/a.py") + asst(cmd="ruff check;"*60000, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
+_lim=3; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60;; esac
+_t0=$(date +%s); _r=$(rc r2_big "$RBR"); _dt=$(( $(date +%s) - _t0 ))
+[ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}s (limit ${_lim}s)"
+
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"
 [ "$(rc m_nonrb "$PLAIN")" = 0 ] && pass || fail "mode leaked outside readback"

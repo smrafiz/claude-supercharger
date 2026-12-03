@@ -139,6 +139,16 @@ fc kf_nc_lead_red '5 passed 2 failed' 2
 fc kf_nc_word_red 'tests passed 2 failed' 2
 fc kf_nc_failures_red 'passed 2 failures' 2
 fc kf_errors_note 'passed 10, failed 0, errors 2' 0
+fc s1_a '3 failed 12 passed' 2
+fc s1_b 'Tests: 3 failed  12 passed' 2
+fc s1_c '2 failed 1 passed in 0.3s' 2
+fc s1_d '3 failed 2 errors' 2
+fc s1_e '5 failed 0 skipped' 2
+fc s1_f 'Ran 10 tests: 2 failed 8 passed' 2
+fc s1_g '0 failed' 0
+fc s1_h 'failed: 0' 0
+fc s1_i '871 passed, 0 failed' 0
+fc s1_j '1 failed, 2 passed' 2
 
 mk recovered 'asst(cmd="bash tests/run.sh", tid="t1") + res("t1", "Total: 3040 passed, 3 failed") + asst(cmd="bash tests/run.sh", tid="t2") + res("t2", "Total: 3043 passed, 0 failed") + asst(text="Fixed. Suite is green.")'
 begin_test "a failing run followed by a passing re-run does NOT block"
