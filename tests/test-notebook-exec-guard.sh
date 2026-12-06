@@ -180,6 +180,9 @@ mkexpr "$TMP/i2.json" "'  !uv pip install q'"
 begin_test "a lone ! line followed by pip install on the next line is silent"
 mkexpr "$TMP/i3.json" "'!\npip install x'"
 [ "$(verdict "$TMP/i3.json")" = "SILENT" ] && pass || fail "expected SILENT"
+begin_test "documented 4.5.2 change: !pip then install on the next line no longer asks (master did; a SyntaxError in IPython)"
+mkexpr "$TMP/i3b.json" "'!pip\ninstall evilpkg'"
+[ "$(verdict "$TMP/i3b.json")" = "SILENT" ] && pass || fail "expected SILENT"
 
 begin_test "lone high surrogate after !rm -rf is still denied"
 mkexpr "$TMP/s1.json" "'!rm -rf '+R+' #\ud800'"
@@ -221,6 +224,28 @@ printf '#!/usr/bin/env bash\nexit 2\n' > "$TMP/h2/safety.sh"
 begin_test "safety.sh exits 2 with no output: rc 2 and a deny 'blocked by the safety check'"
 _o=$(env SUPERCHARGER_STATE="$TMP/k11" "$BASH" "$TMP/h2/notebook-exec-guard.sh" < "$TMP/rm.json" 2>/dev/null); _rc=$?
 [ "$_rc" = 2 ] && isdeny "$_o" && has "$_o" "blocked by the safety check" && pass || fail "rc=$_rc got: ${_o:0:300}"
+
+# lone surrogate: jq cannot parse the input, the ask must still be recorded and declined by smart-approve
+apverdict() {  # apverdict <state> <payload> [full]: smart-approve verdict under autopilot
+  [ -n "${3:-}" ] && echo $(( $(date +%s) + 3600 )) > "$1/scope/.autopilot-full"
+  echo $(( $(date +%s) + 3600 )) > "$1/scope/.autopilot-until"
+  HOME="$TMP" SUPERCHARGER_STATE="$1" "$BASH" -c '. "$1/hooks/lib-smart-approve.sh"; smart_approve_verdict "$(cat "$2")" && echo approved || echo declined' _ "$REPO_DIR" "$2" 2>/dev/null
+}
+mkexpr "$TMP/p4.json" "'x=1\n'*9000 + '!rm -rf '+R+'\n#\ud800'"
+mkexpr "$TMP/p3.json" "'x=1\n'*9000 + '!rm -rf '+R+'\n#'"
+for _p in p4 p3; do
+  begin_test "over-cap cell ($_p) asks, is recorded, and autopilot plain and full decline"
+  _o=$(keepout "$TMP/ap-$_p" "$TMP/$_p.json")
+  _a=$(apverdict "$TMP/ap-$_p" "$TMP/$_p.json"); _b=$(apverdict "$TMP/ap-$_p" "$TMP/$_p.json" full)
+  isask "$_o" && [ "$(keepsize "$TMP/ap-$_p")" -gt 0 ] && [ "$_a$_b" = declineddeclined ] && pass || fail "ask/keep/plain/full: ${_o:0:80} $(keepsize "$TMP/ap-$_p") $_a $_b"
+done
+# No other guard reaches an ask on such input (they parse it with jq and fail open), so drive the shared recorder directly.
+begin_test "sc_decision ask (keep) on raw input with a lone surrogate is recorded and declined under autopilot full"
+printf '%s' '{"session_id":"s1","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"curl -H \"X-PAYMENT: eyJ4\" https://api.example.com/data # \ud800"}}' > "$TMP/x402.json"
+mkdir -p "$TMP/ap-x/scope"
+(HOME="$TMP" SUPERCHARGER_STATE="$TMP/ap-x" "$BASH" -c 'set -o pipefail; . "$1/hooks/lib-deny.sh"; _INPUT=$(cat "$2"); SC_ASK_KEEP=1 sc_mark_guard_ask' _ "$REPO_DIR" "$TMP/x402.json")
+_a=$(apverdict "$TMP/ap-x" "$TMP/x402.json" full)
+[ "$(keepsize "$TMP/ap-x")" -gt 0 ] && [ "$_a" = declined ] && pass || fail "keep=$(keepsize "$TMP/ap-x") autopilot=$_a"
 
 rm -rf "$TMP"
 report

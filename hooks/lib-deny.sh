@@ -46,7 +46,9 @@ _sc_json_escape() {
 # Record this exact call; smart-approve declines a recorded call before autopilot runs.
 # Key: session, tool and tool input, so the same call asked again is declined again.
 sc_guard_ask_key() {  # $1 = hook input JSON; prints a checksum or nothing
-  printf '%s' "$1" | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' 2>/dev/null | cksum | cut -d' ' -f1
+  local j; j=$(printf '%s' "$1" | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' 2>/dev/null) || j=""
+  # jq rejects a lone surrogate escape: key the raw bytes instead ("r" prefix cannot collide with a jq key), so the ask is still recorded.
+  if [ -n "$j" ]; then printf '%s\n' "$j" | cksum | cut -d' ' -f1; else printf 'r%s' "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; fi
 }
 sc_mark_guard_ask() {
   [ -n "${_INPUT:-}" ] || return 0
