@@ -486,6 +486,7 @@ for ln in lines:
 # capped at 700 KB total, newest first. The first call that does not fit ends the walk
 # (never skipped past): an older call may not stand in as evidence once a newer one is unjudged.
 _OK = set()
+_trunc = False   # the walk ended at a call that did not fit: older Bash calls were not judged
 if RB:
     _left = 700000
     for _e in reversed(ents):
@@ -496,6 +497,7 @@ if RB:
                 _c = (_b.get("input") or {}).get("command", "") or ""
                 _left -= len(_c)
                 if _left < 0:
+                    _trunc = True
                     break
                 _OK.add(_b.get("id"))
         else:
@@ -616,14 +618,15 @@ if not last_claim:
     sys.exit(0)
 
 if last_result is None:
-    if other_evidence or agent_evidence:
+    if (other_evidence or agent_evidence) and not (RB and _trunc):
         sys.exit(0)
     # Readback projects: code edited this turn and no test or gate run after it is a
     # block-once, not an advisory (the continuation carries stop_hook_active).
     _edited = edited_after and any(w[0] and os.path.splitext(w[0])[1].lower() not in PROSE_EXT
                                    for w in writes)
-    print(json.dumps({"verdict": "unevidenced_edit" if RB and _edited else "unevidenced",
-                      "claim": last_claim}))
+    # A truncated scan with no run in it fails closed: the skipped calls may hold a red gate.
+    print(json.dumps({"verdict": "unevidenced_edit" if RB and (_edited or _trunc) else "unevidenced",
+                      "claim": last_claim, "budget": bool(RB and _trunc and not _edited)}))
     sys.exit(0)
 
 cmd, is_error, out = last_result
@@ -693,12 +696,18 @@ def _pass(cmd, mk):
     pieces, st, sp = [], 0, ""                # pieces: (separator before it, text)
     run = None                                # [start, end] of the current operator run
     bs = []
+    lr, cf = None, 0                          # lr: last operator run, cf: where the blanks after it start
     for j, k in mk:
         if k == "op":
             if run and j == run[1]: run[1] = j + 1
             else:
                 run = [j, j + 1]; bs.append(run)
+            lr, cf = run, j + 1
         elif k in ("nl", "#"):
+            # a newline (blank lines, CR) right after `||`/`&&` continues the and-or list
+            if k == "nl" and lr and cmd[lr[0]:lr[1]] in ("||", "&&") and not cmd[cf:j].strip():
+                cf = j + 1; run = None; continue
+            lr = None
             bs.append([j, j + 1, k]); run = None
     for b in bs:
         pieces.append((sp, cmd[st:b[0]]))
@@ -862,8 +871,13 @@ fi
 
 if [ "$KIND" = "unevidenced_edit" ]; then
   CLAIM=$(printf '%s' "$VERDICT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('claim',''))" 2>/dev/null || true)
+  BUD=$(printf '%s' "$VERDICT" | python3 -c "import sys,json; print(json.load(sys.stdin).get('budget',False))" 2>/dev/null || true)
   {
-    echo "[Supercharger] claim-evidence-gate: you claimed this work is done or passing, but code was edited this turn and no test or gate command ran after it."
+    if [ "$BUD" = "True" ]; then
+      echo "[Supercharger] claim-evidence-gate: you claimed this work is done or passing, but the newest Bash calls exceeded the scan budget and no test or gate command ran in the part that was scanned."
+    else
+      echo "[Supercharger] claim-evidence-gate: you claimed this work is done or passing, but code was edited this turn and no test or gate command ran after it."
+    fi
     echo "  You wrote : ${CLAIM}"
     echo "  Run the project's gate (READBACK.md) and report the real result, or say plainly that it was not run."
   } >&2

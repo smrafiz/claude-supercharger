@@ -238,6 +238,23 @@ mk b4 'ed("src/a.py") + asst(cmd="ruff check # "+"a"*200000, tid="g1") + res("g1
 begin_test "budget B4: a newest 600 KB failing gate run is counted and contradicts"
 [ "$(rc b4 "$RBR")" = 2 ] && _ebody b4 | grep -q "reported failures" && pass || fail "rc=$(rc b4 "$RBR")"
 
+# R2 fix 1: a truncated scan with no gate run in it fails closed (no edit in the transcript)
+_bud() { # name, size of the call that does not fit/fits; red gate first, then a big heredoc
+  mk "$1" 'asst(cmd="ruff check", tid="g1") + res("g1", "Found 1 error.", err=True) + asst(cmd="cat > data.txt <<\x27EOF\x27\n"+"a"*'"$2"'+"\nEOF", tid="g2") + res("g2", "") + asst(text="All tests pass.")'
+}
+_bud bud710 710000
+begin_test "budget B5: red gate hidden past a 710 KB call, claim, no edit -> blocks (budget exceeded)"
+[ "$(rc bud710 "$RBR")" = 2 ] && _ebody bud710 | grep -q "exceeded the scan budget" && _ebody bud710 | grep -q "$NOGATE" && pass || fail "rc=$(rc bud710 "$RBR")"
+_bud bud600 600000
+begin_test "budget B6: control, the same at 600 KB -> contradicted"
+[ "$(rc bud600 "$RBR")" = 2 ] && _ebody bud600 | grep -q "reported failures" && pass || fail "rc=$(rc bud600 "$RBR")"
+mk bud_ok 'asst(cmd="cat > data.txt <<\x27EOF\x27\n"+"a"*710000+"\nEOF", tid="g2") + res("g2", "") + asst(cmd="ruff check", tid="g1") + res("g1", "All checks passed!") + asst(text="All tests pass.")'
+mk bud_ag 'asst(cmd="ruff check", tid="g1") + res("g1", "Found 1 error.", err=True) + json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a1", "name": "Agent", "input": {"prompt": "x"}}]}}) + "\n" + res("a1", "ok") + asst(cmd="cat > data.txt <<\\x27EOF\\x27\\n"+"a"*710000+"\\nEOF", tid="g2") + res("g2", "") + asst(text="All tests pass.")'
+begin_test "budget B8: red gate past the break, an Agent call in the window, claim, no edit -> blocks"
+[ "$(rc bud_ag "$RBR")" = 2 ] && _ebody bud_ag | grep -q "exceeded the scan budget" && pass || fail "rc=$(rc bud_ag "$RBR")"
+begin_test "budget B7: truncated but a newer passing gate run in the window -> not blocked"
+[ "$(rc bud_ok "$RBR")" = 0 ] && pass || fail "rc=$(rc bud_ok "$RBR")"
+
 # --- 4.5.2: perf. Relative to a 1/10-size run under the same load (limit max(3000 ms, 12x)); Windows 60 s ---
 _perf() { # label, python command template with @ for the repeat count, big N, want rc ("" = bound only)
   begin_test "perf: $1"
@@ -272,6 +289,11 @@ mkm h_e 'ruff check; cd x || true; cd y' 'All checks passed!' 0 "h_e: 'gate; cd 
 mkm h_f 'ruff check || true; cd y || true; cd z' 'Found 1 error.' 2 "h_f: the gate's own '|| true' still masks when a later list also has one"
 mkm h_g 'ruff check && cd a || true; cd b' 'Found 1 error.' 2 "h_g: 'gate && a || true; b' masks (same and-or list)"
 mkm h_h 'ruff check & cd x || true; cd y' 'All checks passed!' 0 "h_h: '&' ends the list, so 'x || true' does not mask the gate"
+
+# R2 fix 2: a newline (CR, blank lines) right after '||' / '&&' continues the and-or list
+mkm n1a  'ruff check ||\ntrue && echo ok' "$M1" 2 "n1a: '||' LF then 'true && echo ok' masks"
+mkm n1b  'ruff check ||\r\ntrue && echo ok' "$M1" 2 "n1b: '||' CRLF then 'true && echo ok' masks"
+mkm n1c  'ruff check ||\n\ntrue && :' "$M1" 2 "n1c: '||' blank line then 'true && :' masks"
 
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"
