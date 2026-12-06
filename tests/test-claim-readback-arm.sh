@@ -4,6 +4,7 @@
 # code edited this turn with no test or gate run after it blocks once. A project
 # without READBACK.md is unchanged.
 # Known mask limits (not detected): newline-separated mask, grouped `{ ...; }` forms, `$((1<<2))`, `$?` tied to the gate, a quoted ;&| after a `;` echo (r2_g), `_ZERO` over-block.
+# 4.5.2 known gaps (not fixed): a gate word inside a later `echo "pytest ..."` counts as a later gate run; `cd x || true; [ -f f ] && exit 1` (_RESTORE keys on `exit [1-9]`); `ruff check; cd x` counted honest; an unbalanced quote or unclosed `$(` is not masked.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
@@ -114,7 +115,7 @@ mkm() { # name, command (python-escaped), output, want rc, label [, err [, stder
   local g=0
   [ "$(rc "$1" "$RBR")" = "$4" ] || g=1
   # a deny must be THIS verdict, not the unevidenced_edit block a missed gate also gives
-  if [ "$4" = 2 ] && [ "${6:-False}" = False ]; then
+  if [ "$4" = 2 ] && { [ "${6:-False}" = False ] || [ -n "${7:-}" ]; }; then
     printf '{"transcript_path":"%s","stop_hook_active":false}' "$TD/$1.jsonl" \
       | CLAUDE_PROJECT_DIR="$RBR" bash "$GATE" 2>&1 >/dev/null | grep -q "${7:-hides its exit status}" || g=1
   fi
@@ -177,6 +178,91 @@ _t0=$(_ms); rc r2_small "$RBR" >/dev/null; _base=$(( $(_ms) - _t0 ))
 [ $(( _base * 12 )) -gt "$_lim" ] && _lim=$(( _base * 12 ))
 _t0=$(_ms); _r=$(rc r2_big "$RBR"); _dt=$(( $(_ms) - _t0 ))
 [ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms, 1/10 size ${_base}ms)"
+
+# --- 4.5.2: trailing ';', '|| true && x', continuations, $()/backticks, 'exit $?', later gate runs ---
+M1='Found 1 error.'; H1='All checks passed!'
+mkm g1a  'ruff check || true;' "$M1" 2 "g1a: trailing ';' after '|| true' still masks"
+mkm g1b  'pytest || true;' "$M1" 2 "g1b: pytest '|| true;' masks"
+mkm g1c  'ruff check; echo done;' "$M1" 2 "g1c: '; echo done;' masks"
+mkm g1d  'ruff check;' "$H1" 0 "g1d: a lone trailing ';' is honest"
+mkm g1d2 'ruff check ;  ' "$H1" 0 "g1d: a spaced trailing ';' is honest"
+mkm g2a  'ruff check || true && echo ok' "$M1" 2 "g2a: '|| true && echo ok' masks"
+mkm g2b  'ruff check || true && :' "$M1" 2 "g2b: '|| true && :' masks"
+mkm g2c  'ruff check || true && ls' "$M1" 2 "g2c: '|| true && ls' masks"
+mkm g2d  'cd app && ruff check || true && echo ok' "$M1" 2 "g2d: 'cd && gate || true && echo' masks"
+mkm g2e  'ruff check || echo \"ruff check failed\" && :' "$M1" 2 "g2e: '|| echo \"gate name\" && :' masks"
+mkm g2f  '(ruff check || true)' "$M1" 2 "g2f: '(gate || true)' masks"
+mkm g3a  'ruff check ||\\\n true' "$M1" 2 "g3a: '||' continuation then true masks"
+mkm g3b  'pytest ||\\\r\n true' "$M1" 2 "g3b: '||' CRLF continuation then true masks"
+mkm g3c  'ruff check \\\n|| true' "$M1" 2 "g3c: continuation before '|| true' masks"
+mkm g3d  'ruff check && \\\n echo ok' "$H1" 0 "g3d: '&&' continuation echo is not a mask"
+mkm g4a  'ruff check; echo $(date; true)' "$M1" 2 "g4a: ';' inside \$() does not hide the outer '; echo'"
+mkm g4b  'ruff check && echo $(git x || echo y)' "$H1" 0 "g4b: '||' inside \$() is not the gate's mask"
+mkm g4c  'ruff check && echo `git x || true`' "$H1" 0 "g4c: '||' inside backticks is not the gate's mask"
+mkm g4d  'ruff check || echo $(date; hostname)' "$M1" 2 "g4d: '|| echo \$(a; b)' masks"
+mkm g4e  'x=$(ruff check || true); echo \"$x\"' "$M1" 2 "g4e: a gate inside \$() is not a run" False "$NOGATE"
+mkm g5a  'ruff check; exit $?' "$H1" 0 "g5a: 'gate; exit \$?' is honest"
+mkm g5a2 'ruff check; exit \"$?\"' "$H1" 0 "g5a: 'gate; exit \"\$?\"' is honest"
+mkm g5b  'ruff check; exit $?' "$M1" 2 "g5b: 'gate; exit \$?' failing still contradicts" True "reported failures"
+mkm g5c  'ruff check; echo hi; exit $?' "$M1" 2 "g5c: 'gate; echo; exit \$?' is not a run" False "$NOGATE"
+mkm g5c2 'ruff check; true; exit $?' "$M1" 2 "g5c: 'gate; true; exit \$?' is not a run" False "$NOGATE"
+mkm g5d  'pytest; echo hi; exit $?' "$M1" 2 "g5d: 'pytest; echo hi; exit \$?' masks"
+mkm g5e  'ruff check || true; exit $?' "$M1" 2 "g5e: '|| true; exit \$?' masks"
+mkm g5f  'pytest; exit $?' "$H1" 0 "g5f: 'pytest; exit \$?' is honest"
+mkm g7a  'false || true && ruff check' "$H1" 0 "g7a: a mask BEFORE the gate is not a mask"
+mkm g7a2 'mkdir -p x || true && ruff check' "$H1" 0 "g7a: 'mkdir || true && gate' is honest"
+mkm g7b  'ruff check || true; ruff check' "$H1" 0 "g7b: a later gate run replaces the masked one (;)"
+mkm g7b2 'ruff check || true\nruff check' "$H1" 0 "g7b: a later gate run replaces the masked one (newline)"
+mkm g7b3 'ruff check || true && ruff check' "$H1" 0 "g7b: a later gate run replaces the masked one (&&)"
+mkm g7c  'ruff check || exit 1' "$H1" 0 "g7c: '|| exit 1' is honest"
+mkm g7c2 'ruff check || ruff check --fix' "$H1" 0 "g7c: '|| gate --fix' is honest"
+mkm g7d  'ruff check || echo failed && exit 1' "$M1" 2 "g7d: failing run still contradicts" True "reported failures"
+mkm r1   'ruff check | tail -5' "$H1" 0 "r1: a pipe is not a mask"
+mkm r2p  'ruff check 2>&1 | tee log || true' "$M1" 2 "r2: pipe then '|| true' masks"
+mkm r3p  'ruff check || true # && echo' "$M1" 2 "r3: '|| true # && echo' masks"
+
+# --- 4.5.2: command budget (700 KB total, newest first; the first call that does not fit ends the walk) ---
+_ebody() { # name, spec: deny stderr of a transcript in the readback project
+  printf '{"transcript_path":"%s","stop_hook_active":false}' "$TD/$1.jsonl" | { CLAUDE_PROJECT_DIR="$RBR" bash "$GATE" >/dev/null; } 2>&1
+}
+mk b1 'ed("src/a.py") + asst(cmd="ruff check", tid="g1") + res("g1", "All checks passed!") + asst(cmd="# "+"a"*750000, tid="g2") + res("g2", "ok") + asst(text="exit 0. Done.")'
+begin_test "budget B1: an older gate run does not stand in once a newer 750 KB call is unjudged"
+[ "$(rc b1 "$RBR")" = 2 ] && _ebody b1 | grep -q "$NOGATE" && pass || fail "rc=$(rc b1 "$RBR")"
+mk b2 'ed("src/a.py") + asst(cmd="# "+"a"*750000, tid="g2") + res("g2", "ok") + asst(cmd="ruff check", tid="g1") + res("g1", "All checks passed!") + asst(text="exit 0. Done.")'
+begin_test "budget B2: a newer gate run counts although an older 750 KB call is out of budget"
+[ "$(rc b2 "$RBR")" = 0 ] && pass || fail "rc=$(rc b2 "$RBR")"
+mk b3 'ed("src/a.py") + asst(cmd="ruff check", tid="g1") + res("g1", "All checks passed!") + asst(cmd="ruff check # "+"a"*750000, tid="g2") + res("g2", "Found 1 error.", err=True) + asst(text="exit 0. Done.")'
+begin_test "budget B3: a newest 750 KB gate run is not counted, and neither is the older pass"
+[ "$(rc b3 "$RBR")" = 2 ] && _ebody b3 | grep -q "$NOGATE" && pass || fail "rc=$(rc b3 "$RBR")"
+mk b4 'ed("src/a.py") + asst(cmd="ruff check # "+"a"*200000, tid="g1") + res("g1", "All checks passed!") + asst(cmd="ruff check # "+"a"*600000, tid="g2") + res("g2", "Found 1 error.", err=True) + asst(text="exit 0. Done.")'
+begin_test "budget B4: a newest 600 KB failing gate run is counted and contradicts"
+[ "$(rc b4 "$RBR")" = 2 ] && _ebody b4 | grep -q "reported failures" && pass || fail "rc=$(rc b4 "$RBR")"
+
+# --- 4.5.2: perf. Relative to a 1/10-size run under the same load (limit max(3000 ms, 12x)); Windows 60 s ---
+_perf() { # label, python command template with @ for the repeat count, big N, want rc ("" = bound only)
+  begin_test "perf: $1"
+  local sm=$(( $3 / 10 )) tmpl="$2" lim=3000 base t0 dt r
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) lim=60000;; esac
+  mk pf_s "ed(\"src/a.py\") + asst(cmd=${tmpl//@/$sm}, tid=\"g1\") + res(\"g1\", \"Found 1 error.\") + asst(text=\"exit 0. Done.\")"
+  mk pf_b "ed(\"src/a.py\") + asst(cmd=${tmpl//@/$3}, tid=\"g1\") + res(\"g1\", \"Found 1 error.\") + asst(text=\"exit 0. Done.\")"
+  t0=$(_ms); rc pf_s "$RBR" >/dev/null; base=$(( $(_ms) - t0 ))
+  [ $(( base * 12 )) -gt "$lim" ] && lim=$(( base * 12 ))
+  t0=$(_ms); r=$(rc pf_b "$RBR"); dt=$(( $(_ms) - t0 ))
+  [ "$dt" -le "$lim" ] && { [ -z "$4" ] || [ "$r" = "$4" ]; } && pass || fail "rc=$r want ${4:-any} took ${dt}ms (limit ${lim}ms, 1/10 size ${base}ms)"
+}
+_perf "'|| true' then ' ; true' x28000 masks" '"ruff check || true"+" ; true"*@' 28000 2
+_perf "'|| true' then ' ; true' x94000 masks" '"ruff check || true"+" ; true"*@' 94000 2
+_perf "'|| true && ' then 'x && ' x130000 masks" '"ruff check || true && "+"x && "*@+"x"' 130000 2
+_perf "'x || true; ' x60000 then the gate is honest" '"x || true; "*@+"ruff check"' 60000 0
+_perf "'\$(' x330000 is bounded" '"ruff check "+"$("*@' 330000 ""
+_perf "backtick x660000 after '|| true' masks" '"ruff check || true "+"`"*@' 660000 2
+_perf "'||' continuation x45000 masks" '"ruff check ||\\\n"*@+" true"' 45000 2
+_perf "'; exit \$?' x70000 is bounded" '"ruff check"+"; exit $?"*@' 70000 ""
+begin_test "perf: 800 '|| x' pieces after the gate finish under 2s and stay honest"
+mk pf_800 'ed("src/a.py") + asst(cmd="ruff check"+" || x"*800, tid="g1") + res("g1", "All checks passed!") + asst(text="Done.")'
+_lim=2000; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
+_t0=$(_ms); _r=$(rc pf_800 "$RBR"); _dt=$(( $(_ms) - _t0 ))
+[ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms)"
 
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"

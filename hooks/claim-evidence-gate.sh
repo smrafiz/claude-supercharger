@@ -158,6 +158,8 @@ _WRAP = re.compile(r"(^|&& )\s*(?:[({]\s*|time\s+|env\s+(?:\w+=\S*\s+)*|python3?
 # A gate segment counts only if what follows it cannot replace its exit status.
 _SAFE_TAIL = re.compile(r"^(?:echo|printf|true|:|cd|\|\|\s*exit)\b|^$")
 
+_EXITQ = re.compile(r'exit\s+(?:\$\?|"\$\?")\s*$')
+
 _HD = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([\w.-]+))")
 
 def _split(cmd, marks=None):
@@ -166,6 +168,7 @@ def _split(cmd, marks=None):
     marks (a list) collects (index, kind): "op" an unquoted ;|& operator, "#" a comment
     start, "q" a ;|& that is quoted, escaped or part of a redirect (>&2, &>)."""
     segs, cur, i, n, q, pend = [], [], 0, len(cmd), None, []
+    dep, bt = 0, False      # $( nesting depth, inside backticks: a ; there is "c" (command substitution), not a split
     mk = marks.append if marks is not None else (lambda x: None)
     while i < n:
         c = cmd[i]
@@ -176,6 +179,7 @@ def _split(cmd, marks=None):
                 cur.append(cmd[i + 1]); i += 2; continue
             if c == q: q = None
             i += 1; continue
+        if c not in "\\'\"#<`$)&|;\n": cur.append(c); i += 1; continue
         if c == "\\" and i + 1 < n:
             if cmd[i + 1] in ";&|": mk((i + 1, "q"))
             cur.append(cmd[i:i + 2]); i += 2; continue
@@ -192,10 +196,16 @@ def _split(cmd, marks=None):
             if m:
                 pend.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
                 cur.append(m.group(0)); i = m.end(); continue
+        elif c == "`": bt = not bt
+        elif c == "$" and cmd.startswith("$(", i):
+            dep += 1; cur.append("$("); i += 2; continue
+        elif c == ")" and dep: dep -= 1
+        elif c == ";" and (dep or bt):
+            mk((i, "c")); cur.append(c); i += 1; continue
         elif c in "&|":
-            mk((i, "q" if c == "&" and ((cur and cur[-1] in "<>") or cmd[i + 1:i + 2] == ">") else "op"))
+            mk((i, "c" if dep or bt else "q" if c == "&" and ((cur and cur[-1] in "<>") or cmd[i + 1:i + 2] == ">") else "op"))
         elif c in ";\n":
-            if c == ";": mk((i, "op"))
+            mk((i, "op" if c == ";" else "c" if dep or bt else "nl"))
             segs.append("".join(cur)); cur = []; i += 1
             if c == "\n":
                 for dash, word in pend:
@@ -227,7 +237,7 @@ def is_gate(cmd):
         suf[k] = suf[k + 1] and bool(_SAFE_TAIL.match(rest[k]))
     return any((w != "" and (w == g or w.startswith(g + " ")))
                or any((x == g or x.startswith(g + " ") or x.endswith("&& " + g) or ("&& " + g + " ") in x)
-                      and suf[i + 1]
+                      and (suf[i + 1] or (i + 1 < len(rest) and _EXITQ.match(rest[i + 1].strip()) and suf[i + 2]))
                       for i, x in enumerate(segs))
                for g in RB_GATES)
 
@@ -465,11 +475,34 @@ def is_turn_start(entry):
                        for b in c)
     return False
 
+ents = []
 for ln in lines:
     try:
-        e = json.loads(ln)
+        ents.append(json.loads(ln))
     except Exception:
-        continue
+        pass
+
+# Readback: the masked-gate judge walks every Bash command, so the commands judged are
+# capped at 700 KB total, newest first. The first call that does not fit ends the walk
+# (never skipped past): an older call may not stand in as evidence once a newer one is unjudged.
+_OK = set()
+if RB:
+    _left = 700000
+    for _e in reversed(ents):
+        if _e.get("type") != "assistant":
+            continue
+        for _b in reversed(blocks(_e)):
+            if _b.get("type") == "tool_use" and _b.get("name") == "Bash":
+                _c = (_b.get("input") or {}).get("command", "") or ""
+                _left -= len(_c)
+                if _left < 0:
+                    break
+                _OK.add(_b.get("id"))
+        else:
+            continue
+        break
+
+for e in ents:
     t = e.get("type")
     if t == "assistant":
         for b in blocks(e):
@@ -477,8 +510,14 @@ for ln in lines:
                 turn_text += " " + (b.get("text") or "")
                 scan_text(b.get("text") or "")
             elif b.get("type") == "tool_use" and b.get("name") == "Bash":
+                if RB and b.get("id") not in _OK:
+                    continue
                 cmd = (b.get("input") or {}).get("command", "") or ""
-                if TEST_CMD.search(cmd) or (RB and is_gate(cmd)):
+                try:
+                    _g = bool(RB and is_gate(cmd))
+                except Exception:
+                    _g = False       # a gate check that crashes is not a gate
+                if TEST_CMD.search(cmd) or _g:
                     test_calls[b.get("id")] = cmd
                 elif EVIDENCE_CMD.search(cmd):
                     other_evidence = True
@@ -635,36 +674,83 @@ if not is_error and not is_failure(out) and edited_after:
 # scan). Runs after the failure-text arm above, so real failure text still wins.
 # `||` runs only when the gate FAILED, so `|| echo` / `|| printf` always hides it. A `;` form that
 # prints the status ($?, PIPESTATUS) is honest only when the output's last line shows a zero.
+# MASK judges the tail after the LAST operator; _pass judges the rest (`|| true && echo`, `; exit $?`,
+# a mask followed by a later gate run) in one right-to-left walk over the split pieces.
+# Known gaps (not detected): a gate word inside a later `echo "pytest ..."` counts as a later gate
+# run; `cd x || true; [ -f f ] && exit 1` (_RESTORE keys on `exit [1-9]`); `ruff check; cd x` counted
+# honest; `{ ...; }` grouping and `$((1<<2))`; an unbalanced quote or unclosed `$(` is not masked.
 MASK = re.compile(r"(?:\|\|\s*(?:true|:|echo\b[^;&|]*|printf\b[^;&|]*|exit\s+0)|;\s*(?:true|:|exit\s+0|echo\b[^;&|]*|printf\b[^;&|]*)|&\s*wait)$")
 _PS = re.compile(r"\$\?|PIPESTATUS", re.I)
 _ZERO = re.compile(r"(?:^|[=\s])0\s*$")
 _ROP = r"\d*(?:[<>]{1,2}|_>{1,2})"           # a redirect operator, its & already "_"
 _RDR = re.compile(_ROP + r"(?:_\d+|_-|[^\s<>]+)")
+_MB = re.compile(r"(?:true|:|echo|printf|exit\s+0)(?![\w.-])")
+_RESTORE = re.compile(r"(?:exit|return)\s+[1-9]|false(?![\w-])")
+def _glike(x): return any(g in x for g in RB_GATES) or TEST_CMD.search(x)
+def _pass(cmd, mk):
+    """Judge what MASK cannot see: one split at the operator runs, one right-to-left walk, first hit wins."""
+    if "||" not in cmd and "$?" not in cmd: return False
+    pieces, st, sp = [], 0, ""                # pieces: (separator before it, text)
+    run = None                                # [start, end] of the current operator run
+    bs = []
+    for j, k in mk:
+        if k == "op":
+            if run and j == run[1]: run[1] = j + 1
+            else:
+                run = [j, j + 1]; bs.append(run)
+        elif k in ("nl", "#"):
+            bs.append([j, j + 1, k]); run = None
+    for b in bs:
+        pieces.append((sp, cmd[st:b[0]]))
+        sp = b[2] if len(b) > 2 else cmd[b[0]:b[1]]
+        if sp == "nl": sp = "\n"
+        st = b[1]
+    pieces.append((sp, cmd[st:]))
+    ok, need = True, False
+    for sep, x in reversed(pieces):
+        if sep == "#": continue
+        x = x.replace("\\\r\n", " ").replace("\\\n", " ").strip()
+        if not x: continue
+        if need: return not _glike(x)
+        if sep in (";", "\n") and _EXITQ.match(x) and ok: need = True; continue
+        if sep == "||" and ok and _MB.match(x): return True
+        if _glike(x): return False
+        if _RESTORE.match(x): ok = False
+    return need
 def _masked(cmd, out):
     cmd = cmd.strip()
     mk = []
     if _split(cmd, mk) is None: return False
     ops = [k for k, (_, t) in enumerate(mk) if t == "op"]
-    if not ops: return False
+    if not ops: return _pass(cmd, mk)
     p = mk[ops[-1]][0]                        # MASK starts at the last UNQUOTED operator: no fixed window
     e = next((j for j, t in mk[ops[-1]:] if t == "#"), len(cmd))   # a trailing # comment is not part of it
+    if cmd[p] == ";" and not cmd[p + 1:e].strip():   # a trailing `;` hides nothing: judge the operator before it
+        ops.pop(); e = p
+        if not ops: return _pass(cmd, mk)
+        p = mk[ops[-1]][0]
     t = list(cmd[max(0, p - 1):e])
     for j, k in mk[ops[-1]:]:
-        if k == "q" and p - 1 <= j < e: t[j - max(0, p - 1)] = "_"
-    # shortcut: after a ';' a quoted ;&| keeps the pre-R3 not-masked reading (row r2_g); unify once that row is re-ruled
-    t = "".join(t) if cmd[p] != ";" else cmd[max(0, p - 1):e]
+        # shortcut: after a ';' a quoted ;&| keeps the pre-R3 not-masked reading (row r2_g); unify once that row is re-ruled
+        if (k == "c" or (k == "q" and cmd[p] != ";")) and p - 1 <= j < e: t[j - max(0, p - 1)] = "_"
+    t = "".join(t).replace("\\\r\n", " ").replace("\\\n", " ")
     w = t.split()                             # trailing redirects (2>/dev/null, >&2) do not change the status
     while len(w) > 1:
         if _RDR.fullmatch(w[-1]): w.pop()
         elif len(w) > 2 and re.fullmatch(_ROP, w[-2]): del w[-2:]
         else: break
     m = MASK.search(" ".join(w))
-    if not m: return False
+    if not m: return _pass(cmd, mk)
     if m.group(0)[0] == ";" and _PS.search(m.group(0)):
         lines = out.strip().splitlines()
         return not (lines and _ZERO.search(lines[-1]))
     return True
-if RB and not is_error and not is_failure(out) and _masked(cmd, out):
+try:
+    _mv = bool(RB and not is_error and not is_failure(out) and _masked(cmd, out))
+except Exception:
+    print(json.dumps({"verdict": "unevidenced", "claim": last_claim}))   # a judge that crashes must not pass silently
+    sys.exit(0)
+if _mv:
     print(json.dumps({"verdict": "masked", "claim": last_claim,
                       "cmd": cmd[:120], "evidence": "the command ends in a construct that hides its exit status"}))
     sys.exit(0)
