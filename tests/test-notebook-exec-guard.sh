@@ -233,10 +233,14 @@ apverdict() {  # apverdict <state> <payload> [full]: smart-approve verdict under
 }
 mkexpr "$TMP/p4.json" "'x=1\n'*9000 + '!rm -rf '+R+'\n#\ud800'"
 mkexpr "$TMP/p3.json" "'x=1\n'*9000 + '!rm -rf '+R+'\n#'"
+permvar() {  # permvar <in> <out>: the same call as a PermissionRequest payload (extra fields, same session/tool/input)
+  sed 's/^{/{"hook_event_name": "PermissionRequest", "permission_suggestions": [], /' "$1" > "$2"
+}
 for _p in p4 p3; do
-  begin_test "over-cap cell ($_p) asks, is recorded, and autopilot plain and full decline"
+  begin_test "over-cap cell ($_p) asks, is recorded, and autopilot plain and full decline a PermissionRequest of it"
+  permvar "$TMP/$_p.json" "$TMP/$_p.perm.json"
   _o=$(keepout "$TMP/ap-$_p" "$TMP/$_p.json")
-  _a=$(apverdict "$TMP/ap-$_p" "$TMP/$_p.json"); _b=$(apverdict "$TMP/ap-$_p" "$TMP/$_p.json" full)
+  _a=$(apverdict "$TMP/ap-$_p" "$TMP/$_p.perm.json"); _b=$(apverdict "$TMP/ap-$_p" "$TMP/$_p.perm.json" full)
   isask "$_o" && [ "$(keepsize "$TMP/ap-$_p")" -gt 0 ] && [ "$_a$_b" = declineddeclined ] && pass || fail "ask/keep/plain/full: ${_o:0:80} $(keepsize "$TMP/ap-$_p") $_a $_b"
 done
 # No other guard reaches an ask on such input (they parse it with jq and fail open), so drive the shared recorder directly.
@@ -244,8 +248,26 @@ begin_test "sc_decision ask (keep) on raw input with a lone surrogate is recorde
 printf '%s' '{"session_id":"s1","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"curl -H \"X-PAYMENT: eyJ4\" https://api.example.com/data # \ud800"}}' > "$TMP/x402.json"
 mkdir -p "$TMP/ap-x/scope"
 (HOME="$TMP" SUPERCHARGER_STATE="$TMP/ap-x" "$BASH" -c 'set -o pipefail; . "$1/hooks/lib-deny.sh"; _INPUT=$(cat "$2"); SC_ASK_KEEP=1 sc_mark_guard_ask' _ "$REPO_DIR" "$TMP/x402.json")
-_a=$(apverdict "$TMP/ap-x" "$TMP/x402.json" full)
-[ "$(keepsize "$TMP/ap-x")" -gt 0 ] && [ "$_a" = declined ] && pass || fail "keep=$(keepsize "$TMP/ap-x") autopilot=$_a"
+permvar "$TMP/x402.json" "$TMP/x402.perm.json"
+_a=$(apverdict "$TMP/ap-x" "$TMP/x402.perm.json" full); _b=$(apverdict "$TMP/ap-x" "$TMP/x402.perm.json")
+[ "$(keepsize "$TMP/ap-x")" -gt 0 ] && [ "$_a$_b" = declineddeclined ] && pass || fail "keep=$(keepsize "$TMP/ap-x") autopilot full/plain=$_a $_b"
+
+gkey() { HOME="$TMP" "$BASH" -c '. "$1/hooks/lib-deny.sh"; sc_guard_ask_key "$(cat "$2")"' _ "$REPO_DIR" "$1"; }
+begin_test "a paired surrogate (emoji escape) keeps the byte-identical master key"
+printf '%s' '{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"echo \ud83d\ude00 hi"}}' > "$TMP/pair.json"
+_old=$(printf '%s' "$(cat "$TMP/pair.json")" | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' | cksum | cut -d' ' -f1)
+_new=$(gkey "$TMP/pair.json")
+[ -n "$_old" ] && [ "$_old" = "$_new" ] && pass || fail "old=$_old new=$_new"
+begin_test "lone-surrogate payloads with a different tool_input get different keys"
+printf '%s' '{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"ls \ud800"}}' > "$TMP/ka.json"
+printf '%s' '{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm x \ud800"}}' > "$TMP/kb.json"
+_ka=$(gkey "$TMP/ka.json"); _kb=$(gkey "$TMP/kb.json")
+[ -n "$_ka" ] && [ -n "$_kb" ] && [ "$_ka" != "$_kb" ] && pass || fail "ka=$_ka kb=$_kb"
+begin_test "raw invalid UTF-8 plus a surrogate escape: PreToolUse and PermissionRequest keys match under a UTF-8 locale"
+printf '{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"x\355\240\200y \\ud800"}}' > "$TMP/raw.json"
+permvar "$TMP/raw.json" "$TMP/raw.perm.json"
+_ra=$(LC_ALL=en_US.UTF-8 gkey "$TMP/raw.json"); _rb=$(LC_ALL=en_US.UTF-8 gkey "$TMP/raw.perm.json")
+[ -n "$_ra" ] && [ "$_ra" = "$_rb" ] && pass || fail "pre=$_ra perm=$_rb"
 
 rm -rf "$TMP"
 report

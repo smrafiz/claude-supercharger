@@ -47,7 +47,9 @@ _sc_json_escape() {
 # Key: session, tool and tool input, so the same call asked again is declined again.
 sc_guard_ask_key() {  # $1 = hook input JSON; prints a checksum or nothing
   local j; j=$(printf '%s' "$1" | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' 2>/dev/null) || j=""
-  # jq rejects a lone surrogate escape: key the raw bytes instead ("r" prefix cannot collide with a jq key), so the ask is still recorded.
+  # jq rejects a lone surrogate escape. The recorder and the lookup see different payloads, so keying the raw bytes never matches: blank every surrogate escape (linear, BSD+GNU sed) and project the same fields.
+  [ -n "$j" ] || j=$(printf '%s' "$1" | LC_ALL=C sed -E 's/\\u[dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]/\\ufffd/g' | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' 2>/dev/null) || j=""
+  # Still unparseable: key the raw bytes ("r" prefix cannot collide with a jq key), so the ask is still recorded.
   if [ -n "$j" ]; then printf '%s\n' "$j" | cksum | cut -d' ' -f1; else printf 'r%s' "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; fi
 }
 sc_mark_guard_ask() {
