@@ -82,7 +82,7 @@ get_hooks_for_mode() {
   # os.system, subprocess) and never hits the Bash matcher — safety.sh never sees
   # it. Route the cell's shell content through safety.sh (parity, no drift) and ask
   # on package installs. Security floor → safe mode. Disable: SUPERCHARGER_NOTEBOOK_EXEC_GUARD=0.
-  hooks+=("PreToolUse|NotebookEdit|${hooks_dir}/notebook-exec-guard.sh|")
+  hooks+=("PreToolUse|NotebookEdit|${hooks_dir}/notebook-exec-guard.sh|block")
   hooks+=("PermissionRequest||${hooks_dir}/smart-approve.sh|")
   hooks+=("PostToolUse|Bash,PowerShell,Write,Edit,NotebookEdit|${hooks_dir}/audit-trail.sh|async")
   hooks+=("PostToolUse|Bash,PowerShell|${hooks_dir}/trace-compactor.sh|async")
