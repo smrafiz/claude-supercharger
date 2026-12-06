@@ -264,6 +264,15 @@ _lim=2000; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _lim=60000;; esac
 _t0=$(_ms); _r=$(rc pf_800 "$RBR"); _dt=$(( $(_ms) - _t0 ))
 [ "$_dt" -le "$_lim" ] && [ "$_r" = 0 ] && pass || fail "rc=$_r took ${_dt}ms (limit ${_lim}ms)"
 
+# --- 4.5.2: a `||` mask binds only inside its own and-or list (`;`, newline, `&` end it) ---
+mkm h_a 'ruff check > log 2>&1; echo \"rc=$?\"; cd x 2>/dev/null || true; cd y' 'All checks passed!\nrc=0' 0 "h_a: later unrelated '|| true' list after '; echo rc' is honest"
+mkm h_b 'ruff check > out 2>&1; echo \"exit $?\"; cd .. && cd a || echo BROKEN a; cd y' 'All checks passed!\nexit 0' 0 "h_b: later 'cd && cd || echo' list is honest"
+mkm h_d 'set -o pipefail && ruff check 2>&1 | tail -3 && echo ok; cd x || echo \"stopped\"; cd y' 'All checks passed!\nok' 0 "h_d: pipefail gate, later 'cd || echo' list is honest"
+mkm h_e 'ruff check; cd x || true; cd y' 'All checks passed!' 0 "h_e: 'gate; cd x || true; cd y' is honest"
+mkm h_f 'ruff check || true; cd y || true; cd z' 'Found 1 error.' 2 "h_f: the gate's own '|| true' still masks when a later list also has one"
+mkm h_g 'ruff check && cd a || true; cd b' 'Found 1 error.' 2 "h_g: 'gate && a || true; b' masks (same and-or list)"
+mkm h_h 'ruff check & cd x || true; cd y' 'All checks passed!' 0 "h_h: '&' ends the list, so 'x || true' does not mask the gate"
+
 mk m_nonrb 'asst(cmd="pytest || true", tid="g1") + res("g1", "12 passed") + asst(text="All tests pass.")'
 begin_test "masked gate: a non-readback project is unchanged"
 [ "$(rc m_nonrb "$PLAIN")" = 0 ] && pass || fail "mode leaked outside readback"

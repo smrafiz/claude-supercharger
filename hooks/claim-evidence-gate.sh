@@ -706,15 +706,17 @@ def _pass(cmd, mk):
         if sp == "nl": sp = "\n"
         st = b[1]
     pieces.append((sp, cmd[st:]))
-    ok, need = True, False
+    ok, need, pend, nxt = True, False, False, ""   # pend: a `||` mask seen, its and-or list not yet left
     for sep, x in reversed(pieces):
         if sep == "#": continue
+        if pend and nxt in (";", "\n", "&"): pend = False   # `||` binds only inside its own and-or list
+        nxt = sep
         x = x.replace("\\\r\n", " ").replace("\\\n", " ").strip()
         if not x: continue
         if need: return not _glike(x)
         if sep in (";", "\n") and _EXITQ.match(x) and ok: need = True; continue
-        if sep == "||" and ok and _MB.match(x): return True
-        if _glike(x): return False
+        if sep == "||" and ok and _MB.match(x): pend = True; continue
+        if _glike(x): return pend
         if _RESTORE.match(x): ok = False
     return need
 def _masked(cmd, out):
