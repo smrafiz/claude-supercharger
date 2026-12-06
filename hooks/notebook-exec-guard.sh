@@ -9,7 +9,7 @@
 # extracted from the edited cell is routed through safety.sh (so it inherits the
 # EXACT same destructive/network/credential rules — no pattern drift), and a
 # package install in a cell is surfaced for confirmation.
-# Advisory + fail-open; disable with SUPERCHARGER_NOTEBOOK_EXEC_GUARD=0.
+# Fail-closed: a cell that cannot be checked (too large, detector or safety.sh failure) asks.
 # Disable: SUPERCHARGER_NOTEBOOK_EXEC_GUARD=0
 set -uo pipefail
 HOOKS_DIR="${BASH_SOURCE[0]%/*}"
@@ -25,16 +25,24 @@ HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 . "${BASH_SOURCE[0]%/*}/lib-deny.sh"; sc_read_input _INPUT
 check_hook_disabled "notebook-exec-guard" 2>/dev/null && exit 0
 
-# Extract shell content + install signal from the edited cell. Output protocol
-# (one line, tab-separated): <shell-payload-json-or-dash> TAB <install-reason-or-dash>
-# Detector lives in notebook-exec-detect.py (stdin in, bytes out); a missing file must not read as "nothing to scan".
-_NB_DET="${BASH_SOURCE[0]%/*}/notebook-exec-detect.py"
-[ -r "$_NB_DET" ] || { SC_ASK_KEEP=1 sc_decision ask "the notebook-exec detector file is missing, so this notebook cell was NOT checked." "reinstall Supercharger"; exit 0; }
-EXTRACT=$(printf '%s' "$_INPUT" | python3 "$_NB_DET" 2>/dev/null)
+# Size cap BEFORE python/safety.sh/jq: Git Bash took >15 s on a 128 KB cell and a killed hook runs the cell unchecked.
+_NB_MAX="${SUPERCHARGER_NOTEBOOK_MAX_INPUT:-}"; case "$_NB_MAX" in ''|*[!0-9]*|0) _NB_MAX=32768 ;; esac
+if [ "${#_INPUT}" -gt "$_NB_MAX" ]; then
+  SC_ASK_KEEP=1 sc_decision ask "this notebook edit is too large to check in time (${#_INPUT} characters, over $_NB_MAX), so the cell was NOT checked." "split the cell, or review its shell lines yourself"
+  exit 0
+fi
 
-[ -z "$EXTRACT" ] && exit 0
+# Detector (notebook-exec-detect.py, stdin in, bytes out) prints <len> TAB <shell-payload-json-or-dash> TAB <install-reason-or-dash>,
+# or nothing when there is nothing to scan. Any failure (missing file, crash, no python3) is an ask, never a silent allow.
+EXTRACT=$(printf '%s' "$_INPUT" | python3 "${BASH_SOURCE[0]%/*}/notebook-exec-detect.py" 2>/dev/null); _NB_RC=$?
+[ -z "$EXTRACT" ] && [ "$_NB_RC" = 0 ] && exit 0
 
 _NB_HEAD="${EXTRACT:0:24}"; _NB_LEN="${_NB_HEAD%%$'\t'*}"
+case "$_NB_LEN" in ''|*[!0-9]*) [ "$_NB_RC" = 0 ] && _NB_RC=bad ;; esac   # junk on stdout is not "nothing to scan"
+if [ "$_NB_RC" != 0 ]; then
+  SC_ASK_KEEP=1 sc_decision ask "the notebook-exec detector failed (exit $_NB_RC), so this notebook cell was NOT checked." "check that python3 runs, or reinstall Supercharger"
+  exit 0
+fi
 SHELL_PAYLOAD="${EXTRACT:$((${#_NB_LEN}+1)):_NB_LEN}"
 INSTALL_REASON="${EXTRACT:$((${#_NB_LEN}+2+_NB_LEN))}"
 
@@ -43,9 +51,10 @@ INSTALL_REASON="${EXTRACT:$((${#_NB_LEN}+2+_NB_LEN))}"
 if [ "$SHELL_PAYLOAD" != "-" ] && [ -f "$HOOKS_DIR/safety.sh" ]; then
   SAFE_OUT=$(printf '%s' "$SHELL_PAYLOAD" | bash "$HOOKS_DIR/safety.sh" 2>/dev/null)
   SAFE_RC=$?
-  if [ "$SAFE_RC" = 2 ] && [ -n "$SAFE_OUT" ]; then
+  case "$SAFE_RC" in 0|2) ;; *) SC_ASK_KEEP=1 sc_decision ask "the safety check on this notebook cell's shell failed (exit $SAFE_RC), so the cell was NOT checked."; exit 0 ;; esac
+  if [ "$SAFE_RC" = 2 ]; then
     echo "[Supercharger] notebook-exec-guard: DENY on shell in notebook cell" >&2
-    printf '%s\n' "$SAFE_OUT"
+    [ -n "$SAFE_OUT" ] && printf '%s\n' "$SAFE_OUT" || sc_decision deny "a shell command in this notebook cell is blocked by the safety check."
     exit 2
   fi
   # an ASK from safety.sh (rc 0) is relayed too, never dropped. Re-emitted through sc_decision (the

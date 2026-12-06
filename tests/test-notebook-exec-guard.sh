@@ -118,5 +118,109 @@ printf '{"tool_name":"Edit","tool_input":{"file_path":"a.py","new_string":"%s"}}
 OUT=$(bash "$HOOK" < "$TMP/12.json" 2>/dev/null)
 [ -z "$OUT" ] && pass || fail "should only act on NotebookEdit"
 
+# --- 4.5.2: fail-closed size cap, linear detector, lone surrogates, detector/safety failures ---
+R=$(printf '/')
+# mkexpr <file> <python expr for the cell source> [cwd]: payload written with ensure_ascii (a lone surrogate stays a \ud800 escape)
+mkexpr() {
+  python3 - "$1" "$2" "${3:-/x}" <<'PY'
+import json, sys
+R = "/"
+open(sys.argv[1], "w").write(json.dumps({"tool_name": "NotebookEdit", "cwd": sys.argv[3],
+    "tool_input": {"notebook_path": "/x/n.ipynb", "new_source": eval(sys.argv[2])}}))
+PY
+}
+keepout() {  # keepout <state> <payload> [VAR=val ...]: hook stdout under a throwaway SUPERCHARGER_STATE
+  local st="$1" pf="$2"; shift 2
+  mkdir -p "$st/scope"
+  env SUPERCHARGER_STATE="$st" "$@" "$BASH" "$HOOK" < "$pf" 2>/dev/null
+}
+keepsize() { local n=0; [ -f "$1/scope/.guard-asks-keep" ] && n=$(wc -c < "$1/scope/.guard-asks-keep" | tr -d " "); echo "${n:-0}"; }
+isask() { case "$1" in *'"permissionDecision":"ask"'*|*'"permissionDecision": "ask"'*) return 0 ;; esac; return 1; }
+isdeny() { case "$1" in *'"permissionDecision":"deny"'*|*'"permissionDecision": "deny"'*) return 0 ;; esac; return 1; }
+has() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
+
+begin_test "a pure-python cell over the 32768 cap asks, keep ask, NOT checked"
+mkexpr "$TMP/big.json" "'x=1\n'*9000"
+_o=$(keepout "$TMP/k1" "$TMP/big.json")
+isask "$_o" && has "$_o" "NOT checked" && [ "$(keepsize "$TMP/k1")" -gt 0 ] && pass || fail "got: ${_o:0:300}"
+
+begin_test "128 KB cell asks: too large to check in time, NOT checked, keep ask"
+mkexpr "$TMP/huge.json" "'!'+'a;'*65536"
+_o=$(keepout "$TMP/k2" "$TMP/huge.json")
+isask "$_o" && has "$_o" "too large to check in time" && has "$_o" "NOT checked" && [ "$(keepsize "$TMP/k2")" -gt 0 ] && pass || fail "got: ${_o:0:300}"
+
+mkexpr "$TMP/echo.json" "'!echo hi'"
+_L=$(wc -c < "$TMP/echo.json" | tr -d ' ')
+begin_test "MAX_INPUT = payload length: silent"
+_o=$(keepout "$TMP/k3" "$TMP/echo.json" SUPERCHARGER_NOTEBOOK_MAX_INPUT="$_L")
+[ -z "$_o" ] && pass || fail "got: ${_o:0:200}"
+begin_test "MAX_INPUT = payload length - 1: asks over"
+_o=$(keepout "$TMP/k4" "$TMP/echo.json" SUPERCHARGER_NOTEBOOK_MAX_INPUT=$((_L-1)))
+isask "$_o" && has "$_o" "over $((_L-1))" && pass || fail "got: ${_o:0:200}"
+
+for _bad in abc 0 ""; do
+  begin_test "MAX_INPUT='$_bad' falls back to 32768 (still asks on the big cell)"
+  _o=$(keepout "$TMP/k5" "$TMP/big.json" SUPERCHARGER_NOTEBOOK_MAX_INPUT="$_bad")
+  isask "$_o" && has "$_o" "over 32768" && pass || fail "got: ${_o:0:200}"
+done
+
+begin_test "os.system( then the string on the next line is still denied"
+mkexpr "$TMP/m1.json" "'os.system(\n\"rm -rf '+R+'\")'"
+[ "$(verdict "$TMP/m1.json")" = "DENY" ] && pass || fail "expected DENY"
+begin_test "subprocess.run( with the list on following lines is still denied"
+mkexpr "$TMP/m2.json" "'subprocess.run(\n [\"rm\",\"-rf\",\"'+R+'\"]\n)'"
+[ "$(verdict "$TMP/m2.json")" = "DENY" ] && pass || fail "expected DENY"
+
+begin_test "install magic after blank lines asks"
+mkexpr "$TMP/i1.json" "'x=1\n\n\n%conda install y'"
+[ "$(verdict "$TMP/i1.json")" = "ASK" ] && pass || fail "expected ASK"
+begin_test "indented !uv pip install asks"
+mkexpr "$TMP/i2.json" "'  !uv pip install q'"
+[ "$(verdict "$TMP/i2.json")" = "ASK" ] && pass || fail "expected ASK"
+begin_test "a lone ! line followed by pip install on the next line is silent"
+mkexpr "$TMP/i3.json" "'!\npip install x'"
+[ "$(verdict "$TMP/i3.json")" = "SILENT" ] && pass || fail "expected SILENT"
+
+begin_test "lone high surrogate after !rm -rf is still denied"
+mkexpr "$TMP/s1.json" "'!rm -rf '+R+' #\ud800'"
+[ "$(verdict "$TMP/s1.json")" = "DENY" ] && pass || fail "expected DENY"
+begin_test "lone surrogate on an install line does not hide a later !rm -rf"
+mkexpr "$TMP/s2.json" "'!pip install x\ud800\n!rm -rf '+R"
+[ "$(verdict "$TMP/s2.json")" = "DENY" ] && pass || fail "expected DENY"
+begin_test "lone low surrogate in an install line still asks"
+mkexpr "$TMP/s3.json" "'%pip install a\udc80'"
+[ "$(verdict "$TMP/s3.json")" = "ASK" ] && pass || fail "expected ASK"
+begin_test "lone surrogate in cwd does not stop the deny"
+mkexpr "$TMP/s4.json" "'!rm -rf '+R" "/x\ud800"
+[ "$(verdict "$TMP/s4.json")" = "DENY" ] && pass || fail "expected DENY"
+
+# detector failures are asks, never silent allows ("$BASH" not bare bash: WSL on Windows)
+mkexpr "$TMP/rm.json" "'!rm -rf '+R"
+begin_test "missing detector file: ask, keep, 'detector failed (exit 2)'"
+mkdir -p "$TMP/k7/scope"
+_o=$(env SUPERCHARGER_STATE="$TMP/k7" "$BASH" "$TMP/h/notebook-exec-guard.sh" < "$TMP/c.json" 2>/dev/null)
+isask "$_o" && has "$_o" "detector failed (exit 2)" && has "$_o" "NOT checked" && [ "$(keepsize "$TMP/k7")" -gt 0 ] && pass || fail "got: ${_o:0:300}"
+
+mkdir -p "$TMP/stub1" "$TMP/stub2"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/stub1/python3"; printf '#!/bin/sh\necho junk\nexit 0\n' > "$TMP/stub2/python3"
+chmod +x "$TMP/stub1/python3" "$TMP/stub2/python3"
+begin_test "python3 exits 1: ask, keep, NOT checked"
+_o=$(keepout "$TMP/k8" "$TMP/rm.json" PATH="$TMP/stub1:$PATH")
+isask "$_o" && has "$_o" "NOT checked" && [ "$(keepsize "$TMP/k8")" -gt 0 ] && pass || fail "got: ${_o:0:300}"
+begin_test "python3 prints junk and exits 0: ask, keep, NOT checked"
+_o=$(keepout "$TMP/k9" "$TMP/rm.json" PATH="$TMP/stub2:$PATH")
+isask "$_o" && has "$_o" "NOT checked" && [ "$(keepsize "$TMP/k9")" -gt 0 ] && pass || fail "got: ${_o:0:300}"
+
+# safety.sh failures, on a tree copy whose safety.sh is replaced
+mkdir -p "$TMP/h2/scope" "$TMP/k10/scope" "$TMP/k11/scope"; cp -R "$REPO_DIR/hooks/." "$TMP/h2/"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/h2/safety.sh"
+begin_test "safety.sh exits 1: ask, keep, 'failed (exit 1)'"
+_o=$(env SUPERCHARGER_STATE="$TMP/k10" "$BASH" "$TMP/h2/notebook-exec-guard.sh" < "$TMP/rm.json" 2>/dev/null)
+isask "$_o" && has "$_o" "failed (exit 1)" && has "$_o" "NOT checked" && [ "$(keepsize "$TMP/k10")" -gt 0 ] && pass || fail "got: ${_o:0:300}"
+printf '#!/usr/bin/env bash\nexit 2\n' > "$TMP/h2/safety.sh"
+begin_test "safety.sh exits 2 with no output: rc 2 and a deny 'blocked by the safety check'"
+_o=$(env SUPERCHARGER_STATE="$TMP/k11" "$BASH" "$TMP/h2/notebook-exec-guard.sh" < "$TMP/rm.json" 2>/dev/null); _rc=$?
+[ "$_rc" = 2 ] && isdeny "$_o" && has "$_o" "blocked by the safety check" && pass || fail "rc=$_rc got: ${_o:0:300}"
+
 rm -rf "$TMP"
 report
