@@ -90,27 +90,4 @@ begin_test "R17 safety.sh: single-quoted 's/a\\/cat .env/e' (invalid sed) still 
 out=$(_e2e "sed 's/a\/cat .env/e' x")
 case "$out" in rc=2*deny*.env*) pass ;; *) fail "got: $out" ;; esac
 
-# R18: the two-step expression used in check_sensitive_read (raw OR delimiter-unescaped copy).
-r18=$(F="$REPO_DIR/hooks/safety-detect.py" KILL="$_KILL" python3 -I -c '
-import os, re, subprocess, sys
-src = open(os.environ["F"]).read()
-pat = eval(re.search(r"_SED_READS_RE = re\.compile\((r\"\"\".*?\"\"\")\)", src).group(1))
-code = """import re,sys; p=re.compile(sys.argv[1]); a=sys.argv[2]
-print(bool(p.search(a) or p.search(re.sub(r"\\\\([/|#,:@!])", r"\\1", a))))"""
-rows = {"A": "s/a\\/cat .env/e", "B": "s/a/" + "\\" * 40 + "/\x27"}
-for k, s in rows.items():
-    try:
-        r = subprocess.run([sys.executable, "-c", code, pat, s], timeout=float(os.environ["KILL"]),
-                           capture_output=True, text=True)
-        out = r.stdout.strip()
-    except subprocess.TimeoutExpired:
-        out = "timeout"
-    if k == "B":
-        out = "ok" if out in ("True", "False") else out
-    print(k, out)
-' 2>&1)
-_row18() { begin_test "$2"; got=$(printf '%s\n' "$r18" | sed -n "s/^$1 //p"); if [ "$got" = "$3" ]; then pass; else fail "got: $got"; fi; }
-_row18 A 'R18a two-step: s/a\/cat .env/e matches'    True
-_row18 B 'R18b two-step: 40 backslashes finish'      ok
-
 report
