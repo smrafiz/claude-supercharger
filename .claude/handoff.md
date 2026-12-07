@@ -4,14 +4,18 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-07 (session `482bed59`, "Claude SC").*
-- master `98e69fc6` (handoff #406 merged) on top of `1eeb3fbc` = **v4.5.2 released** (tag + GitHub release 2026-12-07). Branch `docs/handoff-2026-12-07-deep`: KNOWN-ISSUES #9 + deep brief (docs PR pending).
-- 4.5.2 = #403 claim gate, #404 notebook guard + ask keys (merged `3b5fbecd`), #405 T0 (merged `8ab00e2c`).
-- Open PRs: none (the deep docs PR once opened).
-- Installed here: 4.5.2 (per-machine, mac).
-- Next (4.5.3 candidates): safety.sh slow sed-cred command; covers-path alignment (tell Readback first); bash-test-write-guard; ReDoS 2 s row load margin; stale hand-written counts in docs.
+*Verified 2026-12-07 (session `7727109f`, "Claude SC").*
+- master `f4bdcd7d` (#409) on `0cc1f751` (#408) on `b8a28dca` (#407); last release **v4.5.2** (`1eeb3fbc`). Master CI on `f4bdcd7d`: all green incl. Windows gate + 4 shards.
+- **4.5.3 release is HELD by the user** ("hold the release for now", 2026-12-07). Unreleased on master: KNOWN-ISSUES #9 fix (#408 `_SED_READS_RE` ReDoS + unquoted-delimiter deny) and #409 test fix (Windows `$BASH`).
+- Open PRs: the docs PR for this carry file/brief (branch `docs/handoff-2026-12-07-sed-redos`), once opened.
+- Installed here: not rechecked this session (4.5.2 per the previous session; per-machine, mac).
+- Next (4.5.3 candidates): sibling ReDoS probe (`_READER_ARGS`, `_ARCHIVE_STDOUT_RE`, socat; plan in the brief); covers-path alignment (tell Readback first); bash-test-write-guard; ReDoS 2 s row load margin; stale hand-written counts in docs. Pre-existing unfixed: unquoted `sed s/a/cat\ .env/\e x` allowed.
 
 ### Log
+#### 2026-12-07 — 7727109f
+Profiled KNOWN-ISSUES #9 (71 of 71.2 s in `_SED_READS_RE`, exponential on backslash runs), Opus plan, Sonnet build; Opus R1 caught a lost unquoted-delimiter deny (fixed), R2 clean. Merged #407, #408, #409; #408 turned master's Windows gate red (bare `bash` = WSL stub), fixed in #409 and verified by a Windows dispatch run. Release held.
+Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md`
+
 #### 2026-12-07 — 482bed59
 Fixed #404's Windows key row (jq CRLF), merged #404 + #405 (T0), released v4.5.2 from a clean clone, updated this machine.
 Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md` (deep; same session, resumed — the 482bed59 file is its short brief).
@@ -26,10 +30,6 @@ Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 #### 2026-12-02 (deep) — c7ed25f1
 Merged #395-#398 (README revamp + wording, guard parity/CRLF heredoc fixes after Opus R1-R4 and one waived round); built and pushed the readback selfmod protection (R2: 3 MUSTs open) and the claim-gate numeric-parse/masked-exit fix (R1 fixes in, R2 pending). Windows CI caught CR-CR-LF test construction and a flaky notebook row; timing rows flake under load.
-Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
-
-#### 2026-12-01 (deep) — c7ed25f1
-Merged #389-#397 (work cap, uninstall re-strip, statusline, README revamp), consulted readback, released v4.5.0 and updated this machine. Planned the 4.5.1 guard fixes (continuation-join parity, notebook guard); join fix built and pushed, review and suite stopped at shutdown. Windows CI caught env-var, fd 3 and WSL-bash traps macOS hid.
 Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 ### Per-machine / per-account facts
