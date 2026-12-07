@@ -619,7 +619,8 @@ def _norm_path_seps(c: str) -> str:
 # 2026-11-22 (#341 review): sed's `e` flag only counts after the FINAL delimiter of an
 # s command (`s/x/cat f/e`). Any word with an e after a slash (`s/read the f/x/`)
 # read as the flag and denied ordinary edits of docs that mention a secret file.
-_SED_READS_RE = re.compile(r"""(?:[\d$/;{}'"]\s*[rR]\s+\S|\bs([/|#,:@!])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[gpiImM0-9w]*e|(?:^|[;'"])\s*e\s)""")
+# 2026-12-07 (KNOWN-ISSUES #9): both alternatives matched a backslash => exponential; `[^\\\n]` keeps newline excluded like the old `.`.
+_SED_READS_RE = re.compile(r"""(?:[\d$/;{}'"]\s*[rR]\s+\S|\bs([/|#,:@!])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiImM0-9w]*e|(?:^|[;'"])\s*e\s)""")
 
 
 # 2026-11-22 (#341 review): every match is judged. `cat <key>.pub <key>` matched the
