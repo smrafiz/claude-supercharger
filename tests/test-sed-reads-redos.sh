@@ -60,12 +60,13 @@ _row R13 '40 backslashes in 2nd segment finish'  ok
 # safety.sh end to end under a child kill; payload built in python from env CMD.
 # Prints "rc=<n> out=<stdout>" or "timeout".
 _e2e() {
-  REPO="$REPO_DIR" KILL="$_KILL_E2E" CMD="$1" python3 -I -c '
+  # BASHBIN: a bare "bash" resolves to the WSL stub on Windows runners; use this shell's own.
+  REPO="$REPO_DIR" BASHBIN="$BASH" KILL="$_KILL_E2E" CMD="$1" python3 -I -c '
 import json, os, subprocess
 payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": os.environ["CMD"]}})
 env = dict(os.environ, SUPERCHARGER_DETECT_BUDGET_S="0")
 try:
-    r = subprocess.run(["bash", os.environ["REPO"] + "/hooks/safety.sh"], input=payload, env=env,
+    r = subprocess.run([os.environ["BASHBIN"], os.environ["REPO"] + "/hooks/safety.sh"], input=payload, env=env,
                        capture_output=True, text=True, timeout=float(os.environ["KILL"]))
     print("rc=%d out=%s" % (r.returncode, r.stdout.strip()))
 except subprocess.TimeoutExpired:
