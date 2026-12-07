@@ -695,7 +695,8 @@ def check_sensitive_read(c: str) -> str | None:
         args = m.group(2)
         # 2026-11-19: sed's script can itself read a file (`1r <f>`, `R <f>`) or run
         # one (`s/x/cat <f>/e`); then the script is scanned like the operands.
-        if m.group("tool") == "sed" and _SED_READS_RE.search(args):
+        # 2026-12-07, round-1 MUST: unquoted `\/` is a real delimiter after the shell strips the backslash.
+        if m.group("tool") == "sed" and (_SED_READS_RE.search(args) or _SED_READS_RE.search(re.sub(r"\\([/|#,:@!])", r"\1", args))):
             sm = _secret_match(args)
             if sm:
                 return f"sensitive file access: {sm.group(0)} — credentials likely present"

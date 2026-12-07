@@ -57,12 +57,12 @@ _row R11 'p;e ls'                                True
 _row R12 '48 backslashes finish under kill'      ok
 _row R13 '40 backslashes in 2nd segment finish'  ok
 
-begin_test "safety.sh: sed -i with 40 backslashes finishes (notes.key still denied)"
-_E2E_WANT='rc=2 out={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Supercharger: sensitive file access: notes.key — credentials likely present"}}'
-out=$(REPO="$REPO_DIR" KILL="$_KILL_E2E" python3 -I -c '
-import json, os, subprocess, sys
-cmd = "sed -i \x27s/a/" + "\\" * 40 + "/\x27 notes.key"
-payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+# safety.sh end to end under a child kill; payload built in python from env CMD.
+# Prints "rc=<n> out=<stdout>" or "timeout".
+_e2e() {
+  REPO="$REPO_DIR" KILL="$_KILL_E2E" CMD="$1" python3 -I -c '
+import json, os, subprocess
+payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": os.environ["CMD"]}})
 env = dict(os.environ, SUPERCHARGER_DETECT_BUDGET_S="0")
 try:
     r = subprocess.run(["bash", os.environ["REPO"] + "/hooks/safety.sh"], input=payload, env=env,
@@ -70,7 +70,47 @@ try:
     print("rc=%d out=%s" % (r.returncode, r.stdout.strip()))
 except subprocess.TimeoutExpired:
     print("timeout")
+' 2>&1
+}
+
+begin_test "R14 safety.sh: sed -i with 40 backslashes finishes (notes.key still denied)"
+_bs=$(printf '%40s' '' | tr ' ' '\134')
+out=$(_e2e "sed -i 's/a/${_bs}/' notes.key")
+case "$out" in rc=2*deny*notes.key*) pass ;; *) fail "got: $out" ;; esac
+
+begin_test "R15 safety.sh: unquoted s/a\\/cat\\ .env/e is a real e-flag command (deny)"
+out=$(_e2e 'sed s/a\/cat\ .env/e x')
+case "$out" in rc=2*deny*.env*) pass ;; *) fail "got: $out" ;; esac
+
+begin_test "R16 safety.sh: unquoted sed -n s,a\\,cat\\ ~/.ssh/id_rsa,ep is a real e-flag command (deny)"
+out=$(_e2e 'sed -n s,a\,cat\ ~/.ssh/id_rsa,ep x')
+case "$out" in rc=2*deny*id_rsa*) pass ;; *) fail "got: $out" ;; esac
+
+begin_test "R17 safety.sh: single-quoted 's/a\\/cat .env/e' (invalid sed) still denied as before, via the delimiter-unescape pass"
+out=$(_e2e "sed 's/a\/cat .env/e' x")
+case "$out" in rc=2*deny*.env*) pass ;; *) fail "got: $out" ;; esac
+
+# R18: the two-step expression used in check_sensitive_read (raw OR delimiter-unescaped copy).
+r18=$(F="$REPO_DIR/hooks/safety-detect.py" KILL="$_KILL" python3 -I -c '
+import os, re, subprocess, sys
+src = open(os.environ["F"]).read()
+pat = eval(re.search(r"_SED_READS_RE = re\.compile\((r\"\"\".*?\"\"\")\)", src).group(1))
+code = """import re,sys; p=re.compile(sys.argv[1]); a=sys.argv[2]
+print(bool(p.search(a) or p.search(re.sub(r"\\\\([/|#,:@!])", r"\\1", a))))"""
+rows = {"A": "s/a\\/cat .env/e", "B": "s/a/" + "\\" * 40 + "/\x27"}
+for k, s in rows.items():
+    try:
+        r = subprocess.run([sys.executable, "-c", code, pat, s], timeout=float(os.environ["KILL"]),
+                           capture_output=True, text=True)
+        out = r.stdout.strip()
+    except subprocess.TimeoutExpired:
+        out = "timeout"
+    if k == "B":
+        out = "ok" if out in ("True", "False") else out
+    print(k, out)
 ' 2>&1)
-if [ "$out" = "$_E2E_WANT" ]; then pass; else fail "got: $out"; fi
+_row18() { begin_test "$2"; got=$(printf '%s\n' "$r18" | sed -n "s/^$1 //p"); if [ "$got" = "$3" ]; then pass; else fail "got: $got"; fi; }
+_row18 A 'R18a two-step: s/a\/cat .env/e matches'    True
+_row18 B 'R18b two-step: 40 backslashes finish'      ok
 
 report
