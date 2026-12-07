@@ -396,7 +396,7 @@ git diff --numstat configs/commands-shipped.txt`.
 
 ---
 
-## 9 — `safety.sh` takes 10–46 s on a real `sed -i` credential-pattern command
+## 9 — `safety.sh` takes 10–46 s on a real `sed -i` credential-pattern command — FIXED (4.5.3, unreleased)
 
 **Found 2026-12-06** by the notebook-guard synthetic replay (4.5.2 work), payload id
 `1944-%%bash`: a real session's `sed -i '' 's/  \*\.kdbx\*|...|\*auth\.json\*|\*\.cursor\/\*) _NEED_PY=true ;;/&\\\n ...' hooks/safety.sh && grep ... && python3 ... hooks`
@@ -408,8 +408,27 @@ branch at load 131–181; 10–15.7 s at load 16–40. One master run returned *
 run near or over it is a fail-open (a killed hook allows unless it is registered with
 `onFailure: block`). Pre-existing; not caused by 4.5.2.
 
-**Not yet known.** Which stage costs the time: the glob gate, the python fork, or the
-safety-detect budget. Profile per stage at LOW load before planning (T2, Opus plan).
+**Cause (profiled 2026-12-07).** All of the time was `safety-detect.py` (71 of 71.2 s on an
+805-byte rebuilt command; the bash stages took <0.1 s). Stack dump: `_SED_READS_RE.search` in
+`check_sensitive_read`. Both `(?:\\.|(?!\1).)*` loops could read a backslash two ways, so a
+backslash run backtracked exponentially (x6 per 4 backslashes). The 2 s watchdog thread cannot
+run while a C-level regex search holds the GIL, so it never fired.
+
+**Fix.** Second loop alternative is now `(?!\1)[^\\\n]` (disjoint from `\\.`, newline still
+excluded), plus a second search over the args with `\<delimiter>` unescaped, because an
+unquoted `\/` is a real delimiter after the shell (round-1 MUST: `sed s/a\/cat\ .env/e x`
+lost its deny). Rows in `tests/test-sed-reads-redos.sh`. One intended narrowing: `s/a\\/b/c/e`
+no longer matches (sed rejects it).
+
+**Still open (not fixed here).**
+- The watchdog cannot interrupt a C-level regex search. No runtime fix (a killable child costs
+  ~20 ms per command); the control is a per-regex probe, and the 15 s hook timeout denies a hang
+  only on Claude Code 2.1.295+ with `onFailure: block`.
+- Pre-existing bypass: unquoted `sed s/a/cat\ .env/\e x` (backslash before the flag letter)
+  runs `cat .env` and both old and new regexes allow it.
+- Delimiters outside `[/|#,:@!]` (e.g. `%`) are not covered.
+- Sibling regexes read as possibly super-linear but not probed: `_READER_ARGS` (bare `["']`
+  overlaps a quoted-string start), `_ARCHIVE_STDOUT_RE`, the socat rule. Run the `ast` probe.
 
 **Reproduce.** Extract the command from the replay corpus (session scratchpad
 `nbreplay/corpus.json`, id `1944-%%bash`; session-scoped, may be gone) or rebuild it from
