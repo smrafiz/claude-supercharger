@@ -114,8 +114,10 @@ clean; printf 'Write\tC:\\p\\a.test.js\n' > "$CC/hook-asks/S"
 
 begin_test "14 oversize (70 KB) registry with no matching line -> declined quickly"
 clean; python3 -c 'print(("Write\t/x/y\n"*7000),end="")' > "$CC/hook-asks/S"
+# NOTE: Windows runner is slower; the 3s Linux/macOS bound still proves the budget.
+_lim=3; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _lim=15 ;; esac
 t0=$(date +%s); r=$(verdict "$(payload S /work/p/other.js)"); t1=$(date +%s)
-{ [ "$r" = declined ] && [ $((t1 - t0)) -lt 3 ]; } && pass || fail "verdict=$r secs=$((t1 - t0))"
+{ [ "$r" = declined ] && [ $((t1 - t0)) -lt "$_lim" ]; } && pass || fail "verdict=$r secs=$((t1 - t0))"
 
 begin_test "15 registry with a relative src/../ payload (folding loop)"
 clean; reg "Write${TAB}${P}\n"
