@@ -105,7 +105,8 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/notebook-exec-guard.sh",
-            "timeout": 15
+            "timeout": 15,
+            "onFailure": "block"
           }
         ],
         "matcher": "NotebookEdit"

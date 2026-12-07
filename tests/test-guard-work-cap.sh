@@ -96,4 +96,26 @@ expect "ordinary notebook ask" ask "$g"
 begin_test "work cap: an ordinary notebook ask is NOT a keep ask"
 [ "$(keepsize "$S7")" = 0 ] && pass || fail "keep file written"
 
+# notebook detector: unterminated os.system( / subprocess.run( starts and blank lines were quadratic; must FINISH (detector alone, then the guard under the cap)
+DET="$HOOKS_DIR/notebook-exec-detect.py"
+cat > "$T/det.py" <<'PY'
+import json, os, subprocess, sys, time
+expr, want = sys.argv[1], sys.argv[2]
+d = {"tool_name": "NotebookEdit", "cwd": "/tmp", "tool_input": {"notebook_path": "/tmp/n.ipynb", "new_source": eval(expr)}}
+t0 = time.time()
+try:
+    r = subprocess.run([sys.executable, sys.argv[3]], input=json.dumps(d), capture_output=True, text=True, timeout=int(os.environ.get("GWC_TIMEOUT", "15")))
+except subprocess.TimeoutExpired:
+    print("timeout"); sys.exit()
+print("ok" if time.time() - t0 < int(os.environ.get("GWC_TIMEOUT", "15")) / 3 and want in r.stdout else "slow-or-wrong")
+PY
+det() { python3 "$T/det.py" "$1" "$2" "$DET"; }
+begin_test "work cap: detector, 15000 unterminated subprocess.run( keeps the !rm line, fast"
+[ "$(det "'!rm -rf /\\n'+'subprocess.run(\"a\" '*15000" "rm -rf /")" = ok ] && pass || fail "slow, timed out or lost the rm line"
+begin_test "work cap: detector, 16000 unterminated os.system(\"a starts, fast"
+[ "$(det "'os.system(\"a'*16000" "")" = ok ] && pass || fail "slow or timed out"
+begin_test "work cap: detector, 120000 blank lines, fast"
+[ "$(det "'x\\n'+'\\n'*120000+'y'" "")" = ok ] && pass || fail "slow or timed out"
+g=$(run "$N" "$T/n8" "'!rm -rf /\\n'+'subprocess.run(\"a\" '*1400" nb); expect "notebook, 1400 unterminated subprocess.run( under the cap" deny "$g"
+
 report
