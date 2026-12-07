@@ -110,7 +110,7 @@ Supercharger has two layers, and they come with different guarantees:
 | Claude sees the rules | Yes | Yes | No |
 | Can be argued with | Yes | Yes | No — exit code 2 is not a negotiation |
 | Advisory or enforced | Advisory | Advisory | Enforced |
-| **Cost in context tokens** | **~5–20K per session** | a few hundred | **0** for the guards |
+| **Cost in context tokens** | **the whole rule set, every prompt** | a few hundred | **0** for the guards |
 
 Rules written as prompt text are re-read every session and shrink the window available for actual work. Supercharger's enforcement lives in the shell, so it costs nothing. The optional extras (economy hints, memory, advisories) add a few tokens per prompt.
 
