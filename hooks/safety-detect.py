@@ -619,7 +619,8 @@ def _norm_path_seps(c: str) -> str:
 # 2026-11-22 (#341 review): sed's `e` flag only counts after the FINAL delimiter of an
 # s command (`s/x/cat f/e`). Any word with an e after a slash (`s/read the f/x/`)
 # read as the flag and denied ordinary edits of docs that mention a secret file.
-_SED_READS_RE = re.compile(r"""(?:[\d$/;{}'"]\s*[rR]\s+\S|\bs([/|#,:@!])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[gpiImM0-9w]*e|(?:^|[;'"])\s*e\s)""")
+# 2026-12-07 (KNOWN-ISSUES #9): both alternatives matched a backslash => exponential; `[^\\\n]` keeps newline excluded like the old `.`.
+_SED_READS_RE = re.compile(r"""(?:[\d$/;{}'"]\s*[rR]\s+\S|\bs([/|#,:@!])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiImM0-9w]*e|(?:^|[;'"])\s*e\s)""")
 
 
 # 2026-11-22 (#341 review): every match is judged. `cat <key>.pub <key>` matched the
@@ -694,7 +695,8 @@ def check_sensitive_read(c: str) -> str | None:
         args = m.group(2)
         # 2026-11-19: sed's script can itself read a file (`1r <f>`, `R <f>`) or run
         # one (`s/x/cat <f>/e`); then the script is scanned like the operands.
-        if m.group("tool") == "sed" and _SED_READS_RE.search(args):
+        # 2026-12-07, round-1 MUST: unquoted `\/` is a real delimiter after the shell strips the backslash.
+        if m.group("tool") == "sed" and (_SED_READS_RE.search(args) or _SED_READS_RE.search(re.sub(r"\\([/|#,:@!])", r"\1", args))):
             sm = _secret_match(args)
             if sm:
                 return f"sensitive file access: {sm.group(0)} — credentials likely present"
