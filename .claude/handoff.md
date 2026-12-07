@@ -5,16 +5,16 @@ session on any machine.**
 
 ### Current State
 *Verified 2026-12-07 (session `482bed59`, "Claude SC").*
-- Branch `docs/handoff-2026-12-07` (this docs PR) off master `1eeb3fbc` = **v4.5.2 released** (tag + GitHub release 2026-12-07).
+- master `98e69fc6` (handoff #406 merged) on top of `1eeb3fbc` = **v4.5.2 released** (tag + GitHub release 2026-12-07). Branch `docs/handoff-2026-12-07-deep`: KNOWN-ISSUES #9 + deep brief (docs PR pending).
 - 4.5.2 = #403 claim gate, #404 notebook guard + ask keys (merged `3b5fbecd`), #405 T0 (merged `8ab00e2c`).
-- Open PRs: this handoff docs PR only.
+- Open PRs: none (the deep docs PR once opened).
 - Installed here: 4.5.2 (per-machine, mac).
 - Next (4.5.3 candidates): safety.sh slow sed-cred command; covers-path alignment (tell Readback first); bash-test-write-guard; ReDoS 2 s row load margin; stale hand-written counts in docs.
 
 ### Log
 #### 2026-12-07 — 482bed59
 Fixed #404's Windows key row (jq CRLF), merged #404 + #405 (T0), released v4.5.2 from a clean clone, updated this machine.
-Detail: `.claude/handoff-482bed59-02f6-44ce-8f24-2df753520b7e.md`
+Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md` (deep; same session, resumed — the 482bed59 file is its short brief).
 
 #### 2026-12-06 — 2d3fa15a
 Merged #402 and #403 (claim-gate 4.5.2: replay caught 8 false blocks, Opus R1 MUST on the work budget, both fixed). Built #404 notebook guard + shared ask-key fix through Opus R1-R3 (two MUSTs on autopilot approving unrecorded asks). User's probe: CC replaces lone surrogates before hooks.

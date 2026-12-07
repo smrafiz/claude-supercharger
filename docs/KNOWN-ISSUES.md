@@ -1,6 +1,6 @@
 # Known Issues
 
-Status: **3 open (#5 and #6 narrowed v4.0.31; #8 opened 2026-11-03), 1 informational (#7, not ours to fix)** · Last updated: 2026-11-03 · The original four (opened against v2.29.22) are all fixed: #1 v2.29.24, #4 v2.29.25, #2 v2.29.26, #3 v2.29.27. #5 and #6 opened 2026-08-27; both are LIMITS, not regressions. #7 opened 2026-09-18, confirmed upstream Claude Code behavior — Supercharger itself is unaffected.
+Status: **4 open (#5 and #6 narrowed v4.0.31; #8 opened 2026-11-03; #9 opened 2026-12-06), 1 informational (#7, not ours to fix)** · Last updated: 2026-12-07 (#9 opened) · The original four (opened against v2.29.22) are all fixed: #1 v2.29.24, #4 v2.29.25, #2 v2.29.26, #3 v2.29.27. #5 and #6 opened 2026-08-27; both are LIMITS, not regressions. #7 opened 2026-09-18, confirmed upstream Claude Code behavior — Supercharger itself is unaffected.
 
 Defects that are diagnosed but not fixed. Each entry carries a reproduction and the
 evidence behind the diagnosis, so the next session can act without re-deriving it.
@@ -17,6 +17,7 @@ for what is currently broken.
 | 6 | injected instructions in fetched content are only caught in blunt forms | low | prompt-injection defence |
 | 7 | nested `CLAUDE.md` stops loading under Auto Mode's Bash-first directive (upstream, informational) | n/a | user awareness only |
 | 8 | `tools/gen-commands-shipped.sh` output depends on the machine's git refs | medium | safe command upgrades |
+| 9 | `safety.sh` takes 10–46 s on a real `sed -i` credential-pattern command (near the 15 s hook timeout) | high | Bash guard fail-open under load |
 | ~~1~~ | ~~`test-e2e-integration.sh` fails on a clean working tree~~ | ~~high~~ | **fixed v2.29.24** |
 | ~~2~~ | ~~`release.sh` gates on a dirty tree~~ | ~~high~~ | **fixed v2.29.26** |
 | ~~3~~ | ~~`claim-evidence-gate` matches substrings, not verdicts~~ | ~~medium~~ | **fixed v2.29.27** |
@@ -392,4 +393,26 @@ lines (`tests/test-gen-commands-shipped.sh`). On a fresh clone: old generator -2
 
 **Reproduce.** On a clone without the old branches: `bash tools/gen-commands-shipped.sh &&
 git diff --numstat configs/commands-shipped.txt`.
+
+---
+
+## 9 — `safety.sh` takes 10–46 s on a real `sed -i` credential-pattern command
+
+**Found 2026-12-06** by the notebook-guard synthetic replay (4.5.2 work), payload id
+`1944-%%bash`: a real session's `sed -i '' 's/  \*\.kdbx\*|...|\*auth\.json\*|\*\.cursor\/\*) _NEED_PY=true ;;/&\\\n ...' hooks/safety.sh && grep ... && python3 ... hooks`
+(a long one-line edit whose text is a list of credential file globs).
+
+**Evidence.** As a plain Bash call to `hooks/safety.sh`: 15–46 s on master and on the
+branch at load 131–181; 10–15.7 s at load 16–40. One master run returned **silent
+(allow) at 46 s**: the credential-detector budget overran. The hook timeout is 15 s, so a
+run near or over it is a fail-open (a killed hook allows unless it is registered with
+`onFailure: block`). Pre-existing; not caused by 4.5.2.
+
+**Not yet known.** Which stage costs the time: the glob gate, the python fork, or the
+safety-detect budget. Profile per stage at LOW load before planning (T2, Opus plan).
+
+**Reproduce.** Extract the command from the replay corpus (session scratchpad
+`nbreplay/corpus.json`, id `1944-%%bash`; session-scoped, may be gone) or rebuild it from
+the shape above, then: `jq -n --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c}}' |
+/usr/bin/time -p bash hooks/safety.sh; echo rc=$?`.
 
