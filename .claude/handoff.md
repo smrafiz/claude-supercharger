@@ -4,14 +4,19 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-07 (session `7727109f`, "Claude SC").*
-- master `f4bdcd7d` (#409) on `0cc1f751` (#408) on `b8a28dca` (#407); last release **v4.5.2** (`1eeb3fbc`). Master CI on `f4bdcd7d`: all green incl. Windows gate + 4 shards.
-- **4.5.3 release is HELD by the user** ("hold the release for now", 2026-12-07). Unreleased on master: KNOWN-ISSUES #9 fix (#408 `_SED_READS_RE` ReDoS + unquoted-delimiter deny) and #409 test fix (Windows `$BASH`).
-- Open PRs: the docs PR for this carry file/brief (branch `docs/handoff-2026-12-07-sed-redos`), once opened.
+*Verified 2026-12-08 (session `7727109f`, "Claude SC").*
+- master `3c5fb7fc` (#410 docs) on `f4bdcd7d` (#409) on `0cc1f751` (#408); last release **v4.5.2** (`1eeb3fbc`). Master CI on `f4bdcd7d`: all green incl. Windows gate + 4 shards; CI on `3c5fb7fc` not checked (docs-only).
+- **4.5.3 release is HELD by the user** ("hold the release for now", 2026-12-07). Unreleased on master: KNOWN-ISSUES #9 fix (#408) and #409 (Windows `$BASH`).
+- Open PRs: the docs PR for KNOWN-ISSUES #10 + this carry file/brief + memory pass (branch `docs/handoff-2026-12-08-readerargs`), once opened.
+- **New, OPEN: KNOWN-ISSUES #10** (T2): 7 literal regexes in the detectors are quadratic; only the grep-args regex is reachable end to end (grep + spaces: 11 s at 24k chars, 18 s at 32k, then the cap asks at about 40k). Fix plan = Opus plan for `_READER_ARGS` linear time, in a fresh session.
 - Installed here: not rechecked this session (4.5.2 per the previous session; per-machine, mac).
-- Next (4.5.3 candidates): sibling ReDoS probe (`_READER_ARGS`, `_ARCHIVE_STDOUT_RE`, socat; plan in the brief); covers-path alignment (tell Readback first); bash-test-write-guard; ReDoS 2 s row load margin; stale hand-written counts in docs. Pre-existing unfixed: unquoted `sed s/a/cat\ .env/\e x` allowed.
+- Next (4.5.3 candidates): #10 fix; covers-path alignment (tell Readback first); bash-test-write-guard; ReDoS 2 s row load margin; stale hand-written counts in docs. Pre-existing unfixed: unquoted `sed s/a/cat\ .env/\e x` allowed.
 
 ### Log
+#### 2026-12-08 — 7727109f (deep)
+Ran the sibling ReDoS probe #9's plan asked for: 103 literal regexes, 7 quadratic, one reachable (grep args, 25k-36k char window past the 15 s hook timeout). Logged as KNOWN-ISSUES #10; merged #410 (the 12-07 handoff). Memory pass; no code change.
+Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md` (the 12-07 entry below shares this brief).
+
 #### 2026-12-07 — 7727109f
 Profiled KNOWN-ISSUES #9 (71 of 71.2 s in `_SED_READS_RE`, exponential on backslash runs), Opus plan, Sonnet build; Opus R1 caught a lost unquoted-delimiter deny (fixed), R2 clean. Merged #407, #408, #409; #408 turned master's Windows gate red (bare `bash` = WSL stub), fixed in #409 and verified by a Windows dispatch run. Release held.
 Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md`
@@ -26,10 +31,6 @@ Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md`
 
 #### 2026-12-03 (deep) — c7ed25f1
 Merged #399 (readback selfmod, 3 Opus MUSTs accepted in writing), #400 (claim-gate; the fix-all round was reverted after 3 Opus MUSTs), #401 (Windows timing rows). Master CI had gone red on a Windows timing row; fixed. Released 4.5.1 (`55544409`, tag v4.5.1) via stage/promote from a clean clone.
-Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
-
-#### 2026-12-02 (deep) — c7ed25f1
-Merged #395-#398 (README revamp + wording, guard parity/CRLF heredoc fixes after Opus R1-R4 and one waived round); built and pushed the readback selfmod protection (R2: 3 MUSTs open) and the claim-gate numeric-parse/masked-exit fix (R1 fixes in, R2 pending). Windows CI caught CR-CR-LF test construction and a flaky notebook row; timing rows flake under load.
 Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 ### Per-machine / per-account facts
