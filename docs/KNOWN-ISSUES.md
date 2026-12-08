@@ -435,3 +435,57 @@ no longer matches (sed rejects it).
 the shape above, then: `jq -n --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c}}' |
 /usr/bin/time -p bash hooks/safety.sh; echo rc=$?`.
 
+## 10 — Seven regexes in the detectors grow quadratically; a long `grep` command outruns the 15 s hook timeout
+
+**Found 2026-12-08** by the sibling probe that #9's Opus plan asked for. OPEN, not fixed; T2.
+
+**Method.** `ast`-parse `hooks/safety-detect.py` and `hooks/env-file-detect.py`, resolve every
+`re.*` first argument that is a string literal (through simple `NAME = "..."` and `+`
+concatenation), then run each pattern alone in a child killed at 45 s over 13 prefixes
+(`s/`, `sed 's/`, `cat `, `grep `, `socat `, `tar `, `unzip `, `curl `, quotes, none) x 15
+fillers (`\`, quotes, `&`, space, `/`, `x`, `O`, `"a" `, `'a' `, `\<LF>`, `$(`, backtick,
+`|`, `;`) x 32 and 4000 repetitions x with and without a trailing `;`. 103 patterns (94 + 9),
+0 compile errors, 0 timeouts, 7 over 0.2 s. Literal patterns only: runtime-built ones are not
+covered. One filler per input: mixed hostile input was not tried.
+
+**The seven** (alone, same input doubled: 4x per doubling, i.e. quadratic):
+
+| Line | Shape that is slowest | 2k | 4k | 8k | 16k |
+|---|---|---|---|---|---|
+| safety-detect.py:317 (`.env` pattern) | `socat ` + `O`s | 0.15 s | 0.59 s | 2.32 s | 10.57 s |
+| safety-detect.py:641 (`_ARCHIVE_STDOUT_RE`) | `tar ` + spaces + `;` | 0.11 s | 0.42 s | 1.69 s | 6.95 s |
+| safety-detect.py:1126 (grep args, `_MASKED_GREP_RE` family) | `grep ` + spaces | 0.09 s | 0.34 s | 1.38 s | 5.56 s |
+| env-file-detect.py:96 (same grep regex) | `grep ` + spaces + `;` | 0.08 s | 0.34 s | 1.41 s | 5.56 s |
+| safety-detect.py:1053 `\|[\s\S]*?\bxargs\b[\s\S]*?\bcat\b` | `\|` x n | 0.04 s | 0.18 s | 0.75 s | 2.95 s |
+| safety-detect.py:1055 `\|[\s\S]*?\b(cat\|less\|...)\b` | `\|` x n | 0.05 s | 0.19 s | 0.75 s | 3.12 s |
+| safety-detect.py:1087 `\|[\s\S]*?\b(xargs\|cat\|...)\b` | `\|` x n | 0.04 s | 0.20 s | 0.78 s | 3.03 s |
+
+**Reachability, end to end** (`bash hooks/safety.sh`, `SUPERCHARGER_DETECT_BUDGET_S=2`, this Mac):
+`socat`, `tar`, `unzip`, `echo '` + `|` and `unzip |;` shapes finished in 0.0-0.4 s at 4k, 16k
+and 64k (gates or the work cap stop them first). The `grep ` + spaces shape did **not**:
+
+| Command size | Time | Verdict |
+|---|---|---|
+| 4,000 | 0.4 s | allow |
+| 16,000 | 4.7 s | allow |
+| 24,000 | 11.0 s | allow |
+| 32,000 | 18.2 s | allow (past the 15 s hook timeout) |
+| 40,000+ | 0.1 s | ask (the size cap) |
+
+So a window of roughly 25k-36k characters of grep-shaped input overruns the 15 s timeout
+before the cap catches it; a killed hook allows unless registered with `onFailure: block`
+(on Claude Code 2.1.295+ a hook timeout with `onFailure:block` is a deny). The cap threshold
+sits between 32k and 40k: not pinned down. Pre-existing; the window is narrow and unusual.
+
+**Likely fix** (for the Opus plan, not decided): make `_READER_ARGS` (safety-detect.py:567) and the
+same-shape grep regex linear. The bare `["']` alternative overlaps a quoted-string start, the
+pre-fix shape of #274's `_MASKED_GREP_RE`; `_READER_ARGS` also feeds `check_sensitive_read`, so
+a rewrite that narrows it can lose denies (#9's round-1 MUST: model the shell's unquoting and
+fuzz old vs new). The other five are shielded end to end; list them in Issues unless the plan
+finds a reachable window. A cheaper alternative, lowering the cap, asks on more legitimate long
+commands.
+
+**Reproduce.** The probe lives in the session scratchpad (session-scoped, may be gone): rebuild
+it from the method above. End to end: build `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`
+in python (not the shell) and run it through `bash hooks/safety.sh`, timing it.
+
