@@ -459,7 +459,7 @@ command, which that trim does not touch, so they reached Python.
 | `_SENSITIVE_NAME_RE` (:319-:323 block) | `cat ` + a long run of dots or word chars | `_NAME_ANCHOR` lookbehind (name start, or after `.pub`: `id_rsa.pub*x.pem` still denies `*x.pem`). Fixed for dot/word runs; STILL quadratic on `.pub` runs (see Residuals) |
 | `_ARCHIVE_STDOUT_RE` (:648) | `tar` + a long whitespace run | `(?!\s)` after `tar\s+` and `unzip\s+` |
 | `check_env_file` split (:1247) | long whitespace around `;` | split on the separators, `strip()` each segment |
-| cmd-normalize.sh trims (:268-270, :600, :1261) | trailing whitespace | `[[ =~ [[:space:]]+$ ]]` + slice (linear) |
+| cmd-normalize.sh trim (:600, in `normalize_cmd`, `LC_ALL=C`) | trailing whitespace | anchored `[[ =~ [^[:space:]][[:space:]]*$ ]]` + slice (linear on bash 3.2 and glibc) |
 
 **Still OPEN (PR-B).** `_MASKED_GREP_RE` in `safety-detect.py` and `env-file-detect.py`:
 `grep` + a long tab or space run + a file argument is quadratic; a command of roughly 25k-36k
@@ -477,12 +477,20 @@ a `.pub` a valid start again. Candidate fix, not built: drop the lookbehind bran
 that also accepts the search start; needs the same differential fuzz.
 
 **RESIDUAL / UNKNOWN (new trims and leftovers):**
-- The new trims use `[[ =~ [[:space:]]+$ ]]`, which does not match when the string holds invalid
-  UTF-8 under a UTF-8 locale (trailing whitespace is then kept; only observable in
-  `split_segments`). Claude Code sends valid UTF-8, so not reachable from it; identical under
-  `LC_ALL=C`.
-- Linux/glibc speed of the new trims is unmeasured; row X6 in `tests/test-reader-args-redos.sh` is
-  the probe (check the ubuntu job).
+- **Five trims keep the original glob form** (`_sc_wrapper_prelude_into` :268-270 and `split_segments`
+  :1261). They are still quadratic on bash 3.2 for a long trailing run: nested-group inputs such as
+  `( ( cat x )` + 32000 spaces + `)` cost about 20 s CPU there; the flat shapes are trimmed first at :600.
+  End to end, `{ cat x` + 32000 tabs + `}` through `safety.sh` took 19 s and was allowed on the old tree and
+  still does (past the 15 s hook timeout; bash 3.2 only).
+  Why not fixed: the anchored trim there corrupted multibyte input on Windows Git Bash
+  (`x` + NBSP + space became `x\302`, a torn character; the Windows gate caught it as T1 on CI run
+  48049617671; macOS and ubuntu passed). Cause not confirmed (likely a byte-count from the regex match
+  mixed with a character-count `${#v}` outside `LC_ALL=C`). Follow-up: a locale-safe trim for these
+  sites, with rows that pin each site (the reverted X7/X8 rows) and Windows in the proof.
+- The :600 trim runs under `LC_ALL=C` (`normalize_cmd`), so it is byte-exact; on a UTF-8 locale it
+  would not match a string holding invalid UTF-8 (not reachable from Claude Code).
+- Linux/glibc: ubuntu X6a passed with the anchored trim (the first, unanchored `[[:space:]]+$` trim
+  took 5.94 s CPU there and was replaced).
 - `_READER_ARGS` is still quadratic across repeated reader matches that each re-scan a doomed
   quote: `"cat \\\"" + ")cat \\\""*4000` (28k chars) costs 4.5 s in the regex, 5 s end to end
   (under the timeout).

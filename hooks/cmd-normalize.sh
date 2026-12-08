@@ -265,9 +265,9 @@ _sc_wrapper_prelude_into() {
       # `)` glued to the last word, so `(rm -rf /)` was checked as `rm -rf /)` and
       # every target and end-anchored flag rule missed it.
       case "$cmd" in
-        '(('*)  cmd="${cmd#??}"; if [[ "$cmd" =~ [^[:space:]][[:space:]]*$ ]]; then cmd="${cmd:0:${#cmd}-${#BASH_REMATCH[0]}+1}"; else case "$cmd" in *[![:space:]]*) ;; *) cmd="" ;; esac; fi; cmd="${cmd%))}" ;;
-        '('*)   cmd="${cmd#?}";  if [[ "$cmd" =~ [^[:space:]][[:space:]]*$ ]]; then cmd="${cmd:0:${#cmd}-${#BASH_REMATCH[0]}+1}"; else case "$cmd" in *[![:space:]]*) ;; *) cmd="" ;; esac; fi; cmd="${cmd%)}" ;;
-        '{'*)   cmd="${cmd#?}";  if [[ "$cmd" =~ [^[:space:]][[:space:]]*$ ]]; then cmd="${cmd:0:${#cmd}-${#BASH_REMATCH[0]}+1}"; else case "$cmd" in *[![:space:]]*) ;; *) cmd="" ;; esac; fi; cmd="${cmd%\}}"; if [[ "$cmd" =~ [^[:space:]][[:space:]]*$ ]]; then cmd="${cmd:0:${#cmd}-${#BASH_REMATCH[0]}+1}"; else case "$cmd" in *[![:space:]]*) ;; *) cmd="" ;; esac; fi; cmd="${cmd%;}" ;;
+        '(('*)  cmd="${cmd#??}"; cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%))}" ;;
+        '('*)   cmd="${cmd#?}";  cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%)}" ;;
+        '{'*)   cmd="${cmd#?}";  cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%\}}"; cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%;}" ;;
       esac
       # v2.29.36: a `case` GLOB, not a regex. The regex form
       #   [[ "$cmd" =~ ^(if|then|...|!)[[:space:]]+ ]]
@@ -1258,7 +1258,7 @@ split_segments() {
       local seg="$cmd"
       # Mirror the python per-segment logic (strip() first, THEN prefixes) so the
       # fast-path is self-contained and order-identical to the fork path.
-      seg="${seg#"${seg%%[![:space:]]*}"}"; if [[ "$seg" =~ [^[:space:]][[:space:]]*$ ]]; then seg="${seg:0:${#seg}-${#BASH_REMATCH[0]}+1}"; else case "$seg" in *[![:space:]]*) ;; *) seg="" ;; esac; fi
+      seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg%"${seg##*[![:space:]]}"}"
       _sc_wrapper_prelude_into "$seg"; seg="$_SC_WP"
       while [[ "$seg" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+ ]]; do seg="${seg#"${BASH_REMATCH[0]}"}"; done
       [ -n "$seg" ] && printf '%s\n' "$seg"

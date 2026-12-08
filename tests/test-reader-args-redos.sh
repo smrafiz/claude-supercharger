@@ -120,27 +120,9 @@ begin_test "X6b normalize_cmd: cat + 16000x(space,a) alternating under bound"
 # shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
 _norm_ok "$(_norm_cpu 'C="cat$(printf " a%.0s" $(seq 1 16000))"')"
 
-# X7 pins the trailing-whitespace trim in split_segments (cmd-normalize.sh:1261). Not reachable via
-# safety.sh because normalize_cmd trims first; defence in depth.
-begin_test "X7 split_segments: cat x + 32000 trailing spaces under bound"
-# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
-_norm_ok "$(_norm_cpu 'C="cat x$(printf "%32000s" "")"' split_segments)"
-
-# X8 pins the group-prelude trims (cmd-normalize.sh:268-270): `( cmd` + a long trailing run.
-# A flat `( cat x<spaces>` is trimmed earlier (line ~600), so each row nests the run inside a group
-# to reach its own site.
-begin_test "X8 normalize_cmd: ( cat x + 32000 trailing spaces under bound"
-# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
-_norm_ok "$(_norm_cpu 'C="( cat x$(printf "%32000s" "")"')"
-begin_test "X8a prelude site 268 ((  case: (( (( cat x )) + 32000 spaces + )) under bound"
-# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
-_norm_ok "$(_norm_cpu 'C="(( (( cat x ))$(printf "%32000s" "")))"')"
-begin_test "X8b prelude site 269 (  case: ( ( cat x ) + 32000 spaces + ) under bound"
-# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
-_norm_ok "$(_norm_cpu 'C="( ( cat x )$(printf "%32000s" ""))"')"
-begin_test "X8c prelude site 270 first trim ({ case: ( { cat x; } + 32000 spaces + ) under bound"
-# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
-_norm_ok "$(_norm_cpu 'C="( { cat x; }$(printf "%32000s" ""))"')"
+# X7/X8 (split_segments :1261 and the group-prelude trims :268-270) are NOT here: those sites keep the
+# original glob trim. The anchored trim corrupted multibyte input in split_segments on Windows Git Bash
+# (T1, CI run 48049617671); a locale-safe trim for those sites is a follow-up (KNOWN-ISSUES #10).
 
 # safety.sh end to end under a child kill; payload built in python from env CMD / CMDKIND.
 # E1 (grep + tabs + zz.pem) is not here: it needs the masked-grep rewrite (KNOWN-ISSUES #10, PR-B).
@@ -154,7 +136,6 @@ cmds = {
   "E3": "cat " + "." * n + " zz.pem",
   "E4": "tar" + T * n + "-xOf a.tar zz.pem",
   "E4b": "tar" + T * n + "-xf a.tar zz.pem",
-  "E5": "{ cat x" + T * n + "}",
   "E6": "grep " + " " * n,
   "E9": "cat id_rsa.pub*x.pem",
 }
@@ -181,9 +162,8 @@ begin_test "E4b safety.sh: tar + 32000 tabs + -xf a.tar zz.pem (extract, no stdo
 out=$(_e2e E4b)
 case "$out" in rc=0*) case "$out" in *deny*) fail "got: ${out:0:300}" ;; *) pass ;; esac ;; *) fail "got: ${out:0:300}" ;; esac
 
-begin_test "E5 safety.sh: { cat x + 32000 tabs + } is allowed"
-out=$(_e2e E5)
-case "$out" in rc=0*) case "$out" in *deny*) fail "got: ${out:0:300}" ;; *) pass ;; esac ;; *) fail "got: ${out:0:300}" ;; esac
+# E5 (`{ cat x` + 32000 tabs + `}`, 19 s on the old tree) pinned the second trim at cmd-normalize.sh:270, which keeps
+# the original glob trim for now (see the X7/X8 note above): follow-up, KNOWN-ISSUES #10.
 
 begin_test "E6 safety.sh: grep + 32000 spaces is allowed"
 out=$(_e2e E6)
@@ -208,14 +188,14 @@ _old_src=$(mktemp "${TMPDIR:-/tmp}/cmdnorm-old.XXXXXX")
 python3 -I -c '
 import sys
 s = open(sys.argv[1], newline="").read()
-for v in ("cmd", "seg"):
+for v in ("cmd",):
     new = "if [[ \"$%s\" =~ [^[:space:]][[:space:]]*$ ]]; then %s=\"${%s:0:${#%s}-${#BASH_REMATCH[0]}+1}\"; else case \"$%s\" in *[![:space:]]*) ;; *) %s=\"\" ;; esac; fi" % ((v,) * 6)
     old = "%s=\"${%s%%\"${%s##*[![:space:]]}\"}\"" % (v, v, v)
     assert new in s
     s = s.replace(new, old)
 open(sys.argv[2], "w", newline="").write(s)
 ' "$REPO_DIR/hooks/cmd-normalize.sh" "$_old_src"
-begin_test "T1 trailing trims: normalize_cmd and split_segments equal the previous glob trim on 23 inputs"
+begin_test "T1 trailing trims: normalize_cmd and split_segments equal the previous glob trim on 23 inputs (line-600 trim only)"
 _ta=$(_trim_dump "$_old_src"); _tb=$(_trim_dump "$REPO_DIR/hooks/cmd-normalize.sh")
 if [ "$(printf '%s\n' "$_tb" | wc -l | tr -d ' ')" = 23 ] && [ "$_ta" = "$_tb" ]; then pass; else fail "old: $_ta new: $_tb"; fi
 rm -f "$_old_src"
