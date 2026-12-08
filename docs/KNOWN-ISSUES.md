@@ -451,7 +451,7 @@ produced most of the original `grep ` + spaces repro. The old trim is equally qu
 trailing tabs (0.466 s tabs vs 0.462 s spaces at 4k); the repro's tabs sat in the middle of the
 command, which that trim does not touch, so they reached Python.
 
-**Fixed in PR-A** (new `tests/test-reader-args-redos.sh`; its timing rows fail on the old tree):
+**Fixed in PR-A** (new `tests/test-reader-args-redos.sh`; its regression rows (all but X6a/X6b) fail on the old tree):
 
 | Where | Shape | Fix |
 |---|---|---|
@@ -490,9 +490,9 @@ that also accepts the search start; needs the same differential fuzz.
   leading spaces).
 
 **Residuals, not fixed:** the DNS-lookup regex at safety-detect.py:~1360 (about 8 s on the probe
-input); the `curl` regex at :~1102 (6-12 s); `tar\t` repeated per start (5.4 s CPU, regex only);
+input); the `curl`/`wget` regexes at :1109 and :1326 (6-12 s); `tar\t` repeated per start (5.4 s CPU, regex only);
 the same trim idiom in `hooks/lib-toolpath.sh:40` and `hooks/agent-allowlist-guard.sh:142`
-(unmeasured); the `[\s\S]*?` patterns at :1053, :1055, :1087 are shielded end to end by the work cap.
+(unmeasured); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
 
 **Reproduce.** Build the command in python, never the shell, e.g.
 `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`, run it through

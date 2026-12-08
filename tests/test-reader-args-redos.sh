@@ -91,9 +91,9 @@ case "$(printf '%s\n' "$eq" | grep -c ' same$')" in 20) pass ;; *) fail "got: $e
 # normalize_cmd CPU on a long trailing-whitespace run (was quadratic in the trailing trim).
 _norm_cpu() { # shell snippet that sets C; the long command is built inside the child bash (tiny argv/env)
   # CPU = bash's own user+sys from its `time` keyword (portable: no resource module). "<rc> <cpu>"
-  REPO="$REPO_DIR" BASHBIN="$BASH" BUILD="$1" python3 -I -c '
+  REPO="$REPO_DIR" BASHBIN="$BASH" BUILD="$1" FN="${2:-normalize_cmd}" python3 -I -c '
 import os, subprocess
-prog = "source \"$REPO/hooks/cmd-normalize.sh\"; eval \"$BUILD\"; TIMEFORMAT=\"%U %S\"; time { normalize_cmd \"$C\" >/dev/null; }"
+prog = "FN=" + os.environ["FN"] + "; source \"$REPO/hooks/cmd-normalize.sh\"; eval \"$BUILD\"; TIMEFORMAT=\"%U %S\"; time { $FN \"$C\" >/dev/null; }"
 r = subprocess.run([os.environ["BASHBIN"], "-c", prog], capture_output=True, text=True, timeout=120)
 try:
     u, s = r.stderr.strip().splitlines()[-1].split()
@@ -117,6 +117,12 @@ _norm_ok "$(_norm_cpu 'C="cat$(printf "%32000s" "")x"')"
 begin_test "X6b normalize_cmd: cat + 16000x(space,a) alternating under bound"
 # shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
 _norm_ok "$(_norm_cpu 'C="cat$(printf " a%.0s" $(seq 1 16000))"')"
+
+# X7 pins the trailing-whitespace trim in split_segments (cmd-normalize.sh:1261). Not reachable via
+# safety.sh because normalize_cmd trims first; defence in depth.
+begin_test "X7 split_segments: cat x + 32000 trailing spaces under bound"
+# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
+_norm_ok "$(_norm_cpu 'C="cat x$(printf "%32000s" "")"' split_segments)"
 
 # safety.sh end to end under a child kill; payload built in python from env CMD / CMDKIND.
 # E1 (grep + tabs + zz.pem) is not here: it needs the masked-grep rewrite (KNOWN-ISSUES #10, PR-B).
