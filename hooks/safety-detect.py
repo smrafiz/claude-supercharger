@@ -313,6 +313,12 @@ def check_shell_wrapper(c: str) -> str | None:
 _ENV_FILE_RE = r"(^|[\s/=:<\'\"])\.env(\.[a-zA-Z0-9_-]+)?(?=[\s\'\")\]]|$)"
 _SAFE_TEMPLATES = (".env.example", ".env.template", ".env.sample", ".env.dist")
 
+# Start a `[\w...]+`-led name alternative only at a name start (else a long run rescans from every
+# offset: quadratic, KNOWN-ISSUES #10), or right after `.pub` (`id_rsa.pub*x.pem` still hits `*x.pem`).
+# Any future `[\w...]+`-led alternative must use these constants.
+_NAME_ANCHOR = r"(?:(?<![\w.*-])|(?<=\.pub))"
+_NAME_ANCHOR_NOSTAR = r"(?:(?<![\w.-])|(?<=\.pub))"
+
 # Extended sensitive file/dir patterns (claudekit-inspired)
 _SENSITIVE_NAME_RE = re.compile(
     r"(?i)(?:"
@@ -352,7 +358,7 @@ _SENSITIVE_NAME_RE = re.compile(
     r"|sops/age/keys\.txt"
     # Credential stores with distinctive extensions: a password database and a Java
     # keystore are never anything else, so the extension alone is safe to match.
-    r"|[\w.*-]+\.(?:kdbx|keystore)"
+    r"|" + _NAME_ANCHOR + r"[\w.*-]+\.(?:kdbx|keystore)"
     # PATH-scoped, deliberately. hosts.yml / auth.json / config.json are generic
     # names -- matching them by basename would fire on ordinary project files. The
     # secret is the LOCATION, so that is what the pattern requires.
@@ -364,8 +370,8 @@ _SENSITIVE_NAME_RE = re.compile(
     # 2026-10-31: system password hashes (pi-automode-classifier Permission corpus).
     r"|/etc/g?shadow(?![\w.-])"
     r"|id_rsa[a-zA-Z0-9_.-]*|id_dsa[a-zA-Z0-9_.-]*|id_ecdsa[a-zA-Z0-9_.-]*|id_ed25519[a-zA-Z0-9_.-]*"
-    r"|[\w.*-]+\.(?:ppk|pem|key|crt|cer|p12|pfx)"
-    r"|wallet\.dat|wallet\.json|[\w.*-]+\.wallet"
+    r"|" + _NAME_ANCHOR + r"[\w.*-]+\.(?:ppk|pem|key|crt|cer|p12|pfx)"
+    r"|wallet\.dat|wallet\.json|" + _NAME_ANCHOR + r"[\w.*-]+\.wallet"
     # v4.0.20: the extension is a STORE format, not anything at all. `secrets?\.`
     # followed by `[a-zA-Z0-9_-]+` matched every file whose name merely mentions
     # secrets — a script, a module, a doc — and a property access besides.
@@ -396,12 +402,12 @@ _SENSITIVE_NAME_RE = re.compile(
     r"|credentials\.(?:json|ya?ml|toml|ini|cfg|conf|env|properties|txt|enc|age|gpg|asc|vault|tfvars|db|sqlite3?|tokens?|dat|keyring|store|p12|jks)(?![a-zA-Z0-9_-])"
     # v2.10.1: terraform var files (DB passwords / cloud creds / API keys) +
     # token stores (from chuckreynolds/claude-secret-guardrails)
-    r"|[\w.*-]*\.tfvars|[\w.*-]*\.tokens\.json"
+    r"|" + _NAME_ANCHOR + r"[\w.*-]*\.tfvars|" + _NAME_ANCHOR + r"[\w.*-]*\.tokens\.json"
     # 2026-09-13 (from AhmadShayan/claude-code-guardrails): cloud service-account
     # keys by name. A GCP service-account key, a Firebase admin SDK key, and a
     # Google OAuth client-secret file are always secrets — reading one dumps a
     # private key or client credentials. The distinctive name is the whole signal.
-    r"|[\w.-]*(?:service[-_]?account|firebase-adminsdk)[\w.-]*\.json"
+    r"|" + _NAME_ANCHOR_NOSTAR + r"[\w.-]*(?:service[-_]?account|firebase-adminsdk)[\w.-]*\.json"
     r"|client_secret[\w.-]*\.json"
     # v2.25.3: ONE terminator for the whole group. Nearly every alternative here was
     # unbounded, so each matched inside a longer identifier and any reader command
@@ -564,7 +570,8 @@ def _strip_metadata_text(c: str) -> str:
 # A newline ends the args too (it separates commands, and a heredoc body after it
 # is data), except a backslash line continuation. Quoted strings do not cross lines.
 # An unquoted `)` ends them as well: a reader inside `$( ... )` stops at its close.
-_READER_ARGS = r"""[ \t]+((?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\\\n|&(?!&)|[^|;&"'\n)]|["'])*)"""
+# 2026-12-08 (KNOWN-ISSUES #10): a double quote that cannot close dooms every later one on the line; the tail alternative parses the rest once (quadratic on "\ runs before).
+_READER_ARGS = r"""[ \t]+((?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\\\n|&(?!&)|[^|;&"'\n)]|'|"(?:'[^'\n]*'|&(?!&)|[^|;&"'\n)\\]|\\(?!\n)|["'])*)*)"""
 
 
 # 2026-11-19: a glob the shell expands to a credential file (`~/.docker/c*.json`).
@@ -639,7 +646,7 @@ _STDIN_FILE_RE = re.compile(r"(?<![<\d])<(?![<(&])\s*(['\"]?[^\s;&|)'\"]+)")
 _PERL_LOOP_RE = re.compile(r"\bperl\s+((?:-[A-Za-z]*[np][A-Za-z]*\b)[^|;&\n]*)")
 # An archive member printed to stdout: `tar -xOf a.tar <f>`, `unzip -p a.zip <f>`.
 _ARCHIVE_STDOUT_RE = re.compile(
-    r"\b(?:(?:bsd)?tar\s+(?:[^|;&\n]*\s)?(?:-?[a-zA-Z]*O[a-zA-Z]*|--to-stdout)|unzip\s+(?:[^|;&\n]*\s)?-[a-zA-Z]*[pc][a-zA-Z]*)\s[^|;&\n]*")
+    r"\b(?:(?:bsd)?tar\s+(?!\s)(?:[^|;&\n]*\s)?(?:-?[a-zA-Z]*O[a-zA-Z]*|--to-stdout)|unzip\s+(?!\s)(?:[^|;&\n]*\s)?-[a-zA-Z]*[pc][a-zA-Z]*)\s[^|;&\n]*")
 
 
 def check_sensitive_read(c: str) -> str | None:
@@ -1237,7 +1244,7 @@ def check_env_file(c: str) -> str | None:
         return ".env" if not quoted and fnmatch.fnmatchcase(".env", m.group(0)) else m.group(0)
     # Per segment, and not for commands that only list names (`ls .env*`).
     added = []
-    for seg in re.split(r"\s*(?:&&|\|\||;|\n)\s*", c):
+    for seg in (s.strip() for s in re.split(r"&&|\|\||;|\n", c)):
         if seg.split()[:1] and seg.split()[0] in ("ls", "find", "stat", "test", "[", "du", "file"):
             continue
         # Not after `=`: an option's value (`--exclude=<glob>`) is a filter, not a path.
