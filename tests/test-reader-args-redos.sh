@@ -124,6 +124,11 @@ begin_test "X7 split_segments: cat x + 32000 trailing spaces under bound"
 # shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
 _norm_ok "$(_norm_cpu 'C="cat x$(printf "%32000s" "")"' split_segments)"
 
+# X8 pins the group-prelude trims (cmd-normalize.sh:268-270): `( cmd` + a long trailing run.
+begin_test "X8 normalize_cmd: ( cat x + 32000 trailing spaces under bound"
+# shellcheck disable=SC2016  # snippet is eval'd by the child bash on purpose
+_norm_ok "$(_norm_cpu 'C="( cat x$(printf "%32000s" "")"')"
+
 # safety.sh end to end under a child kill; payload built in python from env CMD / CMDKIND.
 # E1 (grep + tabs + zz.pem) is not here: it needs the masked-grep rewrite (KNOWN-ISSUES #10, PR-B).
 # Prints "rc=<n> out=<stdout>" or "timeout". The long command is built in python, never in shell.
@@ -174,5 +179,36 @@ case "$out" in rc=0*) case "$out" in *deny*) fail "got: ${out:0:300}" ;; *) pass
 begin_test "E9 safety.sh: cat id_rsa.pub*x.pem still denies *x.pem (.pub branch of the name anchor)"
 out=$(_e2e E9)
 case "$out" in rc=2*deny*'*x.pem'*) pass ;; *) fail "got: ${out:0:300}" ;; esac
+
+# T1 the linear trailing trims give identical normalize_cmd / split_segments output to the previous
+# glob trim. The reference is the file under test with each new trim swapped for the old glob form.
+_trim_dump() { # $1 = a cmd-normalize.sh; one line per input: both outputs, %q-quoted (shows tabs/NBSP)
+  SRC="$1" "$BASH" -c '
+source "$SRC"
+sp() { printf "%*s" "$1" ""; }
+set -- "" " " "   " $'"'"'\t\t'"'"' "(   " "{ x ;  " "x $(printf "\t\v\f\r") " "cat$(sp 40)" "cat$(sp 40)x" " a a a  " \
+  $'"'"'x\n'"'"' $'"'"'x\n\n  '"'"' "$(printf "x\302\240 ")" "$(printf "\302\240")" "( cmd   )" "(( cmd  ))" "{ cmd ;  }" \
+  "{ cmd   ;   }  " "(  )" "(( ))" "{ }" "{  ;  }" "cat x  ; ls   "
+for c in "$@"; do printf "%q|%q\n" "$(normalize_cmd "$c")" "$(split_segments "$c")"; done' 2>&1
+}
+_old_src=$(mktemp "${TMPDIR:-/tmp}/cmdnorm-old.XXXXXX")
+python3 -I -c '
+import sys
+s = open(sys.argv[1]).read()
+for v in ("cmd", "seg"):
+    new = "if [[ \"$%s\" =~ [^[:space:]][[:space:]]*$ ]]; then %s=\"${%s:0:${#%s}-${#BASH_REMATCH[0]}+1}\"; else case \"$%s\" in *[![:space:]]*) ;; *) %s=\"\" ;; esac; fi" % ((v,) * 6)
+    old = "%s=\"${%s%%\"${%s##*[![:space:]]}\"}\"" % (v, v, v)
+    assert new in s
+    s = s.replace(new, old)
+open(sys.argv[2], "w").write(s)
+' "$REPO_DIR/hooks/cmd-normalize.sh" "$_old_src"
+begin_test "T1 trailing trims: normalize_cmd and split_segments equal the previous glob trim on 23 inputs"
+_ta=$(_trim_dump "$_old_src"); _tb=$(_trim_dump "$REPO_DIR/hooks/cmd-normalize.sh")
+if [ "$(printf '%s\n' "$_tb" | wc -l | tr -d ' ')" = 23 ] && [ "$_ta" = "$_tb" ]; then pass; else fail "old: $_ta new: $_tb"; fi
+rm -f "$_old_src"
+
+begin_test "T2 prelude ( cmd   ) (( cmd  )) { cmd ;  } and all-space normalize to literal values"
+_t2=$(REPO="$REPO_DIR" "$BASH" -c 'source "$REPO/hooks/cmd-normalize.sh"; for c in "( cmd   )" "(( cmd  ))" "{ cmd ;  }" "   "; do printf "[%s]" "$(normalize_cmd "$c")"; done')
+case "$_t2" in "[cmd ][cmd ][cmd ][]") pass ;; *) fail "got: $_t2" ;; esac
 
 report
