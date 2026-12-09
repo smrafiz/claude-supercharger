@@ -1,0 +1,28 @@
+name: probe-trim
+on:
+  push:
+    branches: ['probe/trim-*']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: probe
+        run: |
+          { "$BASH" probe/trim-probe.sh
+            if [ -x /bin/bash ] && [ "$(/bin/bash -c 'echo $BASH_VERSION')" != "$BASH_VERSION" ]; then
+              echo "=== again under /bin/bash"; /bin/bash probe/trim-probe.sh; fi
+          } 2>&1 | tee probe-${{ matrix.os }}.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-${{ matrix.os }}
+          path: probe-${{ matrix.os }}.log
