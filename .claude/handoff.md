@@ -4,15 +4,18 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-08 (session `7727109f`, "Claude SC").*
-- master `3c5fb7fc` (#410 docs) on `f4bdcd7d` (#409) on `0cc1f751` (#408); last release **v4.5.2** (`1eeb3fbc`). Master CI on `f4bdcd7d`: all green incl. Windows gate + 4 shards; CI on `3c5fb7fc` not checked (docs-only).
-- **4.5.3 release is HELD by the user** ("hold the release for now", 2026-12-07). Unreleased on master: KNOWN-ISSUES #9 fix (#408) and #409 (Windows `$BASH`).
-- Open PRs: the docs PR for KNOWN-ISSUES #10 + this carry file/brief + memory pass (branch `docs/handoff-2026-12-08-readerargs`), once opened.
-- **New, OPEN: KNOWN-ISSUES #10** (T2): 7 literal regexes in the detectors are quadratic; only the grep-args regex is reachable end to end (grep + spaces: 11 s at 24k chars, 18 s at 32k, then the cap asks at about 40k). Fix plan = Opus plan for `_READER_ARGS` linear time, in a fresh session.
-- Installed here: not rechecked this session (4.5.2 per the previous session; per-machine, mac).
-- Next (4.5.3 candidates): #10 fix; covers-path alignment (tell Readback first); bash-test-write-guard; ReDoS 2 s row load margin; stale hand-written counts in docs. Pre-existing unfixed: unquoted `sed s/a/cat\ .env/\e x` allowed.
+*Verified 2026-12-09 (session `2a32f519`, "Claude SC").*
+- master `5c88a639` (#412 squash: KNOWN-ISSUES #10 part A, regexes only; its subject says "bash trims" but NO trim is in it) on `6a2fc62f`; last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412.
+- #412 CI on `0aafd72c` (tested sha = PR head): all green incl. Windows gate + 4 shards + ubuntu + macOS (dispatch run 48221078104). The bash trailing-whitespace trims in `cmd-normalize.sh` are **unchanged and still quadratic on bash 3.2** (3 replacement designs failed glibc/Windows; see KNOWN-ISSUES #10).
+- Open follow-ups: bash trim (T2, Windows+glibc proof in the plan), PR-B masked-grep, `.pub`-run quadratic, Readback coexistence C2/C3/C7, C8 (waiting on their fixture path), C6, C5 (replay first); **D3 needs the user's confirmation**.
+- Per-machine: autopilot window on this Mac ends 17:23 on 2026-12-09; disk free swung to ~2 GB on 2026-12-08, 39 GB on 2026-12-09.
+- Installed here: not rechecked (4.5.2 per the previous session; per-machine, mac).
 
 ### Log
+#### 2026-12-08 — 2a32f519
+Opus plan for #10 found the doc's cause wrong (bash trim, not the regex) and 3 more reachable fail-opens; built PR #412 (R1-R3, no MUST); three bash-trim designs each failed a different platform (glibc quadratic; Windows multibyte tear twice), so #412 shipped the regex fixes only and was merged green 2026-12-09 (`5c88a639`). Replied to the Readback coexistence request (accepts + narrowed C6).
+Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
+
 #### 2026-12-08 — 7727109f (deep)
 Ran the sibling ReDoS probe #9's plan asked for: 103 literal regexes, 7 quadratic, one reachable (grep args, 25k-36k char window past the 15 s hook timeout). Logged as KNOWN-ISSUES #10; merged #410 (the 12-07 handoff). Memory pass; no code change.
 Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md` (the 12-07 entry below shares this brief).
@@ -28,10 +31,6 @@ Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md` (deep; same se
 #### 2026-12-06 — 2d3fa15a
 Merged #402 and #403 (claim-gate 4.5.2: replay caught 8 false blocks, Opus R1 MUST on the work budget, both fixed). Built #404 notebook guard + shared ask-key fix through Opus R1-R3 (two MUSTs on autopilot approving unrecorded asks). User's probe: CC replaces lone surrogates before hooks.
 Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md`
-
-#### 2026-12-03 (deep) — c7ed25f1
-Merged #399 (readback selfmod, 3 Opus MUSTs accepted in writing), #400 (claim-gate; the fix-all round was reverted after 3 Opus MUSTs), #401 (Windows timing rows). Master CI had gone red on a Windows timing row; fixed. Released 4.5.1 (`55544409`, tag v4.5.1) via stage/promote from a clean clone.
-Detail: `.claude/handoff-c7ed25f1-03ea-465a-820d-7e75d4eaf0d9.md`
 
 ### Per-machine / per-account facts
 - **Worktrees are per-machine.** `.claude/worktrees/` is not in git. On 2026-11-03 this machine had
