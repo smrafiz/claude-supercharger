@@ -597,7 +597,7 @@ normalize_cmd() {
   # expansion is behavior-identical (verified by fuzz-safety + cmd-normalize tests).
   # Trim leading, then trailing whitespace (spaces + tabs).
   cmd="${cmd#"${cmd%%[![:space:]]*}"}"
-  if [[ "$cmd" =~ [^[:space:]][[:space:]]*$ ]]; then cmd="${cmd:0:${#cmd}-${#BASH_REMATCH[0]}+1}"; else case "$cmd" in *[![:space:]]*) ;; *) cmd="" ;; esac; fi
+  cmd="${cmd%"${cmd##*[![:space:]]}"}"
   # Strip one leading backslash (was sed 's/^\\//').
   #
   # v4.0.47: `case` to TEST, slice to CUT. The plain `${cmd#\\}` is O(n²) on

@@ -437,8 +437,8 @@ the shape above, then: `jq -n --arg c "$CMD" '{tool_name:"Bash",tool_input:{comm
 
 ## 10 — Quadratic regexes and bash trims in the detectors; long commands outrun the 15 s hook timeout
 
-**Found 2026-12-08** by the sibling probe that #9's Opus plan asked for. T2. **PR-A fixed (4.5.3,
-unreleased). PR-B (masked-grep regex, both detectors) still OPEN.**
+**Found 2026-12-08** by the sibling probe that #9's Opus plan asked for. T2. **PR-A (the regexes) fixed (4.5.3,
+unreleased). The bash trims and PR-B (masked-grep regex, both detectors) are still OPEN.**
 
 **Method.** `ast`-parse `hooks/safety-detect.py` and `hooks/env-file-detect.py`, resolve every
 string-literal `re.*` pattern, run each alone in a child killed at 45 s over prefixes x fillers x
@@ -451,7 +451,7 @@ produced most of the original `grep ` + spaces repro. The old trim is equally qu
 trailing tabs (0.466 s tabs vs 0.462 s spaces at 4k); the repro's tabs sat in the middle of the
 command, which that trim does not touch, so they reached Python.
 
-**Fixed in PR-A** (new `tests/test-reader-args-redos.sh`; its regression rows (all but X6a/X6b) fail on the old tree):
+**Fixed in PR-A** (new `tests/test-reader-args-redos.sh`; its rows fail on the old tree):
 
 | Where | Shape | Fix |
 |---|---|---|
@@ -459,7 +459,6 @@ command, which that trim does not touch, so they reached Python.
 | `_SENSITIVE_NAME_RE` (:319-:323 block) | `cat ` + a long run of dots or word chars | `_NAME_ANCHOR` lookbehind (name start, or after `.pub`: `id_rsa.pub*x.pem` still denies `*x.pem`). Fixed for dot/word runs; STILL quadratic on `.pub` runs (see Residuals) |
 | `_ARCHIVE_STDOUT_RE` (:648) | `tar` + a long whitespace run | `(?!\s)` after `tar\s+` and `unzip\s+` |
 | `check_env_file` split (:1247) | long whitespace around `;` | split on the separators, `strip()` each segment |
-| cmd-normalize.sh trim (:600, in `normalize_cmd`, `LC_ALL=C`) | trailing whitespace | anchored `[[ =~ [^[:space:]][[:space:]]*$ ]]` + slice (linear on bash 3.2 and glibc) |
 
 **Still OPEN (PR-B).** `_MASKED_GREP_RE` in `safety-detect.py` and `env-file-detect.py`:
 `grep` + a long tab or space run + a file argument is quadratic; a command of roughly 25k-36k
@@ -477,20 +476,23 @@ a `.pub` a valid start again. Candidate fix, not built: drop the lookbehind bran
 that also accepts the search start; needs the same differential fuzz.
 
 **RESIDUAL / UNKNOWN (new trims and leftovers):**
-- **Five trims keep the original glob form** (`_sc_wrapper_prelude_into` :268-270 and `split_segments`
-  :1261). They are still quadratic on bash 3.2 for a long trailing run: nested-group inputs such as
-  `( ( cat x )` + 32000 spaces + `)` cost about 20 s CPU there; the flat shapes are trimmed first at :600.
-  End to end, `{ cat x` + 32000 tabs + `}` through `safety.sh` took 19 s and was allowed on the old tree and
-  still does (past the 15 s hook timeout; bash 3.2 only).
-  Why not fixed: the anchored trim there corrupted multibyte input on Windows Git Bash
-  (`x` + NBSP + space became `x\302`, a torn character; the Windows gate caught it as T1 on CI run
-  48049617671; macOS and ubuntu passed). Cause not confirmed (likely a byte-count from the regex match
-  mixed with a character-count `${#v}` outside `LC_ALL=C`). Follow-up: a locale-safe trim for these
-  sites, with rows that pin each site (the reverted X7/X8 rows) and Windows in the proof.
-- The :600 trim runs under `LC_ALL=C` (`normalize_cmd`), so it is byte-exact; on a UTF-8 locale it
-  would not match a string holding invalid UTF-8 (not reachable from Claude Code).
-- Linux/glibc: ubuntu X6a passed with the anchored trim (the first, unanchored `[[:space:]]+$` trim
-  took 5.94 s CPU there and was replaced).
+- **ALL the bash trailing-whitespace trims keep the original glob form** (`cmd-normalize.sh` :268-270,
+  :600, :1261). That is the main cost of the original `grep ` + spaces repro and it is NOT fixed: on
+  bash 3.2 `cat` + 32000 trailing spaces costs 20-27 s CPU, `( ( cat x )` + 32000 spaces + `)` about 20 s,
+  and `{ cat x` + 32000 tabs + `}` took 19 s through `safety.sh` (allowed, past the 15 s hook timeout).
+  Three replacements were tried in PR #412 and each failed on another platform:
+  1. `[[ =~ [[:space:]]+$ ]]` + slice: quadratic on glibc, ubuntu CI X6a 5.94 s CPU for
+     `cat` + 32000 spaces + `x`.
+  2. Anchored `[^[:space:]][[:space:]]*$` + slice at all six sites: linear on glibc and macOS, but on
+     Windows Git Bash it tore a multibyte character in `split_segments` (`x` + NBSP + space became
+     `x\302`; Windows gate row T1, CI run 48049617671).
+  3. The same anchored trim at `normalize_cmd:600` only: the same tear on Windows even though
+     `normalize_cmd` runs under `LC_ALL=C` (CI run 48055135357). Cause unconfirmed (likely the regex
+     match length in bytes mixed with a character-count `${#v}`); reproduce on a Windows runner first.
+  Follow-up (T2, Opus plan first): a trim that is linear on bash 3.2 and glibc and byte-exact on
+  Windows Git Bash, with rows that pin every site (flat, nested group, `{` group, `split_segments`),
+  a multibyte row (NBSP, `é`), and a Windows dispatch run in the proof (PR CI skips Windows).
+  Untried: a capture group `([[:space:]]*)$` with `${v%"$ws"}` (about 1.4 s at 32k on bash 3.2).
 - `_READER_ARGS` is still quadratic across repeated reader matches that each re-scan a doomed
   quote: `"cat \\\"" + ")cat \\\""*4000` (28k chars) costs 4.5 s in the regex, 5 s end to end
   (under the timeout).
