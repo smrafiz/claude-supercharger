@@ -234,6 +234,23 @@ _SC_RD_RX='^([0-9]*|&)(>>|>[|&]?|<&?)[[:space:]]*('"'"'[^'"'"']*'"'"'|"[^"]*"|[^
 # `local LC_ALL=C` is restored on return. _sb_split: _sb_h = text before the first $2 in $1, _sb_t = after it.
 _sc_bytes_match() { local LC_ALL=C; [[ "$1" =~ $2 ]]; }
 _sb_split() { local LC_ALL=C; _sb_h="${1%%"$2"*}"; _sb_t="${1:${#_sb_h}+${#2}}"; }
+# Trailing-whitespace trim in O(n log n): the usual strip-by-longest-prefix-glob idiom is quadratic on a long run.
+# Glob-only on purpose: a regex [[:space:]] matches byte A0 on Windows where the glob does not. Result in _SC_RT.
+_sc_rtrim_into() {
+  local _rt_v="$1" _rt_n=${#1} _rt_lo=0 _rt_hi=0 _rt_k=1 _rt_m
+  case "$_rt_v" in *[[:space:]]) ;; *) _SC_RT=$_rt_v; return 0 ;; esac
+  while :; do
+    if [ "$_rt_k" -gt "$_rt_n" ]; then _rt_hi=$((_rt_n + 1)); break; fi
+    case "${_rt_v:_rt_n-_rt_k}" in *[![:space:]]*) _rt_hi=$_rt_k; break ;; esac
+    _rt_lo=$_rt_k; _rt_k=$((_rt_k * 2))
+  done
+  while [ $((_rt_hi - _rt_lo)) -gt 1 ]; do
+    _rt_m=$(( (_rt_lo + _rt_hi) / 2 ))
+    case "${_rt_v:_rt_n-_rt_m}" in *[![:space:]]*) _rt_hi=$_rt_m ;; *) _rt_lo=$_rt_m ;; esac
+  done
+  _SC_RT=${_rt_v:0:_rt_n-_rt_lo}
+  return 0
+}
 _sc_wrapper_prelude_into() {
   local cmd="$1"
   local _before_struct _cr _crt
@@ -265,9 +282,9 @@ _sc_wrapper_prelude_into() {
       # `)` glued to the last word, so `(rm -rf /)` was checked as `rm -rf /)` and
       # every target and end-anchored flag rule missed it.
       case "$cmd" in
-        '(('*)  cmd="${cmd#??}"; cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%))}" ;;
-        '('*)   cmd="${cmd#?}";  cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%)}" ;;
-        '{'*)   cmd="${cmd#?}";  cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%\}}"; cmd="${cmd%"${cmd##*[![:space:]]}"}"; cmd="${cmd%;}" ;;
+        '(('*)  cmd="${cmd#??}"; _sc_rtrim_into "$cmd"; cmd="$_SC_RT"; cmd="${cmd%))}" ;;
+        '('*)   cmd="${cmd#?}";  _sc_rtrim_into "$cmd"; cmd="$_SC_RT"; cmd="${cmd%)}" ;;
+        '{'*)   cmd="${cmd#?}";  _sc_rtrim_into "$cmd"; cmd="$_SC_RT"; cmd="${cmd%\}}"; _sc_rtrim_into "$cmd"; cmd="$_SC_RT"; cmd="${cmd%;}" ;;
       esac
       # v2.29.36: a `case` GLOB, not a regex. The regex form
       #   [[ "$cmd" =~ ^(if|then|...|!)[[:space:]]+ ]]
@@ -597,7 +614,7 @@ normalize_cmd() {
   # expansion is behavior-identical (verified by fuzz-safety + cmd-normalize tests).
   # Trim leading, then trailing whitespace (spaces + tabs).
   cmd="${cmd#"${cmd%%[![:space:]]*}"}"
-  cmd="${cmd%"${cmd##*[![:space:]]}"}"
+  _sc_rtrim_into "$cmd"; cmd="$_SC_RT"
   # Strip one leading backslash (was sed 's/^\\//').
   #
   # v4.0.47: `case` to TEST, slice to CUT. The plain `${cmd#\\}` is O(n²) on
@@ -1258,7 +1275,7 @@ split_segments() {
       local seg="$cmd"
       # Mirror the python per-segment logic (strip() first, THEN prefixes) so the
       # fast-path is self-contained and order-identical to the fork path.
-      seg="${seg#"${seg%%[![:space:]]*}"}"; seg="${seg%"${seg##*[![:space:]]}"}"
+      seg="${seg#"${seg%%[![:space:]]*}"}"; _sc_rtrim_into "$seg"; seg="$_SC_RT"
       _sc_wrapper_prelude_into "$seg"; seg="$_SC_WP"
       while [[ "$seg" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+ ]]; do seg="${seg#"${BASH_REMATCH[0]}"}"; done
       [ -n "$seg" ] && printf '%s\n' "$seg"
