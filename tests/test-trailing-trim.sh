@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Trailing-whitespace trim in hooks/cmd-normalize.sh (KNOWN-ISSUES #10, bash trims): the old idiom
 # X="${X%"${X##*[![:space:]]}"}" is quadratic on a long trailing run. _sc_rtrim_into is glob-only
-# (a regex [[:space:]] matches byte A0 on Windows, the glob does not) and linear. Same results, linear time.
+# (a regex [[:space:]] matches byte A0 on Windows, the glob does not) and linear. Same results on valid input (invalid UTF-8 may differ: the helper never tears a character), linear time.
 # SC_CMD_NORMALIZE overrides the file under test (mutation proofs point it at a copy).
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # shellcheck source=helpers.sh
@@ -82,7 +82,11 @@ if [ "$_f" = "n=2000 bad=0" ]; then pass; else fail "got: ${_f: -80}"; fi
 # comment), split_segments (per-segment trim in its no-separator fast path), _sc_wrapper_prelude_into
 # (the '((' '(' '{' arms). The unclosed rows (no `)`/`}`) are the ones whose trim sees the long run.
 rows=$(SRC="$SRC" BASHBIN="$BASH" CPU="$_CPU" python3 -I -c '
-import os, resource, subprocess
+import os, subprocess, time
+try:
+    import resource
+except ImportError:
+    resource = None  # native Windows python: no resource module, use wall time
 N = 32000
 S = " " * N
 T = "\t" * N
@@ -106,15 +110,19 @@ body = {
 cpu_max = float(os.environ["CPU"])
 for name, kind, cmd, want in rows:
     script = "source \"$SRC\"; IFS= read -r -d \"\" c; " + body[kind]
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    t0 = time.perf_counter()
     try:
         r = subprocess.run([os.environ["BASHBIN"], "-c", script], input=cmd.encode(), capture_output=True,
                            timeout=120, env=dict(os.environ))
         out = r.stdout.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         print(name, "slow:timeout"); continue
-    after = resource.getrusage(resource.RUSAGE_CHILDREN)
-    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+    if resource:
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+    else:
+        cpu = time.perf_counter() - t0
     if out != want:
         print(name, "bad:" + repr(out[:40]))
     else:
@@ -137,7 +145,7 @@ _site S9 'prelude { cat x + 32000 spaces, unclosed'
 
 # --- static lint ---------------------------------------------------------------------------------------
 begin_test "L1 lint: no old trailing-trim idiom in cmd-normalize.sh"
-_l=$(grep -nE '%"\$\{[a-z]+##\*\[!\[:space:\]\]\}"' "$SRC" || true)
+_l=$(grep -nE '%"\$\{[A-Za-z_][A-Za-z0-9_]*##\*\[!\[:space:\]\]\}"' "$SRC" || true)
 if [ -z "$_l" ]; then pass; else fail "$_l"; fi
 
 report
