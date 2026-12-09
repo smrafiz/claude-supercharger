@@ -1,0 +1,23 @@
+name: probe-diag
+on:
+  push:
+    branches: ['probe/diag-*']
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/toolpath-trim-10
+      - name: run the failing test, show every row
+        run: |
+          bash tests/test-toolpath-normalize.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee diag.log
+          echo "=== python: $(python3 --version 2>&1) HOME=$HOME"
+      - name: time all-whitespace 32000 through sc_norm_path
+        run: |
+          python3 -c 'import sys; sys.stdout.write(" "*32000+"\n")' > ws.txt
+          time bash -c 'source hooks/lib-toolpath.sh; IFS= read -r v < ws.txt; sc_norm_path v; printf "[%s]\n" "$v"'
