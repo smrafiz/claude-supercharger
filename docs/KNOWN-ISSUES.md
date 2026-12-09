@@ -435,57 +435,75 @@ no longer matches (sed rejects it).
 the shape above, then: `jq -n --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c}}' |
 /usr/bin/time -p bash hooks/safety.sh; echo rc=$?`.
 
-## 10 — Seven regexes in the detectors grow quadratically; a long `grep` command outruns the 15 s hook timeout
+## 10 — Quadratic regexes and bash trims in the detectors; long commands outrun the 15 s hook timeout
 
-**Found 2026-12-08** by the sibling probe that #9's Opus plan asked for. OPEN, not fixed; T2.
+**Found 2026-12-08** by the sibling probe that #9's Opus plan asked for. T2. **PR-A (the regexes) fixed (4.5.3,
+unreleased). The bash trims and PR-B (masked-grep regex, both detectors) are still OPEN.**
 
 **Method.** `ast`-parse `hooks/safety-detect.py` and `hooks/env-file-detect.py`, resolve every
-`re.*` first argument that is a string literal (through simple `NAME = "..."` and `+`
-concatenation), then run each pattern alone in a child killed at 45 s over 13 prefixes
-(`s/`, `sed 's/`, `cat `, `grep `, `socat `, `tar `, `unzip `, `curl `, quotes, none) x 15
-fillers (`\`, quotes, `&`, space, `/`, `x`, `O`, `"a" `, `'a' `, `\<LF>`, `$(`, backtick,
-`|`, `;`) x 32 and 4000 repetitions x with and without a trailing `;`. 103 patterns (94 + 9),
-0 compile errors, 0 timeouts, 7 over 0.2 s. Literal patterns only: runtime-built ones are not
-covered. One filler per input: mixed hostile input was not tried.
+string-literal `re.*` pattern, run each alone in a child killed at 45 s over prefixes x fillers x
+32..4000 repetitions: 103 patterns, 7 over 0.2 s. Then the ratio probe: double the input and
+compare CPU (4x per doubling = quadratic; 2x = linear), on the regex alone and through
+`bash hooks/safety.sh` with `SUPERCHARGER_DETECT_BUDGET_S=0`. Literal patterns only; one filler per
+input. The first write-up missed that the regex is not the whole cost: the bash trailing-whitespace
+trim at `hooks/cmd-normalize.sh:600` (`${v%"${v##*[![:space:]]}"}`) is quadratic on bash 3.2 and
+produced most of the original `grep ` + spaces repro. The old trim is equally quadratic on
+trailing tabs (0.466 s tabs vs 0.462 s spaces at 4k); the repro's tabs sat in the middle of the
+command, which that trim does not touch, so they reached Python.
 
-**The seven** (alone, same input doubled: 4x per doubling, i.e. quadratic):
+**Fixed in PR-A** (new `tests/test-reader-args-redos.sh`; its rows fail on the old tree):
 
-| Line | Shape that is slowest | 2k | 4k | 8k | 16k |
-|---|---|---|---|---|---|
-| safety-detect.py:317 (`.env` pattern) | `socat ` + `O`s | 0.15 s | 0.59 s | 2.32 s | 10.57 s |
-| safety-detect.py:641 (`_ARCHIVE_STDOUT_RE`) | `tar ` + spaces + `;` | 0.11 s | 0.42 s | 1.69 s | 6.95 s |
-| safety-detect.py:1126 (grep args, `_MASKED_GREP_RE` family) | `grep ` + spaces | 0.09 s | 0.34 s | 1.38 s | 5.56 s |
-| env-file-detect.py:96 (same grep regex) | `grep ` + spaces + `;` | 0.08 s | 0.34 s | 1.41 s | 5.56 s |
-| safety-detect.py:1053 `\|[\s\S]*?\bxargs\b[\s\S]*?\bcat\b` | `\|` x n | 0.04 s | 0.18 s | 0.75 s | 2.95 s |
-| safety-detect.py:1055 `\|[\s\S]*?\b(cat\|less\|...)\b` | `\|` x n | 0.05 s | 0.19 s | 0.75 s | 3.12 s |
-| safety-detect.py:1087 `\|[\s\S]*?\b(xargs\|cat\|...)\b` | `\|` x n | 0.04 s | 0.20 s | 0.78 s | 3.03 s |
-
-**Reachability, end to end** (`bash hooks/safety.sh`, `SUPERCHARGER_DETECT_BUDGET_S=2`, this Mac):
-`socat`, `tar`, `unzip`, `echo '` + `|` and `unzip |;` shapes finished in 0.0-0.4 s at 4k, 16k
-and 64k (gates or the work cap stop them first). The `grep ` + spaces shape did **not**:
-
-| Command size | Time | Verdict |
+| Where | Shape | Fix |
 |---|---|---|
-| 4,000 | 0.4 s | allow |
-| 16,000 | 4.7 s | allow |
-| 24,000 | 11.0 s | allow |
-| 32,000 | 18.2 s | allow (past the 15 s hook timeout) |
-| 40,000+ | 0.1 s | ask (the size cap) |
+| `_READER_ARGS` (safety-detect.py) | `cat ` + `"\` runs | tail alternative parses the rest of the line once after a quote that cannot close |
+| `_SENSITIVE_NAME_RE` (:319-:323 block) | `cat ` + a long run of dots or word chars | `_NAME_ANCHOR` lookbehind (name start, or after `.pub`: `id_rsa.pub*x.pem` still denies `*x.pem`). Fixed for dot/word runs; STILL quadratic on `.pub` runs (see Residuals) |
+| `_ARCHIVE_STDOUT_RE` (:648) | `tar` + a long whitespace run | `(?!\s)` after `tar\s+` and `unzip\s+` |
+| `check_env_file` split (:1247) | long whitespace around `;` | split on the separators, `strip()` each segment |
 
-So a window of roughly 25k-36k characters of grep-shaped input overruns the 15 s timeout
-before the cap catches it; a killed hook allows unless registered with `onFailure: block`
-(on Claude Code 2.1.295+ a hook timeout with `onFailure:block` is a deny). The cap threshold
-sits between 32k and 40k: not pinned down. Pre-existing; the window is narrow and unusual.
+**Still OPEN (PR-B).** `_MASKED_GREP_RE` in `safety-detect.py` and `env-file-detect.py`:
+`grep` + a long tab or space run + a file argument is quadratic; a command of roughly 25k-36k
+characters overruns the 15 s timeout before the size cap (between 32k and 40k) catches it. A killed
+hook allows unless registered with `onFailure: block`. Candidate: one right-to-left pass that
+computes each args end once per command; it must be fuzzed old vs new (quoting shapes included)
+before it ships. The `grep` + tabs + `x zz.pem` end-to-end row belongs to that PR.
 
-**Likely fix** (for the Opus plan, not decided): make `_READER_ARGS` (safety-detect.py:567) and the
-same-shape grep regex linear. The bare `["']` alternative overlaps a quoted-string start, the
-pre-fix shape of #274's `_MASKED_GREP_RE`; `_READER_ARGS` also feeds `check_sensitive_read`, so
-a rewrite that narrows it can lose denies (#9's round-1 MUST: model the shell's unquoting and
-fuzz old vs new). The other five are shielded end to end; list them in Issues unless the plan
-finds a reachable window. A cheaper alternative, lowering the cap, asks on more legitimate long
-commands.
+**OPEN residual: `_SENSITIVE_NAME_RE` on `.pub` runs.** `cat ` + `.pub`*n + ` k`: search CPU
+0.27 s at 4k, 1.14 s at 8k, 16 s at 32k (old pattern about 4x slower). End to end through
+`safety.sh` with the `wallet` gate word, 32,006 chars: 34 s new (allows, past the 15 s hook
+timeout) vs over 90 s old. Cause: the `(?<=\.pub)` branch of the anchor makes every position after
+a `.pub` a valid start again. Candidate fix, not built: drop the lookbehind branch, and in
+`_secret_match` resume after a skipped `.pub` match with `search(text, m.end())` using an anchor
+that also accepts the search start; needs the same differential fuzz.
 
-**Reproduce.** The probe lives in the session scratchpad (session-scoped, may be gone): rebuild
-it from the method above. End to end: build `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`
-in python (not the shell) and run it through `bash hooks/safety.sh`, timing it.
+**RESIDUAL / UNKNOWN (new trims and leftovers):**
+- **ALL the bash trailing-whitespace trims keep the original glob form** (`cmd-normalize.sh` :268-270,
+  :600, :1261). That is the main cost of the original `grep ` + spaces repro and it is NOT fixed: on
+  bash 3.2 `cat` + 32000 trailing spaces costs 20-27 s CPU, `( ( cat x )` + 32000 spaces + `)` about 20 s,
+  and `{ cat x` + 32000 tabs + `}` took 19 s through `safety.sh` (allowed, past the 15 s hook timeout).
+  Three replacements were tried in PR #412 and each failed on another platform:
+  1. `[[ =~ [[:space:]]+$ ]]` + slice: quadratic on glibc, ubuntu CI X6a 5.94 s CPU for
+     `cat` + 32000 spaces + `x`.
+  2. Anchored `[^[:space:]][[:space:]]*$` + slice at all six sites: linear on glibc and macOS, but on
+     Windows Git Bash it tore a multibyte character in `split_segments` (`x` + NBSP + space became
+     `x\302`; Windows gate row T1, CI run 48049617671).
+  3. The same anchored trim at `normalize_cmd:600` only: the same tear on Windows even though
+     `normalize_cmd` runs under `LC_ALL=C` (CI run 48055135357). Cause unconfirmed (likely the regex
+     match length in bytes mixed with a character-count `${#v}`); reproduce on a Windows runner first.
+  Follow-up (T2, Opus plan first): a trim that is linear on bash 3.2 and glibc and byte-exact on
+  Windows Git Bash, with rows that pin every site (flat, nested group, `{` group, `split_segments`),
+  a multibyte row (NBSP, `é`), and a Windows dispatch run in the proof (PR CI skips Windows).
+  Untried: a capture group `([[:space:]]*)$` with `${v%"$ws"}` (about 1.4 s at 32k on bash 3.2).
+- `_READER_ARGS` is still quadratic across repeated reader matches that each re-scan a doomed
+  quote: `"cat \\\"" + ")cat \\\""*4000` (28k chars) costs 4.5 s in the regex, 5 s end to end
+  (under the timeout).
+- The leading-whitespace trim `${cmd#"${cmd%%[![:space:]]*}"}` is still quadratic (0.38 s at 16k
+  leading spaces).
 
+**Residuals, not fixed:** the DNS-lookup regex at safety-detect.py:~1360 (about 8 s on the probe
+input); the `curl`/`wget` regexes at :1109 and :1326 (6-12 s); `tar\t` repeated per start (5.4 s CPU, regex only);
+the same trim idiom in `hooks/lib-toolpath.sh:40` and `hooks/agent-allowlist-guard.sh:142`
+(unmeasured); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
+
+**Reproduce.** Build the command in python, never the shell, e.g.
+`{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`, run it through
+`bash hooks/safety.sh`, and time it; halve and double the size to read the ratio.
