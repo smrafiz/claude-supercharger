@@ -17,7 +17,15 @@ _LCS="C ${_UTF:+$_UTF}"
 
 # --- unit rows ----------------------------------------------------------------------------------------
 _bn() { # input -> "[<result>]"
-  LC_ALL=C LIB="$LIB" "$BASH" -c 'source "$LIB"; _sc_basename_into "$1"; printf "[%s]" "$_SC_BN"' _ "$1" 2>&1
+  # 60 s cap: a removed bound check in _sc_basename_into never ends, and CI must fail rather than hang
+  LC_ALL=C LIB="$LIB" BASHBIN="$BASH" python3 -I -c '
+import os, subprocess, sys
+try:
+    r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; _sc_basename_into \"$1\"; printf \"[%s]\" \"$_SC_BN\"", "_", sys.argv[1]], capture_output=True, timeout=60)
+    sys.stdout.write((r.stdout + r.stderr).decode("utf-8", "replace"))
+except subprocess.TimeoutExpired:
+    sys.stdout.write("HANG")
+' "$1" 2>&1
 }
 _u() { # name, input, expected
   begin_test "U $1: _sc_basename_into"
@@ -53,13 +61,23 @@ sys.stdout.buffer.write(b"\0".join(s.encode() for s in out) + b"\0")
 ' > "$_hang"
 for _lc in $_LCS; do
   begin_test "H hang rows ($_lc): long last components terminate and are correct"
-  got=$(LC_ALL="$_lc" LIB="$LIB" HG="$_hang" "$BASH" -c '
+  # A removed bound check in _sc_basename_into never ends: cap it so CI fails instead of hanging.
+  got=$(LC_ALL="$_lc" LIB="$LIB" HG="$_hang" BASHBIN="$BASH" python3 -I -c '
+import os, subprocess
+child = r"""
 source "$LIB"; n=0; bad=""
 while IFS= read -r -d "" in && IFS= read -r -d "" want; do
   n=$((n + 1)); _sc_basename_into "$in"
   [ "$_SC_BN" = "$want" ] || bad="$bad ${#in}"
 done < "$HG"
-echo "n=$n bad=[$bad]"' 2>&1)
+echo "n=$n bad=[$bad]"
+"""
+try:
+    r = subprocess.run([os.environ["BASHBIN"], "-c", child], capture_output=True, timeout=60)
+    print((r.stdout + r.stderr).decode("utf-8", "replace").strip())
+except subprocess.TimeoutExpired:
+    print("HANG")
+' 2>&1)
   case "$got" in "n=43 bad=[]") pass ;; *) fail "$got" ;; esac
 done
 rm -f "$_hang"
@@ -79,7 +97,9 @@ sys.stdout.buffer.write(b"\0".join(out) + b"\0")
 ' > "$_fz"
 for _lc in $_LCS; do
   begin_test "F-B fuzz ($_lc): 15000 strings + invalid bytes, helper equals the old line"
-  got=$(LC_ALL="$_lc" LIB="$LIB" FZ="$_fz" "$BASH" -c '
+  got=$(LC_ALL="$_lc" LIB="$LIB" FZ="$_fz" BASHBIN="$BASH" python3 -I -c '
+import os, subprocess
+child = r"""
 source "$LIB"; n=0; bad=0
 while IFS= read -r -d "" s; do
   n=$((n + 1))
@@ -87,7 +107,14 @@ while IFS= read -r -d "" s; do
   _sc_basename_into "$s"
   [ "$fp" = "$_SC_BN" ] || bad=$((bad + 1))
 done < "$FZ"
-echo "n=$n bad=$bad"' 2>&1)
+echo "n=$n bad=$bad"
+"""
+try:
+    r = subprocess.run([os.environ["BASHBIN"], "-c", child], capture_output=True, timeout=120)
+    print((r.stdout + r.stderr).decode("utf-8", "replace").strip())
+except subprocess.TimeoutExpired:
+    print("HANG")
+' 2>&1)
   if [ "$got" = "n=15006 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
 done
 rm -f "$_fz"
@@ -98,7 +125,7 @@ _rec() { # name, locale, kind (pad|long|longslash)
   begin_test "T-D $1 ($2): sc_record_blocked_file records the exact name and is fast"
   local res
   res=$(LIB="$LIB" BASHBIN="$BASH" LCV="$2" KIND="$3" CPU="$_CPU" python3 -I -c '
-import json, os, subprocess, tempfile, time
+import json, os, shutil, subprocess, tempfile, time
 try:
     import resource
 except ImportError:
@@ -111,27 +138,30 @@ cases = {
 }
 fp, want = cases[os.environ["KIND"]]
 state = tempfile.mkdtemp()
-payload = json.dumps({"session_id": "s1", "tool_name": "Read", "tool_input": {"file_path": fp}})
-env = dict(os.environ, LC_ALL=os.environ["LCV"], SUPERCHARGER_STATE=state)
-before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
-t0 = time.perf_counter()
 try:
-    r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; _INPUT=$(cat); sc_record_blocked_file"],
-                       input=payload.encode(), capture_output=True, timeout=120, env=env)
-except subprocess.TimeoutExpired:
-    print("SLOW timeout"); raise SystemExit
-if resource:
-    a = resource.getrusage(resource.RUSAGE_CHILDREN)
-    dt = (a.ru_utime - before.ru_utime) + (a.ru_stime - before.ru_stime)
-else:
-    dt = time.perf_counter() - t0
-try:
-    got = open(os.path.join(state, "scope", ".blocked-files-s1"), "rb").read().decode("utf-8", "replace")
-except OSError:
-    got = "<no file>"
-if got != want + "\n": print("WRONG", repr(got[:40]), len(got))
-elif dt > float(os.environ["CPU"]): print("SLOW %.2fs" % dt)
-else: print("OK")
+    payload = json.dumps({"session_id": "s1", "tool_name": "Read", "tool_input": {"file_path": fp}})
+    env = dict(os.environ, LC_ALL=os.environ["LCV"], SUPERCHARGER_STATE=state)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    t0 = time.perf_counter()
+    try:
+        r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; _INPUT=$(cat); sc_record_blocked_file"],
+                           input=payload.encode(), capture_output=True, timeout=120, env=env)
+    except subprocess.TimeoutExpired:
+        print("SLOW timeout"); raise SystemExit
+    if resource:
+        a = resource.getrusage(resource.RUSAGE_CHILDREN)
+        dt = (a.ru_utime - before.ru_utime) + (a.ru_stime - before.ru_stime)
+    else:
+        dt = time.perf_counter() - t0
+    try:
+        got = open(os.path.join(state, "scope", ".blocked-files-s1"), "rb").read().decode("utf-8", "replace")
+    except OSError:
+        got = "<no file>"
+    if got != want + "\n": print("WRONG", repr(got[:40]), len(got))
+    elif dt > float(os.environ["CPU"]): print("SLOW %.2fs" % dt)
+    else: print("OK")
+finally:
+    shutil.rmtree(state, ignore_errors=True)
 ' 2>&1)
   if [ "$res" = OK ]; then pass; else fail "$res"; fi
 }

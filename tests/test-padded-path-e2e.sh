@@ -19,7 +19,7 @@ HOOKS, BASH = os.environ["HOOKS"], os.environ["BASHBIN"]
 bound = float(os.environ["BOUND"])
 N = 131072
 PAD = " " * N
-root = tempfile.mkdtemp()
+root = os.path.realpath(tempfile.mkdtemp())  # no symlinked parent (macOS /var): the decoy must be the only link in the path
 proj = os.path.join(root, "proj"); out = os.path.join(root, "out"); home = os.path.join(root, "home"); st = os.path.join(root, "st")
 for d in (proj, out, home, st, os.path.join(home, ".ssh")):
     os.makedirs(d)
@@ -32,11 +32,12 @@ os.makedirs(os.path.join(decoy, ".github", "workflows"))
 open(os.path.join(decoy, ".github", "workflows", "ci.yml"), "w").write("name: y\n")
 os.symlink(os.path.join(decoy, ".github", "workflows", "ci.yml"), os.path.join(decoy, "notes.txt"))
 n = [0]
-def run(hook, args, tool, fp, cwd, hm=home):
+def run(hook, args, tool, fp, cwd, hm=home, fix=None):
     n[0] += 1
     ti = {"file_path": fp}
     if tool == "Write": ti["content"] = "x"
     payload = json.dumps({"tool_name": tool, "cwd": cwd, "session_id": "e2e%d" % n[0], "tool_input": ti})
+    if fix: payload = payload.replace(*fix)
     env = dict(os.environ, HOME=hm, SUPERCHARGER_STATE=st, LC_ALL="C")
     t0 = time.perf_counter()
     try:
@@ -61,6 +62,15 @@ rc, so, dt = run("critical-infra-guard.sh", [], "Edit", note, decoy); emit("E6-b
 rc, so, dt = run("critical-infra-guard.sh", [], "Edit", "  " + note, decoy); emit("E6-lead", "\"ask\"" in so, "no ask: " + so[:40], dt)
 rc, so, dt = run("critical-infra-guard.sh", [], "Edit", note + "  ", decoy); emit("E6-trail", "\"ask\"" in so, "no ask: " + so[:40], dt)
 rc, so, dt = run("critical-infra-guard.sh", [], "Edit", "~/notes.txt", decoy, hm=decoy); emit("E6-tilde", "\"ask\"" in so, "no ask: " + so[:40], dt)
+# decoy names whose JSON spelling carries an escape (\" \\ \t \u0001 \/): the raw capture is not the on-disk name
+target = os.path.join(decoy, ".github", "workflows", "ci.yml")
+for row, nm in (("E6-quote", "a\"b.txt"), ("E6-bslash", "a\\b.txt"), ("E6-tab", "a\tb.txt"), ("E6-ctl", "x\x01y")):
+    try:
+        os.symlink(target, os.path.join(decoy, nm))
+    except OSError:
+        emit(row, True, "", 0); continue
+    rc, so, dt = run("critical-infra-guard.sh", [], "Edit", os.path.join(decoy, nm), decoy); emit(row, "\"ask\"" in so, "no ask: " + so[:40], dt)
+rc, so, dt = run("critical-infra-guard.sh", [], "Edit", note, decoy, fix=("/notes.txt", "\\/notes.txt")); emit("E6-fslash", "\"ask\"" in so, "no ask: " + so[:40], dt)
 rc, so, dt = run("scope-guard.sh", ["check"], "Edit", PAD + os.path.join(proj, "in.txt") + PAD, proj); emit("SG-check", rc == 0, "rc=%s" % rc, dt)
 key = os.path.join(home, ".ssh", "id_rsa")
 rc, so, dt = run("env-file-guard.sh", [], "Read", key, proj); emit("EF-base", rc == 2, "rc=%s" % rc, dt)
@@ -84,6 +94,11 @@ _row E6-base 'E-6 decoy symlink: plain spelling asks (baseline)'
 _row E6-lead 'E-6 decoy symlink: leading-space spelling asks'
 _row E6-trail 'E-6 decoy symlink: trailing-space spelling asks'
 _row E6-tilde 'E-6 decoy symlink: ~ spelling (temporary HOME) asks'
+_row E6-quote 'E-6 decoy symlink: name with a double quote (JSON \") asks'
+_row E6-bslash 'E-6 decoy symlink: name with a backslash (JSON \\) asks'
+_row E6-tab 'E-6 decoy symlink: name with a tab (JSON \t mid-name) asks'
+_row E6-ctl 'E-6 decoy symlink: name with a control char (JSON \u0001 mid-name) asks'
+_row E6-fslash 'E-6 decoy symlink: mid-path JSON \/ spelling asks'
 _row SG-check 'scope-guard check: padded path exits 0 under bound'
 _row EF-base 'env-file-guard: Read of the credential file denied (baseline)'
 _row EF-trail 'env-file-guard: 128k trailing pad on the credential path: rc 2 and a deny, under bound'
