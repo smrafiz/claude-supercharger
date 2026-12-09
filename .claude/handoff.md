@@ -4,16 +4,16 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-08 evening (session `2a32f519`, "Claude SC").*
-- master `6a2fc62f` (#411 docs); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409.
-- **PR #412 OPEN, RED** (`fix/readerargs-linear-10`, head `9f8d4f9e`): KNOWN-ISSUES #10 part A. Only the Windows gate fails (row T1: the anchored `[[ =~ ]]` trim at `cmd-normalize.sh:600` tears multibyte input on Windows Git Bash). ubuntu + macOS + 4 Windows shards green. Next: revert the :600 trim and the rows that pin it, redispatch CI, merge on green (user authorised push/PR/merge on green).
-- Open follow-ups: bash trim (needs Windows proof), PR-B masked-grep, `.pub`-run quadratic, Readback coexistence C2/C3/C7, C8 (waiting on their fixture path), C6, C5 (replay first); **D3 needs the user's confirmation**.
-- Per-machine: disk free swung to ~2 GB on this Mac mid-session; autopilot window expired 17:59.
+*Verified 2026-12-09 (session `2a32f519`, "Claude SC").*
+- master `5c88a639` (#412 squash: KNOWN-ISSUES #10 part A, regexes only; its subject says "bash trims" but NO trim is in it) on `6a2fc62f`; last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412.
+- #412 CI on `0aafd72c` (tested sha = PR head): all green incl. Windows gate + 4 shards + ubuntu + macOS (dispatch run 48221078104). The bash trailing-whitespace trims in `cmd-normalize.sh` are **unchanged and still quadratic on bash 3.2** (3 replacement designs failed glibc/Windows; see KNOWN-ISSUES #10).
+- Open follow-ups: bash trim (T2, Windows+glibc proof in the plan), PR-B masked-grep, `.pub`-run quadratic, Readback coexistence C2/C3/C7, C8 (waiting on their fixture path), C6, C5 (replay first); **D3 needs the user's confirmation**.
+- Per-machine: autopilot window on this Mac ends 17:23 on 2026-12-09; disk free swung to ~2 GB on 2026-12-08, 39 GB on 2026-12-09.
 - Installed here: not rechecked (4.5.2 per the previous session; per-machine, mac).
 
 ### Log
 #### 2026-12-08 — 2a32f519
-Opus plan for #10 found the doc's cause wrong (bash trim, not the regex) and 3 more reachable fail-opens; built PR #412 (R1-R3, no MUST) but three bash-trim designs each failed a different platform (glibc quadratic; Windows multibyte tear twice). Replied to the Readback coexistence request (accepts + narrowed C6). Nothing merged.
+Opus plan for #10 found the doc's cause wrong (bash trim, not the regex) and 3 more reachable fail-opens; built PR #412 (R1-R3, no MUST); three bash-trim designs each failed a different platform (glibc quadratic; Windows multibyte tear twice), so #412 shipped the regex fixes only and was merged green 2026-12-09 (`5c88a639`). Replied to the Readback coexistence request (accepts + narrowed C6).
 Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
 
 #### 2026-12-08 — 7727109f (deep)
