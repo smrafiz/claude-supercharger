@@ -20,7 +20,8 @@
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
-LIB="$REPO_DIR/hooks/lib-toolpath.sh"
+# SC_LIB_TOOLPATH overrides the file under test (mutation proofs point it at a copy).
+LIB="${SC_LIB_TOOLPATH:-$REPO_DIR/hooks/lib-toolpath.sh}"
 
 echo "=== Tool-Path Normalisation Tests ==="
 
@@ -113,6 +114,67 @@ case "$(_tp_pg "$_TP_REL/x.txt")" in
   '') fail "tilde escaped the project boundary — read as a write INSIDE it" ;;
   *) fail "unexpected path-guard output" ;;
 esac
+
+# --- trailing trim: linear, glob-only (KNOWN-ISSUES #10) ---------------------------------------------
+# The old idiom X="${X%"${X##*[![:space:]]}"}" is quadratic on a long trailing run (bash 3.2: ~5 s at 16k).
+# All-whitespace gets 5x: its cost is the separate leading trim (~2 s here), not this one. A hung path guard fails open. Each row: child bash sources LIB, normalises, prints "[result]".
+_TP_CPU=2
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _TP_CPU=4 ;; esac
+_tp_timed() { # name, kind (sp|tab|tilde|all)
+  begin_test "T $1: 32000-char trailing run is exact and fast"
+  local res
+  res=$(LIB="$LIB" BASHBIN="$BASH" HOMEV="$HOME" KIND="$2" CPU="$_TP_CPU" LC_ALL=C python3 -I -c '
+import os, subprocess, time
+N = 32000
+S, T = " " * N, "\t" * N
+ins = {"sp": "/tmp/x" + S, "tab": "/tmp/x" + T, "tilde": "~/a" + S, "all": S}
+# Ask the same bash for HOME: native Windows python sees the C:\ spelling of HOMEV, bash prints /c/...
+home = subprocess.run([os.environ["BASHBIN"], "-c", "printf %s \"$HOME\""], capture_output=True).stdout.decode("utf-8", "replace")
+wants = {"sp": "/tmp/x", "tab": "/tmp/x", "tilde": home + "/a", "all": ""}
+k = os.environ["KIND"]
+t0 = time.perf_counter()
+try:
+    r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; IFS= read -r v; sc_norm_path v; printf \"[%s]\" \"$v\""],
+                       input=(ins[k] + "\n").encode(), capture_output=True, timeout=120)
+except subprocess.TimeoutExpired:
+    print("SLOW timeout"); raise SystemExit
+dt = time.perf_counter() - t0
+got = r.stdout.decode("utf-8", "replace")
+if got != "[" + wants[k] + "]": print("WRONG", got[:60])
+elif dt > float(os.environ["CPU"]) * (5 if k == "all" else 1): print("SLOW %.2fs" % dt)
+else: print("OK")
+' 2>&1)
+  if [ "$res" = OK ]; then pass; else fail "$res"; fi
+}
+_tp_timed spaces sp
+_tp_timed tabs tab
+_tp_timed tilde-spaces tilde
+_tp_timed all-whitespace all
+
+_tp_bytes() { # name, input, expected, locale — compares "[result]"
+  begin_test "T $1 ($4 locale)"
+  local got
+  got=$(LC_ALL="$4" LIB="$LIB" "$BASH" -c 'source "$LIB"; v="$1"; sc_norm_path v; printf "[%s]" "$v"' _ "$2" 2>&1)
+  if [ "$got" = "[$3]" ]; then pass; else fail "got: $got want: [$3]"; fi
+}
+_NB=$'\302\240'
+_TP_UTF=$(locale -a 2>/dev/null | grep -i -m1 'en_US.utf-\{0,1\}8')
+for _lc in C ${_TP_UTF:+"$_TP_UTF"}; do
+  # NBSP: only byte-exact in C; a UTF-8 glob may call it a space, as the old idiom does.
+  [ "$_lc" = C ] && _tp_bytes nbsp-kept "/tmp/x$_NB" "/tmp/x$_NB" "$_lc"
+  [ "$_lc" = C ] && _tp_bytes nbsp-then-space "/tmp/x$_NB " "/tmp/x$_NB" "$_lc"
+  _tp_bytes lead-trail-ws "  /a/b  " "/a/b" "$_lc"
+done
+
+begin_test "T lint: lib-toolpath.sh has no quadratic trailing-trim idiom"
+if grep -qE '%"\$\{[A-Za-z_][A-Za-z0-9_]*##\*\[!\[:space:\]\]\}"' "$LIB"; then
+  fail "old idiom present"; else pass; fi
+
+begin_test "T drift: _sc_np_rtrim_into body equals cmd-normalize.sh _sc_rtrim_into"
+_fn() { awk -v n="$2" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' "$1"; }
+_a=$(_fn "$LIB" _sc_np_rtrim_into | sed -e 's/_sc_np_rtrim_into/_sc_rtrim_into/g' -e 's/_SC_NP_RT/_SC_RT/g' -e 's/_nr_/_rt_/g')
+_b=$(_fn "$REPO_DIR/hooks/cmd-normalize.sh" _sc_rtrim_into)
+if [ -n "$_b" ] && [ "$_a" = "$_b" ]; then pass; else fail "helper copies differ or missing"; fi
 
 rm -rf "$_TP_D"
 

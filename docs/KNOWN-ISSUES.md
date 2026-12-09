@@ -494,9 +494,16 @@ that also accepts the search start; needs the same differential fuzz.
 
 **Residuals, not fixed:** the DNS-lookup regex at safety-detect.py:~1360 (about 8 s on the probe
 input); the `curl`/`wget` regexes at :1109 and :1326 (6-12 s); `tar\t` repeated per start (5.4 s CPU, regex only);
-the same trim idiom in `hooks/lib-toolpath.sh:40` (`sc_norm_path` on the Edit/Write `file_path`,
-used by about 10 hooks; 4.7 s CPU at 16000 trailing spaces in the C locale: OPEN, next T2 item) and
-`hooks/agent-allowlist-guard.sh:142` (input already trimmed, not reachable); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
+`hooks/lib-toolpath.sh` `sc_norm_path` (Edit/Write `file_path`, 17 call sites): the TRAILING trim is
+FIXED in PR-D (`_sc_np_rtrim_into`, a drift-linted copy of the cmd-normalize helper). STILL OPEN
+(Opus R1 on PR-D, UTF-8 locale, through path-guard / critical-infra / scope-guard): the LEADING trim
+`${v#"${v%%[![:space:]]*}"}` is quadratic (13 s at 64k leading spaces, about 45 s at 128k, so a padded
+path outruns the 15 s hook timeout and a killed hook allows), and `hooks/lib-deny.sh:83`
+(`sc_record_blocked_file`: `fp="${fp##*/}"; fp="${fp##*\\}"`) is quadratic on the raw path before the deny
+JSON prints (31 s at 128k trailing spaces on a denied `~/.ssh/id_rsa`). Also the leading trim at
+`cmd-normalize.sh:1261` and `hooks/agent-allowlist-guard.sh:142` (probably unreachable: input already
+trimmed; unchecked end to end). Whether Claude Code accepts a path padded to 64k+ is unchecked, which
+decides exploit versus plain DoS. Follow-up T2 (Opus plan first); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
 
 **Reproduce.** Build the command in python, never the shell, e.g.
 `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`, run it through
