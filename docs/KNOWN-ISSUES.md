@@ -438,7 +438,8 @@ the shape above, then: `jq -n --arg c "$CMD" '{tool_name:"Bash",tool_input:{comm
 ## 10 — Quadratic regexes and bash trims in the detectors; long commands outrun the 15 s hook timeout
 
 **Found 2026-12-08** by the sibling probe that #9's Opus plan asked for. T2. **PR-A (the regexes) fixed (4.5.3,
-unreleased). The bash trims and PR-B (masked-grep regex, both detectors) are still OPEN.**
+unreleased). The `cmd-normalize.sh` trims are fixed in PR-C (glob-only helper `_sc_rtrim_into`). PR-B
+(masked-grep regex, both detectors) and the `lib-toolpath.sh:40` trim are still OPEN.**
 
 **Method.** `ast`-parse `hooks/safety-detect.py` and `hooks/env-file-detect.py`, resolve every
 string-literal `re.*` pattern, run each alone in a child killed at 45 s over prefixes x fillers x
@@ -476,23 +477,15 @@ a `.pub` a valid start again. Candidate fix, not built: drop the lookbehind bran
 that also accepts the search start; needs the same differential fuzz.
 
 **RESIDUAL / UNKNOWN (new trims and leftovers):**
-- **ALL the bash trailing-whitespace trims keep the original glob form** (`cmd-normalize.sh` :268-270,
-  :600, :1261). That is the main cost of the original `grep ` + spaces repro and it is NOT fixed: on
-  bash 3.2 `cat` + 32000 trailing spaces costs 20-27 s CPU, `( ( cat x )` + 32000 spaces + `)` about 20 s,
-  and `{ cat x` + 32000 tabs + `}` took 19 s through `safety.sh` (allowed, past the 15 s hook timeout).
-  Three replacements were tried in PR #412 and each failed on another platform:
-  1. `[[ =~ [[:space:]]+$ ]]` + slice: quadratic on glibc, ubuntu CI X6a 5.94 s CPU for
-     `cat` + 32000 spaces + `x`.
-  2. Anchored `[^[:space:]][[:space:]]*$` + slice at all six sites: linear on glibc and macOS, but on
-     Windows Git Bash it tore a multibyte character in `split_segments` (`x` + NBSP + space became
-     `x\302`; Windows gate row T1, CI run 48049617671).
-  3. The same anchored trim at `normalize_cmd:600` only: the same tear on Windows even though
-     `normalize_cmd` runs under `LC_ALL=C` (CI run 48055135357). Cause unconfirmed (likely the regex
-     match length in bytes mixed with a character-count `${#v}`); reproduce on a Windows runner first.
-  Follow-up (T2, Opus plan first): a trim that is linear on bash 3.2 and glibc and byte-exact on
-  Windows Git Bash, with rows that pin every site (flat, nested group, `{` group, `split_segments`),
-  a multibyte row (NBSP, `é`), and a Windows dispatch run in the proof (PR CI skips Windows).
-  Untried: a capture group `([[:space:]]*)$` with `${v%"$ws"}` (about 1.4 s at 32k on bash 3.2).
+- **FIXED in PR-C: the `cmd-normalize.sh` trailing trims** (:268-270 twice, :600, :1261) now call
+  `_sc_rtrim_into`: a fast-path glob test, then doubling and bisection over `${v:off}` slices. It uses
+  only the glob, `${#v}` and substring slices, so it is linear on bash 3.2 and glibc and cannot tear
+  a character on Windows Git Bash. Three regex designs failed first in PR #412 (quadratic on glibc;
+  anchored form tore NBSP on Windows). Cause of the Windows tear, confirmed by probe run 48228303225:
+  MSYS regex `[[:space:]]` matches byte A0 while the bash glob does not, and the match length is in
+  bytes. New `tests/test-trailing-trim.sh` (56 rows; each of the six sites mutation-proved). Known
+  difference: on invalid UTF-8 in a UTF-8 locale the helper can strip more or less than the old trim
+  (never tears a character); valid input is identical (fuzzed, 0 diffs).
 - `_READER_ARGS` is still quadratic across repeated reader matches that each re-scan a doomed
   quote: `"cat \\\"" + ")cat \\\""*4000` (28k chars) costs 4.5 s in the regex, 5 s end to end
   (under the timeout).
@@ -501,8 +494,9 @@ that also accepts the search start; needs the same differential fuzz.
 
 **Residuals, not fixed:** the DNS-lookup regex at safety-detect.py:~1360 (about 8 s on the probe
 input); the `curl`/`wget` regexes at :1109 and :1326 (6-12 s); `tar\t` repeated per start (5.4 s CPU, regex only);
-the same trim idiom in `hooks/lib-toolpath.sh:40` and `hooks/agent-allowlist-guard.sh:142`
-(unmeasured); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
+the same trim idiom in `hooks/lib-toolpath.sh:40` (`sc_norm_path` on the Edit/Write `file_path`,
+used by about 10 hooks; 4.7 s CPU at 16000 trailing spaces in the C locale: OPEN, next T2 item) and
+`hooks/agent-allowlist-guard.sh:142` (input already trimmed, not reachable); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
 
 **Reproduce.** Build the command in python, never the shell, e.g.
 `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`, run it through
