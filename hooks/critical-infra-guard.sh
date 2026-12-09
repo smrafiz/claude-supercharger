@@ -52,10 +52,13 @@ eval "$_CI_NOCASE" 2>/dev/null || true
 # shellcheck source=hooks/lib-critical-infra.sh
 . "$HOOKS_DIR/lib-critical-infra.sh"
 # A decoy symlink (notes.txt -> .github/workflows/ci.yml) carries no critical
-# substring. Builtin -L tests on the path's components, still no fork.
+# substring. Builtin -L tests on the path's components, still no fork. A padded, ~ or escaped spelling skips
+# the raw link test (it would stat the wrong string) and goes to the normalising path below.
 if [ "$_CI_HIT" != "1" ]; then
   _ci_re='"(file_path|notebook_path)"[[:space:]]*:[[:space:]]*"([^"]+)"'
-  [[ $_INPUT =~ $_ci_re ]] && _sc_ci_has_link "${BASH_REMATCH[2]}" && _CI_HIT=1
+  [[ $_INPUT =~ $_ci_re ]] && case "${BASH_REMATCH[2]}" in
+    [[:space:]]*|*[[:space:]]|'~'*|\\*|*\\[tnrfb]|*\\u????) _CI_HIT=1 ;;
+    *) _sc_ci_has_link "${BASH_REMATCH[2]}" && _CI_HIT=1 ;; esac
 fi
 [ "$_CI_HIT" = "1" ] || exit 0
 

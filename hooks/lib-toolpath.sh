@@ -47,6 +47,24 @@ _sc_np_rtrim_into() {
   return 0
 }
 
+# Leading-whitespace trim in O(n log n); copy of _sc_ltrim_into in cmd-normalize.sh (a test keeps them identical).
+# Glob-only on purpose, see _sc_np_rtrim_into. Result in _SC_NP_LT.
+_sc_np_ltrim_into() {
+  local _nl_v="$1" _nl_n=${#1} _nl_lo=0 _nl_hi=0 _nl_k=1 _nl_m
+  case "$_nl_v" in [[:space:]]*) ;; *) _SC_NP_LT=$_nl_v; return 0 ;; esac
+  while :; do
+    if [ "$_nl_k" -gt "$_nl_n" ]; then _nl_hi=$((_nl_n + 1)); break; fi
+    case "${_nl_v:0:_nl_k}" in *[![:space:]]*) _nl_hi=$_nl_k; break ;; esac
+    _nl_lo=$_nl_k; _nl_k=$((_nl_k * 2))
+  done
+  while [ $((_nl_hi - _nl_lo)) -gt 1 ]; do
+    _nl_m=$(( (_nl_lo + _nl_hi) / 2 ))
+    case "${_nl_v:0:_nl_m}" in *[![:space:]]*) _nl_hi=$_nl_m ;; *) _nl_lo=$_nl_m ;; esac
+  done
+  _SC_NP_LT=${_nl_v:_nl_lo}
+  return 0
+}
+
 # sc_norm_path VARNAME — rewrite the named variable in place.
 # Whitespace-trims, then expands a leading ~ or ~/ using $HOME. Everything else
 # is left exactly as given: relative paths still belong to the caller, which
@@ -54,7 +72,7 @@ _sc_np_rtrim_into() {
 sc_norm_path() {
   local _sc_np_v="$1" _sc_np_p="${!1}"
   # Trim surrounding whitespace (bash 3.2: no ${var@Q}, no extglob assumed).
-  _sc_np_p="${_sc_np_p#"${_sc_np_p%%[![:space:]]*}"}"
+  _sc_np_ltrim_into "$_sc_np_p"; _sc_np_p="$_SC_NP_LT"
   _sc_np_rtrim_into "$_sc_np_p"; _sc_np_p="$_SC_NP_RT"
   # Only the HOME forms. `~user/...` is deliberately NOT expanded: resolving it
   # needs the passwd database, the harness was not observed to accept it, and a
