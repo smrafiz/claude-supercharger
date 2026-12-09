@@ -128,7 +128,8 @@ import os, subprocess, time
 N = 32000
 S, T = " " * N, "\t" * N
 ins = {"sp": "/tmp/x" + S, "tab": "/tmp/x" + T, "tilde": "~/a" + S, "all": S}
-home = os.environ["HOMEV"]
+# Ask the same bash for HOME: native Windows python sees the C:\ spelling of HOMEV, bash prints /c/...
+home = subprocess.run([os.environ["BASHBIN"], "-c", "printf %s \"$HOME\""], capture_output=True).stdout.decode("utf-8", "replace")
 wants = {"sp": "/tmp/x", "tab": "/tmp/x", "tilde": home + "/a", "all": ""}
 k = os.environ["KIND"]
 t0 = time.perf_counter()
