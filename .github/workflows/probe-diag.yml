@@ -13,5 +13,17 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: fix/path-guards-leading-10
-      - name: basename test, every row
-        run: bash tests/test-lib-deny-basename.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-500 || true
+      - name: bytes, helper vs old line
+        run: |
+          printf '%s' '/é/ü' | od -An -tx1
+          for lc in C C.UTF-8 en_US.UTF-8; do
+            LC_ALL=$lc bash -c 'source hooks/lib-deny.sh; v=$(printf "/\303\251/\303\274"); echo "lc=$LC_ALL len=${#v}"; fp="$v"; fp="${fp%/}"; fp="${fp##*/}"; fp="${fp##*\\}"; printf "old: "; printf %s "$fp" | od -An -tx1; _sc_basename_into "$v"; printf "new: "; printf %s "$_SC_BN" | od -An -tx1' 2>&1
+          done
+      - name: stdin into python child, bytes
+        run: |
+          printf '%s' '/é/ü' | LC_ALL=C python3 -I -c '
+          import subprocess, sys, os
+          d = sys.stdin.buffer.read(); print("py got", d.hex())
+          r = subprocess.run([os.environ.get("BASH","bash"), "-c", "IFS= read -r -d \"\" v; printf %s \"$v\" | od -An -tx1"], input=d, capture_output=True)
+          print("child saw", r.stdout.decode().strip(), r.stderr[:200])
+          '
