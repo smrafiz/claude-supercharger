@@ -5,7 +5,8 @@
 # write $HOME/.claude/readback-covers/<sid> (sid = session id with only [A-Za-z0-9-]),
 # one guard name per line, listing only guards that are ACTIVE for this project after
 # every disable. Readback stands down for a name that is present. Empty file = nothing
-# covered (safe: readback keeps its own hooks). The file is a start-of-session snapshot;
+# covered (safe: readback keeps its own hooks); also written empty while readback's off-flag
+# dir holds any non-dot entry (sc_rb_off), overwriting a stale list. The file is a start-of-session snapshot;
 # /sc off and /sc on empty it (tools/sc-toggle.sh).
 #
 # Each predicate below mirrors that hook's OWN disable logic, nothing more:
@@ -52,7 +53,7 @@ sc_rb_write_covers() {
   [ -n "$SC_RB_DIR" ] || return 0
 
   local names="" prof=""
-  if ! sc_rb_all_hooks_off "$SC_RB_DIR"; then
+  if ! sc_rb_all_hooks_off "$SC_RB_DIR" && ! sc_rb_off; then
     _load_disabled_hooks "$dir"
     # The profile file is rewritten by project-config just before this runs, so the value
     # lib-suppress cached at source time can be stale. An exported env value still wins.
@@ -98,5 +99,17 @@ sc_rb_write_covers() {
   done
   # Prune: a session file older than 7 days is dead weight.
   find "$cdir" -type f -mtime +7 -delete 2>/dev/null || true
+  return 0
+}
+
+# sc_rb_clear_covers PAYLOAD — a flag created mid-session: the SessionStart list is stale and
+# readback would keep standing down for guards that just dropped out. Empty this session's file
+# (via the writer: same path, sid sanitising). Only when a non-empty file exists: no write per call.
+sc_rb_clear_covers() {
+  [ -n "${HOME:-}" ] || return 0
+  local sid
+  sid=$(printf '%s\n' "$1" | jq -r '(.session_id // "") | tostring | gsub("[^A-Za-z0-9-]";"")' 2>/dev/null) || return 0
+  [ -n "$sid" ] && [ -s "$HOME/.claude/readback-covers/$sid" ] || return 0
+  sc_rb_write_covers "${CLAUDE_PROJECT_DIR:-$PWD}" "$sid"
   return 0
 }

@@ -8,6 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 FT="${RB_HOOK:-$REPO_DIR/hooks/failure-tracker.sh}"
 T=$(mktemp -d); T=$(cd "$T" && pwd -P)
 trap 'rm -rf "$T"' EXIT
+export CLAUDE_CONFIG_DIR="$T/cfg"   # never read the real readback-off flag
 SCOPE="$HOME/.claude/supercharger/scope"
 mkdir -p "$SCOPE"
 
@@ -66,6 +67,28 @@ o1=$(run "$P" PostToolUseFailure "pytest tests/a.py" s2); o2=$(run "$P" PostTool
 begin_test "S-2: 3rd failure re-emits with N=3"
 o3=$(run "$P" PostToolUseFailure "pytest tests/a.py" s2)
 [ "$o3" = "$EXP3" ] && pass || fail "o3=[$o3]"
+
+begin_test "F12: readback-off flag present => gate failures x2 stay silent"
+P=$(mkproj f12 "$TABLE_PY"); mkdir -p "$CLAUDE_CONFIG_DIR/readback-off"; : > "$CLAUDE_CONFIG_DIR/readback-off/global"
+o1=$(run "$P" PostToolUseFailure "make check" f12); o2=$(run "$P" PostToolUseFailure "make check" f12)
+[ -z "$o1$o2" ] && pass || fail "o1=[$o1] o2=[$o2]"
+
+begin_test "F13: flag removed => gate failures x2 nudge on the 2nd"
+rm -f "$CLAUDE_CONFIG_DIR/readback-off/global"
+o1=$(run "$P" PostToolUseFailure "make check" f13); o2=$(run "$P" PostToolUseFailure "make check" f13)
+[ -z "$o1" ] && [ "$o2" = "$EXP2" ] && pass || fail "o1=[$o1] o2=[$o2]"
+
+begin_test "U8a: no CLAUDE_PROJECT_DIR, cwd = subdir of the READBACK.md dir => silent (no walk-up)"
+P=$(mkproj u8a "$TABLE_PY"); mkdir -p "$P/sub"
+o1=$(cd "$P/sub" && payload PostToolUseFailure "make check" u8a "" fail "$P/sub" | env -u CLAUDE_PROJECT_DIR bash "$FT" 2>/dev/null)
+o2=$(cd "$P/sub" && payload PostToolUseFailure "make check" u8a "" fail "$P/sub" | env -u CLAUDE_PROJECT_DIR bash "$FT" 2>/dev/null)
+[ -z "$o1$o2" ] && pass || fail "o1=[$o1] o2=[$o2]"
+
+begin_test "U8b: no CLAUDE_PROJECT_DIR, cwd = the READBACK.md dir => nudges on the 2nd"
+P=$(mkproj u8b "$TABLE_PY")
+o1=$(cd "$P" && payload PostToolUseFailure "make check" u8b "" fail "$P" | env -u CLAUDE_PROJECT_DIR bash "$FT" 2>/dev/null)
+o2=$(cd "$P" && payload PostToolUseFailure "make check" u8b "" fail "$P" | env -u CLAUDE_PROJECT_DIR bash "$FT" 2>/dev/null)
+[ -z "$o1" ] && [ "$o2" = "$EXP2" ] && pass || fail "o1=[$o1] o2=[$o2]"
 
 begin_test "S-2b: PostToolUse output FAILED with exit 0 never counts"
 P=$(mkproj s2b "$TABLE_PY"); rm -f "$SCOPE"/.readback-fails-s2b

@@ -88,7 +88,9 @@ if [ "${SUPERCHARGER_CLAIM_READBACK_ARM:-1}" != "0" ] && [ -f "${CLAUDE_PROJECT_
   . "$HOOKS_DIR/lib-readback.sh" 2>/dev/null || true
   if command -v sc_rb_dir >/dev/null 2>&1; then
     sc_rb_dir
-    if [ -n "$SC_RB_DIR" ]; then
+    if [ -n "$SC_RB_DIR" ] && sc_rb_off; then
+      { . "$HOOKS_DIR/lib-readback-covers.sh" && sc_rb_clear_covers "$_INPUT"; } 2>/dev/null || true
+    elif [ -n "$SC_RB_DIR" ]; then
       _RB_MODE=1; _RB_GATES=$(sc_rb_gates "$SC_RB_DIR" | tr '\n' '\037')   # command strings, \x1f-separated (not a path list)
       _FP="$_FP|done|(is|are|now|been) fixed"
     fi

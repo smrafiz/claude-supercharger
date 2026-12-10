@@ -12,6 +12,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 GATE="${CG_HOOK:-$REPO_DIR/hooks/claim-evidence-gate.sh}"
 TD=$(mktemp -d); trap 'rm -rf "$TD"' EXIT
 RBP="$TD/rb"; PLAIN="$TD/plain"; mkdir -p "$RBP" "$PLAIN"
+export CLAUDE_CONFIG_DIR="$TD/cfg"   # never read the real readback-off flag
 cat > "$RBP/READBACK.md" <<'EOF'
 | Item | Your value | Example |
 |---|---|---|
@@ -55,6 +56,14 @@ begin_test "readback: the continuation (stop_hook_active) is not blocked again"
 
 begin_test "no READBACK.md: same transcript is unchanged (no block)"
 [ "$(rc done_edit "$PLAIN")" = 0 ] && pass || fail "rc=$(rc done_edit "$PLAIN")"
+
+begin_test "F2: readback-off flag present -> arm is off (no block)"
+mkdir -p "$CLAUDE_CONFIG_DIR/readback-off"; : > "$CLAUDE_CONFIG_DIR/readback-off/global"
+[ "$(rc done_edit "$RBP")" = 0 ] && pass || fail "rc=$(rc done_edit "$RBP")"
+
+begin_test "F2b: flag removed -> arm is on again (blocks)"
+rm -f "$CLAUDE_CONFIG_DIR/readback-off/global"
+[ "$(rc done_edit "$RBP")" = 2 ] && pass || fail "rc=$(rc done_edit "$RBP")"
 
 mk fixed_edit 'ed("src/a.py") + asst(text="The parser bug is now fixed.")'
 begin_test "readback: 'is now fixed' after a code edit blocks"

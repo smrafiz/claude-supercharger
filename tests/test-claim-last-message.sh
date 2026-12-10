@@ -9,6 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 GATE="${CG_HOOK:-$REPO_DIR/hooks/claim-evidence-gate.sh}"
 TD=$(mktemp -d); trap 'rm -rf "$TD"' EXIT
 RBP="$TD/rb"; PLAIN="$TD/plain"; mkdir -p "$RBP" "$PLAIN"
+export CLAUDE_CONFIG_DIR="$TD/cfg"   # never read the real readback-off flag
 printf '| Item | Your value | Example |\n|---|---|---|\n| Targeted test | `make check` | x |\n' > "$RBP/READBACK.md"
 
 python3 - "$TD" <<'PY'

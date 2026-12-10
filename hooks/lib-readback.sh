@@ -12,6 +12,16 @@ sc_rb_dir() {
   return 0
 }
 
+# sc_rb_off: 0 when readback's off-flag dir holds any non-dot entry. Presence only: readback verifies
+# its own witness. Dot names (readback-toggle .tmp.*, .DS_Store) are not flags. Absent or unreadable dir = no flag. No fork.
+sc_rb_off() {
+  local e
+  for e in "${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/readback-off"/*; do
+    if [ -e "$e" ] || [ -L "$e" ]; then return 0; fi
+  done
+  return 1
+}
+
 # Print one gate per line: the VALUE cell (field 3 of the `| Item | Your value | Example |`
 # row, never the Example) of the four gate rows. Reads <= 64 KB; when the file is longer
 # the final (possibly cut) line is dropped so a cut row never parses as a shorter gate.
