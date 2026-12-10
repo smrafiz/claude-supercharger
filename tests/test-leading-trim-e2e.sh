@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# End to end (KNOWN-ISSUES #10, E2): a Bash command padded with 128k whitespace must be judged like the unpadded
+# one, fast, by the hooks that normalise it. The old leading-trim idiom was quadratic, so a padded command outran
+# the 15 s hook timeout and the harness ran it unchecked. Each row: the unpadded baseline first (the expected
+# verdict), then the same command at N/10 (the timing reference) and at N under max(3000 ms, 12 x the small run).
+# SC_HOOKS_DIR overrides the hooks directory under test (a copy of master proves the rows fail before the fix).
+REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# shellcheck source=helpers.sh
+source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
+HOOKS="${SC_HOOKS_DIR:-$REPO_DIR/hooks}"
+
+echo "=== padded Bash commands end to end ==="
+
+_FLOOR_MS=3000
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _FLOOR_MS=60000 ;; esac
+_UTF=$(locale -a 2>/dev/null | grep -i -m1 'utf-\{0,1\}8')
+
+rows=$(HOOKS="$HOOKS" BASHBIN="$BASH" FLOOR_MS="$_FLOOR_MS" UTF="${_UTF:-C}" python3 -I -c '
+import json, os, shutil, subprocess, tempfile, time
+HOOKS, BASH = os.environ["HOOKS"], os.environ["BASHBIN"]
+floor = float(os.environ["FLOOR_MS"])
+UTF = os.environ["UTF"]
+N = 131072
+root = os.path.realpath(tempfile.mkdtemp())
+proj = os.path.join(root, "proj"); home = os.path.join(root, "home"); st = os.path.join(root, "st")
+for d in (proj, home, st):
+    os.makedirs(d)
+open(os.path.join(proj, "m.sql"), "w").write("DROP TABLE users;\n")
+n = [0]
+def run(hook, cmd, lc, extra=None):
+    n[0] += 1
+    payload = json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": "e2e%d" % n[0], "tool_input": {"command": cmd}})
+    env = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=lc)
+    env.update(extra or {})
+    t0 = time.perf_counter()
+    try:
+        r = subprocess.run([BASH, HOOKS.replace("\\", "/") + "/" + hook], input=payload.encode(), capture_output=True, timeout=120, env=env, cwd=proj)
+    except subprocess.TimeoutExpired:
+        return "timeout", 120000.0
+    so = r.stdout.decode("utf-8", "replace")
+    if "too large" in so: v = "toolarge"
+    elif r.returncode == 2 or "\"deny\"" in so: v = "deny"
+    elif "\"ask\"" in so: v = "ask"
+    elif "\"allow\"" in so: v = "approve"
+    else: v = "pass"
+    return v, (time.perf_counter() - t0) * 1000
+def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N):
+    # base_want: verdicts the unpadded baseline may have (a baseline that passes would test nothing)
+    base_cmd = pre + post
+    bv, _ = run(hook, base_cmd, lc, extra)
+    if bv not in base_want:
+        print(name, "bad:baseline verdict %s, want one of %s" % (bv, sorted(base_want))); return
+    want = want or bv
+    sv, st_ms = run(hook, pre + " " * (n_pad // 10) + post, lc, extra)
+    limit = max(floor, 12 * st_ms)
+    v, ms = run(hook, pre + " " * n_pad + post, lc, extra)
+    if v != want: print(name, "bad:verdict %s want %s (%.0f ms)" % (v, want, ms))
+    elif ms > limit: print(name, "slow:%.0f ms, limit %.0f (small %.0f)" % (ms, limit, st_ms))
+    else: print(name, "ok")
+BIG = {"SUPERCHARGER_GUARD_MAX_WORK": "10000000"}
+row("E-G1", "git-safety.sh", "C", "", "git push --force origin main", {"deny"})
+row("E-SA1", "smart-approve.sh", UTF, "", "ls", {"approve"})
+row("E-SA2", "smart-approve.sh", UTF, "(", "ls)", {"approve"})
+# 40000, not N: at 64k+ the gate itself dies on SIGPIPE (rc 141, allowed) in DISPLAY_CMD=$(printf ... | head -c 200), a separate
+# pre-existing defect unrelated to the trim. At 40000 a single reverted site stays under 3 s, so this row guards the verdict and
+# the sum of sites (the whole old tree), not any one site.
+row("E-HG1", "human-approval-gate.sh", UTF, "kubectl -n", "prod delete namespace x", {"ask", "deny"}, n_pad=40000)
+row("E-CC1", "cloud-cli-destructive-guard.sh", UTF, "kubectl -n", "prod delete namespace x", {"ask", "deny"})
+# E-D1 is a behaviour row, not pinned to safety.sh:1375: normalize_cmd collapses the run before that grep, so the site is cold.
+row("E-D1", "safety.sh", UTF, "psql -f", "m.sql", {"ask"}, dict(BIG, SUPERCHARGER_DETECT_BUDGET_S="0"))
+row("E-S1", "safety.sh", "C", "", "rm -rf ~/", {"deny", "ask"}, BIG)
+# the default work cap must still turn a padded command into a "too large" ask, quickly
+sv, st_ms = run("safety.sh", " " * (N // 10) + "ls", "C")
+v, ms = run("safety.sh", " " * N + "ls", "C")
+print("E-CAP", "ok" if v == "toolarge" and ms <= max(floor, 12 * st_ms) else "bad:%s %.0f ms (small %.0f)" % (v, ms, st_ms))
+shutil.rmtree(root, ignore_errors=True)
+' 2>&1)
+
+_row() { # row, description
+  begin_test "$1 $2"
+  got=$(printf '%s\n' "$rows" | sed -n "s/^$1 //p")
+  if [ "$got" = ok ]; then pass; else fail "got: ${got:-<no row>} | $(printf '%s' "$rows" | tail -c 300)"; fi
+}
+_row E-G1 'git-safety (C): 128k pad before git push --force denies like the bare command, under bound'
+_row E-SA1 'smart-approve (UTF-8): 128k pad before ls is approved like ls, under bound'
+_row E-SA2 'smart-approve (UTF-8): ( + 128k pad + ls) is approved like (ls), under bound'
+_row E-HG1 'human-approval-gate (UTF-8): kubectl -n + 40k pad + prod delete namespace x denied like the bare form, under bound'
+_row E-CC1 'cloud-cli-destructive-guard (UTF-8): kubectl -n + 128k pad + prod delete namespace x judged like the bare form, under bound'
+_row E-D1 'safety (UTF-8, raised cap): psql -f + 128k pad + m.sql asks about the destructive file, under bound'
+_row E-S1 'safety (C, raised cap): 128k pad before a recursive delete of ~/ judged like the bare command, under bound'
+_row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
+
+report

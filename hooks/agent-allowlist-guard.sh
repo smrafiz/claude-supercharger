@@ -139,7 +139,7 @@ _aa_match() { # segment -> 0 when some pattern allows it
 }
 
 while IFS= read -r _seg; do
-  _seg="${_seg#"${_seg%%[![:space:]]*}"}"; _seg="${_seg%"${_seg##*[![:space:]]}"}"
+  _sc_ltrim_into "$_seg"; _sc_rtrim_into "$_SC_LT"; _seg=$_SC_RT
   [ -z "$_seg" ] && continue
   _aa_match "$_seg" && continue
   _shown=$(printf '%s' "$_pats" | head -8 | tr '\n' ',' | sed 's/,$//; s/,/, /g')

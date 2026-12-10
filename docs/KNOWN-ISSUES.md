@@ -507,15 +507,18 @@ decides exploit versus plain DoS. Follow-up T2 (Opus plan first); the `[\s\S]*?`
 
 **PR-E1 (branch `fix/path-guards-leading-10`, commits `5e76d1e3` + `49cdebdb`, UNPUSHED, Opus R1 done, R2 NOT done,
 mutation proof of the second commit NOT done):** linear leading trim in `sc_norm_path` (`_sc_np_ltrim_into`; the
-`_sc_ltrim_into` definition also lands in `cmd-normalize.sh`, its 17 call sites are E2), linear
+`_sc_ltrim_into` definition also lands in `cmd-normalize.sh`, its 15 call sites are E2), linear
 `_sc_basename_into` in `lib-deny.sh` (replaces the quadratic line 83), and the `critical-infra-guard.sh` pre-filter
 now sends padded, `~` and any-backslash spellings to the jq path (closes a decoy-symlink ask bypass: a symlink
 named with a leading space, `~`, or a JSON-escaped character used to get a silent allow). New tests:
 `test-leading-trim`, `test-lib-deny-basename`, `test-padded-path-e2e`, plus rows in `test-toolpath-normalize`.
 Known difference: on invalid UTF-8 in a UTF-8 locale the new leading trim can strip more than the old idiom
 (911 of 30000 fuzz strings; jq never emits invalid UTF-8, so unreachable).
-**E2 (not started):** swap the 17 leading-trim sites in `cmd-normalize.sh`, 3 in `safety.sh`,
-`agent-allowlist-guard.sh:142` for `_sc_ltrim_into` / `_sc_rtrim_into`.
+**E2 (done on `fix/leading-trim-e2`, unpushed):** the 15 leading-trim sites in `cmd-normalize.sh` (an earlier note said 17), 3 in `safety.sh`,
+`agent-allowlist-guard.sh:142` now use `_sc_ltrim_into` / `_sc_rtrim_into`. Cold sites (not reachable with a long run end to end): `cmd-normalize.sh:1294`,
+`safety.sh:310` and `:602`, `agent-allowlist-guard.sh:142`; they are covered by the L2 lint only. In UTF-8 the `used+="${rest%"$tok"}"` cut in `sc_hoist_global_opts_into`
+was itself quadratic once `tok` is long (14 s CPU at 128k), so it became `${rest:0:${#rest}-${#tok}}`. New tests: `test-leading-trim` call-site rows, `test-leading-trim-e2e`.
+**Found while testing E2, pre-existing, OPEN (MUST):** `hooks/human-approval-gate.sh` `DISPLAY_CMD=$(printf '%s' "$COMMAND_PEEK" | head -c 200)` dies with SIGPIPE (rc 141, under `set -eo pipefail`) once the command is over the pipe buffer (64k), so a matched `kubectl -n` + 100k spaces + `prod delete namespace x` is ALLOWED (rc 141, no output).
 **Found by Opus R1 on E1, pre-existing, OPEN:** `hooks/lib-critical-infra.sh:100` `_sc_ci_has_link` is silent on
 `root + "/."*600 + "/notes.txt"` (path over PATH_MAX makes `-L` fail) and on `root/nonexist/../notes.txt` (both
 real only if the harness normalises `.` / `..` before opening); `${d%/*}` there is quadratic in UTF-8 (12 s at

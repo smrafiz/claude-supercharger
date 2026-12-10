@@ -2,7 +2,8 @@
 # Leading-whitespace trim in hooks/cmd-normalize.sh (KNOWN-ISSUES #10): the old idiom
 # X="${X#"${X%%[![:space:]]*}"}" is quadratic on a long leading run. _sc_ltrim_into is glob-only
 # (a regex [[:space:]] matches byte A0 on Windows, the glob does not) and O(n log n).
-# This file covers the helper definition; call-site rows belong to the PR that wires them in.
+# Covers the helper definition and its call sites (E2). SC_HOOKS_DIR-style override: SC_CMD_NORMALIZE points at a copy;
+# the L2 lint reads safety.sh and agent-allowlist-guard.sh from the same directory.
 # SC_CMD_NORMALIZE overrides the file under test (mutation proofs point it at a copy).
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # shellcheck source=helpers.sh
@@ -140,5 +141,132 @@ echo "n=$n bad=$bad"' 2>&1)
   if [ "$got" = "n=20000 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
 done
 rm -f "$_fz"
+
+# --- call sites (KNOWN-ISSUES #10, E2): each site that trimmed with the old idiom, 131072-char run -----------------
+# Child shell per row: source SRC; read the NUL-terminated input from stdin; run the entry; exact output, child CPU under _CPU.
+_site_rows() { # locale -> "name ok|bad:...|slow:..." per row
+  SRC="$SRC" BASHBIN="$BASH" LCV="$1" CPU="$_CPU" python3 -I -c '
+import os, subprocess
+try:
+    import resource
+except ImportError:
+    resource = None
+N = 131072
+S = " " * N
+T = "\t" * N
+ENT = {
+  "pre": "_sc_wrapper_prelude_into \"$v\"; printf %s \"$_SC_WP\"",
+  "norm": "normalize_cmd \"$v\"",
+  "hoist": "sc_hoist_global_opts_into \"$v\"; printf %s \"$_SC_GO\"",
+  "split": "split_segments \"$v\"",
+}
+K = " ; kubectl get pods"
+rows = [
+  ("P1", "pre", "(" + S + "cat x)", "cat x"),
+  ("P1b", "pre", "if" + S + "cat x", "cat x"),
+  ("P2", "pre", "chroot" + S + "/srv cat x", "cat x"),
+  ("P3", "pre", "chroot -u" + S + "bob /srv cat x", "cat x"),
+  ("P4", "pre", "runuser" + S + "-u bob cat x", "cat x"),
+  ("P5", "pre", "runuser -u" + S + "bob cat x", "cat x"),
+  ("P6", "pre", "sudo -E" + S + "cat x", "cat x"),
+  ("P7", "pre", "script -c" + S + "\x27cat x\x27 /dev/null", "cat x  /dev/null"),
+  ("P8", "pre", "xargs -a" + S + "f cat x", "cat x < f"),
+  ("P9", "pre", "nice -n" + S + "5 cat x", "cat x"),
+  ("P10", "pre", "git" + S + "status", "git status"),
+  ("P11", "pre", "git -C" + S + "/r status", "git status"),
+  ("N1", "norm", S + "cat x", "cat x\n"),
+  ("H1", "hoist", "kubectl --insecure-skip-tls-verify" + S + "get pods", "kubectl --insecure-skip-tls-verify" + S + "get pods" + K),
+  ("H2", "hoist", "kubectl -n" + S + "prod get pods", "kubectl -n" + S + "prod get pods" + K),
+  ("H2t", "norm", "kubectl -n" + T + "prod get pods", None),
+  ("S1", "split", S + "cat x", "cat x\n"),
+]
+for name, kind, inp, want in rows:
+    cmd = "source \"$SRC\"; IFS= read -r -d \"\" v; " + ENT[kind]
+    env = dict(os.environ, LC_ALL=os.environ["LCV"])
+    before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    try:
+        r = subprocess.run([os.environ["BASHBIN"], "-c", cmd, "_"], env=env, input=(inp + "\0").encode(), capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        print(name, "slow:timeout"); continue
+    if resource:
+        a = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu = (a.ru_utime - before.ru_utime) + (a.ru_stime - before.ru_stime)
+    else:
+        cpu = 0
+    out = r.stdout.decode("utf-8", "replace")
+    if want is None:
+        ok = out.endswith(K + "\n") and out.startswith(inp)
+    else:
+        ok = out == want
+    if not ok: print(name, "bad:" + repr(out[:60]))
+    else: print(name, "ok" if cpu < float(os.environ["CPU"]) else "slow:%.2f" % cpu)
+' 2>&1
+}
+_SITE_DESC="P1 (( + run + cat x)|P1b if + run|P2 chroot + run|P3 chroot -u + run|P4 runuser + run|P5 runuser -u + run|P6 sudo -E + run|P7 script -c + run|P8 xargs -a + run|P9 nice -n + run|P10 git + run|P11 git -C + run|N1 normalize_cmd run + cat x|H1 hoist kubectl flag + run|H2 hoist kubectl -n + run|H2t normalize_cmd kubectl -n + tabs|S1 split_segments run + cat x"
+for _lc in $_LCS; do
+  _srows=$(_site_rows "$_lc")
+  _oldifs=$IFS; IFS='|'
+  for _d in $_SITE_DESC; do
+    IFS=$_oldifs
+    _id=${_d%% *}
+    begin_test "CS $_id ($_lc): ${_d#* }: exact output, CPU under bound"
+    got=$(printf '%s\n' "$_srows" | sed -n "s/^$_id //p")
+    if [ "$got" = ok ]; then pass; else fail "got: ${got:-<no row>} | ${_srows:0:200}"; fi
+    IFS='|'
+  done
+  IFS=$_oldifs
+done
+
+# differential: the old idiom and the helper at the shape each site uses, in the same child shell
+NBSP=$'\302\240'
+_diff() { # name, input
+  for _lc in $_LCS; do
+    begin_test "CD $1 ($_lc): helper equals the old idiom"
+    got=$(printf '%s\0' "$2" | LC_ALL="$_lc" SRC="$SRC" "$BASH" -c 'source "$SRC"; IFS= read -r -d "" s; old="${s#"${s%%[![:space:]]*}"}"; _sc_ltrim_into "$s"; [ "$old" = "$_SC_LT" ] && echo same || echo "differ old=[$old] new=[$_SC_LT]"' 2>&1)
+    if [ "$got" = same ]; then pass; else fail "$got"; fi
+  done
+}
+_diff nbsp-slash "$NBSP/a"
+_diff tabs $'\t\t\tx'
+_diff newlines $'\n\nx'
+_diff cr-vt-ff $'\r\v\f x'
+_diff empty ''
+_diff all-whitespace $' \t\n\r\v\f '
+_diff ideographic-space $'\343\200\200x'
+_diff nel $'\302\205x'
+begin_test "CD lone-xA0 (report only): lone byte A0 + x, old idiom vs helper"
+for _lc in $_LCS; do
+  got=$(printf '\240x\0' | LC_ALL="$_lc" SRC="$SRC" "$BASH" -c 'source "$SRC"; IFS= read -r -d "" s; old="${s#"${s%%[![:space:]]*}"}"; _sc_ltrim_into "$s"; [ "$old" = "$_SC_LT" ] && echo same || echo differ' 2>&1)
+  echo "    ($_lc: lone A0 $got)"
+done
+pass
+
+# hoist: an all-whitespace rest keeps the run in `used` and leaves tok empty (literal expectations, taken from the old tree)
+_hoist() { # name, locale, input, expected
+  begin_test "CH $1 ($2): hoist output exact"
+  got=$(printf '%s\0' "$3" | LC_ALL="$2" SRC="$SRC" "$BASH" -c 'source "$SRC"; IFS= read -r -d "" v; sc_hoist_global_opts_into "$v"; printf "[%s]" "$_SC_GO"' 2>&1)
+  if [ "$got" = "[$4]" ]; then pass; else fail "got: $got want: [$4]"; fi
+}
+for _lc in $_LCS; do
+  _hoist ws-value "$_lc" 'kubectl -n     ' 'kubectl -n      ; kubectl '
+  _hoist ws-flag "$_lc" 'kubectl --foo     ' 'kubectl --foo      ; kubectl '
+  _hoist tab-value "$_lc" $'kubectl -n\t\t\tprod get pods' $'kubectl -n\t\t\tprod get pods ; kubectl get pods'
+done
+begin_test "CH used+= shape: all-whitespace and mixed rest, helper form equals the old form"
+got=$(SRC="$SRC" "$BASH" -c '
+source "$SRC"; bad=""
+for rest in "" "   " $'"'"'\t \n'"'"' "  x" "x" $'"'"'\r\v\f y z'"'"'; do
+  tok="${rest#"${rest%%[![:space:]]*}"}"; used="${rest%"$tok"}"
+  _sc_ltrim_into "$rest"; tok2=$_SC_LT; used2="${rest%"$tok2"}"
+  [ "$tok|$used" = "$tok2|$used2" ] || bad="$bad [$rest]"
+done
+echo "bad=[$bad]"' 2>&1)
+if [ "$got" = "bad=[]" ]; then pass; else fail "$got"; fi
+
+# --- lint: the old leading-trim idiom is gone from every hook that sources the helper --------------------------------
+begin_test "L2 lint: no old leading-trim idiom in cmd-normalize.sh, safety.sh, agent-allowlist-guard.sh"
+_hd=$(dirname "$SRC")
+_l=$(grep -nE '#"\$\{[A-Za-z_][A-Za-z0-9_]*%%\[!\[:space:\]\]\*\}"' "$SRC" "$_hd/safety.sh" "$_hd/agent-allowlist-guard.sh" || true)
+if [ -z "$_l" ]; then pass; else fail "$_l"; fi
 
 report

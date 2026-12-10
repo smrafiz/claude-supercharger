@@ -307,7 +307,7 @@ if _cat_enabled "filesystem"; then
       has_force=false
 
       # segment may now arrive indented (newline-split); strip before slicing
-      seg="${seg#"${seg%%[![:space:]]*}"}"
+      _sc_ltrim_into "$seg"; seg=$_SC_LT
       args="${seg#rm }"
       # 2026-11-17 (memokit review): a redirect is not an operand. `rm -rf node_modules
       # 2> /dev/null` read /dev/null as a target and was denied as a protected path, by
@@ -599,7 +599,7 @@ PYEOF
   case "$CMD" in
     *shred*|*srm*)
       while IFS= read -r seg; do
-        seg="${seg#"${seg%%[![:space:]]*}"}"
+        _sc_ltrim_into "$seg"; seg=$_SC_LT
         case "$seg" in shred[[:space:]]*|srm[[:space:]]*) ;; *) continue ;; esac
         read -r -a _sh_w <<< "${seg#*[[:space:]]}"
         for _sh_t in ${_sh_w[@]+"${_sh_w[@]}"}; do
@@ -1372,7 +1372,7 @@ if _cat_enabled "database" && [[ "$CMD_SCAN" =~ (^|[[:space:]\;\&\|\(/])(psql|my
   _DB_JOINED=$(IFS='|'; echo "${DB_PATTERNS[*]}")
   while IFS= read -r _sf; do
     _sf="${_sf#--file}"; _sf="${_sf#-f}"; _sf="${_sf#<}"; _sf="${_sf#.read}"; _sf="${_sf#\\i}"
-    _sf="${_sf#=}"; _sf="${_sf#"${_sf%%[![:space:]]*}"}"
+    _sf="${_sf#=}"; _sc_ltrim_into "$_sf"; _sf=$_SC_LT
     case "$_sf" in /*|[A-Za-z]:[\\/]*) ;; *) _sf="$PROJECT_DIR/$_sf" ;; esac
     [ -f "$_sf" ] && [ -r "$_sf" ] || continue
     [ "$(wc -c < "$_sf" 2>/dev/null || echo 9999999)" -le 1048576 ] || continue
