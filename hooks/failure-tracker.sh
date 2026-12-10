@@ -30,6 +30,10 @@ FAIL_MARKERS='command not found|: not found|No such file or directory|Permission
 . "$HOOKS_DIR/lib-readback.sh" 2>/dev/null || true
 SC_RB_DIR=""
 type sc_rb_dir >/dev/null 2>&1 && sc_rb_dir || true
+if [ -n "$SC_RB_DIR" ] && sc_rb_off; then
+  { . "$HOOKS_DIR/lib-readback-covers.sh" && sc_rb_clear_covers "$_INPUT"; } 2>/dev/null || true
+  SC_RB_DIR="" # after the clear: the covers writer calls sc_rb_dir, which re-sets it
+fi
 _rb_ev_re='"hook_event_name"[[:space:]]*:[[:space:]]*"PostToolUseFailure"'
 _rb_fail_event=false
 if [[ $_INPUT =~ $_rb_ev_re ]]; then _rb_fail_event=true; fi
