@@ -5,19 +5,19 @@ on:
 jobs:
   diag:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: fix/toolpath-trim-10
-      - name: run the failing test, show every row
+          ref: fix/path-guards-leading-10
+      - name: env
         run: |
-          bash tests/test-toolpath-normalize.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tee diag.log
-          echo "=== python: $(python3 --version 2>&1) HOME=$HOME"
-      - name: time all-whitespace 32000 through sc_norm_path
-        run: |
-          python3 -c 'import sys; sys.stdout.write(" "*32000+"\n")' > ws.txt
-          time bash -c 'source hooks/lib-toolpath.sh; IFS= read -r v < ws.txt; sc_norm_path v; printf "[%s]\n" "$v"'
+          echo "python: $(python3 --version 2>&1) jq: $(command -v jq || echo none) uname: $(uname -s)"
+          locale -a 2>&1 | head -5
+      - name: basename test, every row
+        run: bash tests/test-lib-deny-basename.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400 || true
+      - name: e2e test, every row
+        run: bash tests/test-padded-path-e2e.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-600 || true
