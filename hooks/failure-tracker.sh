@@ -35,7 +35,7 @@ _rb_fail_event=false
 if [[ $_INPUT =~ $_rb_ev_re ]]; then _rb_fail_event=true; fi
 if [ -n "$SC_RB_DIR" ]; then
   _rb_emit() { # $1 event, $2 integer count
-    printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"readback: the same gate command has failed %s times this session. Stop patching: write readback-handoff now and continue in a fresh session."}}\n' "$1" "$2"
+    printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"readback: the same gate command has failed %s times this session. Stop patching: write a handoff note (readback-handoff if installed) now and continue in a fresh session."}}\n' "$1" "$2"
   }
   _rb_arm() {
     local meta ev tool intr sid aid cmd key sf cur n tmp

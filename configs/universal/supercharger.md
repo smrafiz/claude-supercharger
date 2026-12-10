@@ -29,7 +29,7 @@ When something fails:
 1. Read the actual error — don't guess
 2. Try one focused fix based on the error
 3. If that fails, try one alternative approach
-4. After 3 attempts, stop and explain what was tried — at the active tier's length
+4. After 3 attempts, stop and explain what was tried — at the active tier's length. A stricter limit set by a project rule (e.g. two failures at one gate) wins.
 Never: retry blindly, give up silently, or blame the user
 If something breaks during multi-step work, fix it before moving on.
 
@@ -50,8 +50,8 @@ work if no report exists there.
 
 ## Hooks Switched Off by a Repo
 Supercharger's guards are hooks. A repo whose `.claude/settings.json` or
-`.claude/settings.local.json` sets `"disableAllHooks": true` turns every one of them
-off, silently. Before your first edit or command in a repository, check those two
+`.claude/settings.local.json` sets `"disableAllHooks": true` turns every hook off
+(other plugins' too), silently. Before your first edit or command in a repository, check those two
 files for `disableAllHooks`. If it is true, tell the user before anything else:
 "Supercharger's guards are OFF in this repo", and quote the file. Do not remove it
 yourself.
