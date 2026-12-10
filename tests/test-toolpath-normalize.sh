@@ -117,7 +117,7 @@ esac
 
 # --- trailing trim: linear, glob-only (KNOWN-ISSUES #10) ---------------------------------------------
 # The old idiom X="${X%"${X##*[![:space:]]}"}" is quadratic on a long trailing run (bash 3.2: ~5 s at 16k).
-# All-whitespace gets 5x: its cost is the separate leading trim (~2 s here), not this one. A hung path guard fails open. Each row: child bash sources LIB, normalises, prints "[result]".
+# A hung path guard fails open. Each row: child bash sources LIB, normalises, prints "[result]".
 _TP_CPU=2
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _TP_CPU=4 ;; esac
 _tp_timed() { # name, kind (sp|tab|tilde|all)
@@ -141,7 +141,7 @@ except subprocess.TimeoutExpired:
 dt = time.perf_counter() - t0
 got = r.stdout.decode("utf-8", "replace")
 if got != "[" + wants[k] + "]": print("WRONG", got[:60])
-elif dt > float(os.environ["CPU"]) * (5 if k == "all" else 1): print("SLOW %.2fs" % dt)
+elif dt > float(os.environ["CPU"]): print("SLOW %.2fs" % dt)
 else: print("OK")
 ' 2>&1)
   if [ "$res" = OK ]; then pass; else fail "$res"; fi
@@ -150,6 +150,47 @@ _tp_timed spaces sp
 _tp_timed tabs tab
 _tp_timed tilde-spaces tilde
 _tp_timed all-whitespace all
+
+# --- leading trim: linear, glob-only (KNOWN-ISSUES #10, T-L1..5); each row in C and a UTF-8 locale ---------------
+_tp_lead() { # name, kind (sp|tab|both|all|tilde), locale
+  begin_test "T-L $1 ($3): 131072-char leading run is exact and fast"
+  local res
+  res=$(LIB="$LIB" BASHBIN="$BASH" KIND="$2" CPU="$_TP_CPU" LCV="$3" python3 -I -c '
+import os, subprocess, time
+N = 131072
+S, T = " " * N, "\t" * N
+H = 65536 * " "
+ins = {"sp": S + "/tmp/x", "tab": T + "/tmp/x", "both": H + "/tmp/x" + H, "all": S, "tilde": S + "~/a"}
+home = subprocess.run([os.environ["BASHBIN"], "-c", "printf %s \"$HOME\""], capture_output=True).stdout.decode("utf-8", "replace")
+wants = {"sp": "/tmp/x", "tab": "/tmp/x", "both": "/tmp/x", "all": "", "tilde": home + "/a"}
+k = os.environ["KIND"]
+env = dict(os.environ, LC_ALL=os.environ["LCV"])
+t0 = time.perf_counter()
+try:
+    r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; IFS= read -r v; sc_norm_path v; printf \"[%s]\" \"$v\""],
+                       input=(ins[k] + "\n").encode(), capture_output=True, timeout=120, env=env)
+except subprocess.TimeoutExpired:
+    print("SLOW timeout"); raise SystemExit
+dt = time.perf_counter() - t0
+got = r.stdout.decode("utf-8", "replace")
+if got != "[" + wants[k] + "]": print("WRONG", got[:60])
+elif dt > float(os.environ["CPU"]): print("SLOW %.2fs" % dt)
+else: print("OK")
+' 2>&1)
+  if [ "$res" = OK ]; then pass; else fail "$res"; fi
+}
+_TP_UTF8=$(locale -a 2>/dev/null | grep -i -m1 'utf-\{0,1\}8')
+for _lc in C ${_TP_UTF8:+"$_TP_UTF8"}; do
+  _tp_lead lead-spaces sp "$_lc"
+  _tp_lead lead-tabs tab "$_lc"
+  _tp_lead both-ends both "$_lc"
+  _tp_lead all-whitespace all "$_lc"
+  _tp_lead lead-tilde tilde "$_lc"
+done
+
+begin_test "T-L lint: lib-toolpath.sh has no quadratic leading-trim idiom"
+if grep -qE '#"\$\{[A-Za-z_][A-Za-z0-9_]*%%\[!\[:space:\]\]\*\}"' "$LIB"; then
+  fail "old leading idiom present"; else pass; fi
 
 _tp_bytes() { # name, input, expected, locale — compares "[result]"
   begin_test "T $1 ($4 locale)"
@@ -174,6 +215,11 @@ begin_test "T drift: _sc_np_rtrim_into body equals cmd-normalize.sh _sc_rtrim_in
 _fn() { awk -v n="$2" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' "$1"; }
 _a=$(_fn "$LIB" _sc_np_rtrim_into | sed -e 's/_sc_np_rtrim_into/_sc_rtrim_into/g' -e 's/_SC_NP_RT/_SC_RT/g' -e 's/_nr_/_rt_/g')
 _b=$(_fn "$REPO_DIR/hooks/cmd-normalize.sh" _sc_rtrim_into)
+if [ -n "$_b" ] && [ "$_a" = "$_b" ]; then pass; else fail "helper copies differ or missing"; fi
+
+begin_test "T drift: _sc_np_ltrim_into body equals cmd-normalize.sh _sc_ltrim_into"
+_a=$(_fn "$LIB" _sc_np_ltrim_into | sed -e 's/_sc_np_ltrim_into/_sc_ltrim_into/g' -e 's/_SC_NP_LT/_SC_LT/g' -e 's/_nl_/_lt_/g')
+_b=$(_fn "$REPO_DIR/hooks/cmd-normalize.sh" _sc_ltrim_into)
 if [ -n "$_b" ] && [ "$_a" = "$_b" ]; then pass; else fail "helper copies differ or missing"; fi
 
 rm -rf "$_TP_D"

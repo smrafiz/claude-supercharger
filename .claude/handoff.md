@@ -4,14 +4,18 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-09 (session `2a32f519`, "Claude SC").*
-- master `5c88a639` (#412 squash: KNOWN-ISSUES #10 part A, regexes only; its subject says "bash trims" but NO trim is in it) on `6a2fc62f`; last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412.
-- #412 CI on `0aafd72c` (tested sha = PR head): all green incl. Windows gate + 4 shards + ubuntu + macOS (dispatch run 48221078104). The bash trailing-whitespace trims in `cmd-normalize.sh` are **unchanged and still quadratic on bash 3.2** (3 replacement designs failed glibc/Windows; see KNOWN-ISSUES #10).
-- Open follow-ups: bash trim (T2, Windows+glibc proof in the plan), PR-B masked-grep, `.pub`-run quadratic, Readback coexistence C2/C3/C7, C8 (waiting on their fixture path), C6, C5 (replay first); **D3 needs the user's confirmation**.
-- Per-machine: autopilot window on this Mac ends 17:23 on 2026-12-09; disk free swung to ~2 GB on 2026-12-08, 39 GB on 2026-12-09.
-- Installed here: not rechecked (4.5.2 per the previous session; per-machine, mac).
+*Verified 2026-12-09 (session `2a32f519`, "Claude SC"; agents stopped, nothing running).*
+- master `becb3eb6` (#415); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412 (regex fixes), #414 (linear trailing trim, cmd-normalize), #415 (linear trailing trim, sc_norm_path). All merged on green dispatch runs incl. Windows.
+- **Checked out: `fix/path-guards-leading-10` (E1, UNPUSHED, 3 local commits `5e76d1e3`, `49cdebdb`, `eea35162`; no PR).** Leading trim in sc_norm_path, linear basename in lib-deny, critical-infra pre-filter (decoy-symlink ask bypass). Opus R1 done; the R1 SHOULD fixes (`49cdebdb`) were built by a stopped builder: 3 suites pass (e2e 19, critical-infra 58, basename 25) but the mutation proof and Opus R2 are NOT done. Next: mutation proof, R2, push (needs the user's word), dispatch `ci.yml`, merge on green.
+- Open after E1: E2 (17 leading-trim sites in cmd-normalize, 3 in safety.sh, agent-allowlist-guard:142), PR-B masked-grep, `.pub`-run quadratic, new T2: env-file-guard `.env` + trailing spaces gets no deny (probably Windows-only bypass), Readback C2/C3/C7 then C8, C6, C5; **D3 (keep, never auto-approved) still needs the user's explicit yes**.
+- Throwaway remote branches awaiting the user's OK to delete: `probe/trim-10`, `probe/diag-415`. Unanswered: OK to run a `claude -p` probe (API key + spend) for padded file_path acceptance.
+- Per-machine: autopilot full on this Mac until 02:01 (2026-12-10); disk was ~18 GB free on 2026-12-09.
 
 ### Log
+#### 2026-12-09 — 2a32f519 (deep)
+Continued #10: Opus probe plan, glob-only linear trim helper (probe runs proved it on ubuntu/macOS/Windows), merged #414 and #415 (Windows gate caught a test-only HOME spelling bug via a diag branch). Opus R1 on #415 found the leading trim and lib-deny line 83 still quadratic; Opus PR-E plan, E1 built and R1-reviewed (unpushed). R1 also found a decoy-symlink ask bypass in critical-infra and a probable `.env`+trailing-spaces bypass. Memory pass + engineering notes (KNOWN-ISSUES #10) done.
+Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
+
 #### 2026-12-08 — 2a32f519
 Opus plan for #10 found the doc's cause wrong (bash trim, not the regex) and 3 more reachable fail-opens; built PR #412 (R1-R3, no MUST); three bash-trim designs each failed a different platform (glibc quadratic; Windows multibyte tear twice), so #412 shipped the regex fixes only and was merged green 2026-12-09 (`5c88a639`). Replied to the Readback coexistence request (accepts + narrowed C6).
 Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
@@ -27,10 +31,6 @@ Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md`
 #### 2026-12-07 — 482bed59
 Fixed #404's Windows key row (jq CRLF), merged #404 + #405 (T0), released v4.5.2 from a clean clone, updated this machine.
 Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md` (deep; same session, resumed — the 482bed59 file is its short brief).
-
-#### 2026-12-06 — 2d3fa15a
-Merged #402 and #403 (claim-gate 4.5.2: replay caught 8 false blocks, Opus R1 MUST on the work budget, both fixed). Built #404 notebook guard + shared ask-key fix through Opus R1-R3 (two MUSTs on autopilot approving unrecorded asks). User's probe: CC replaces lone surrogates before hooks.
-Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md`
 
 ### Per-machine / per-account facts
 - **Worktrees are per-machine.** `.claude/worktrees/` is not in git. On 2026-11-03 this machine had

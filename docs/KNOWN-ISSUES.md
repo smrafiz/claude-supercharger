@@ -505,6 +505,28 @@ JSON prints (31 s at 128k trailing spaces on a denied `~/.ssh/id_rsa`). Also the
 trimmed; unchecked end to end). Whether Claude Code accepts a path padded to 64k+ is unchecked, which
 decides exploit versus plain DoS. Follow-up T2 (Opus plan first); the `[\s\S]*?` patterns at :1060, :1062, :1072, :1083, :1094 are shielded end to end by the work cap.
 
+**PR-E1 (branch `fix/path-guards-leading-10`, commits `5e76d1e3` + `49cdebdb`, UNPUSHED, Opus R1 done, R2 NOT done,
+mutation proof of the second commit NOT done):** linear leading trim in `sc_norm_path` (`_sc_np_ltrim_into`; the
+`_sc_ltrim_into` definition also lands in `cmd-normalize.sh`, its 17 call sites are E2), linear
+`_sc_basename_into` in `lib-deny.sh` (replaces the quadratic line 83), and the `critical-infra-guard.sh` pre-filter
+now sends padded, `~` and any-backslash spellings to the jq path (closes a decoy-symlink ask bypass: a symlink
+named with a leading space, `~`, or a JSON-escaped character used to get a silent allow). New tests:
+`test-leading-trim`, `test-lib-deny-basename`, `test-padded-path-e2e`, plus rows in `test-toolpath-normalize`.
+Known difference: on invalid UTF-8 in a UTF-8 locale the new leading trim can strip more than the old idiom
+(911 of 30000 fuzz strings; jq never emits invalid UTF-8, so unreachable).
+**E2 (not started):** swap the 17 leading-trim sites in `cmd-normalize.sh`, 3 in `safety.sh`,
+`agent-allowlist-guard.sh:142` for `_sc_ltrim_into` / `_sc_rtrim_into`.
+**Found by Opus R1 on E1, pre-existing, OPEN:** `hooks/lib-critical-infra.sh:100` `_sc_ci_has_link` is silent on
+`root + "/."*600 + "/notes.txt"` (path over PATH_MAX makes `-L` fail) and on `root/nonexist/../notes.txt` (both
+real only if the harness normalises `.` / `..` before opening); `${d%/*}` there is quadratic in UTF-8 (12 s at
+256k) and 65k `/a` components did not finish in 120 s (a timeout lets the edit through);
+`env-file-guard.sh` does not deny a `.env` path with TRAILING SPACES (rc 0) while `id_rsa` + spaces is denied;
+Win32 strips trailing spaces from file names, so this is probably a real bypass on Windows (not verified; own T2).
+`_sc_ci_has_link` on `./`*N padding: 36.5 s at 32k chars, UTF-8.
+**Open probe (needs the owner's OK: API key + spend):** does Claude Code accept a `file_path` padded to 64k+, and
+which whitespace does it trim (JS `trim` strips U+FEFF and NBSP; the bash glob does not strip U+FEFF)? Plan in
+`.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`.
+
 **Reproduce.** Build the command in python, never the shell, e.g.
 `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`, run it through
 `bash hooks/safety.sh`, and time it; halve and double the size to read the ratio.

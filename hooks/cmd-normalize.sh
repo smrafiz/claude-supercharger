@@ -251,6 +251,22 @@ _sc_rtrim_into() {
   _SC_RT=${_rt_v:0:_rt_n-_rt_lo}
   return 0
 }
+# Leading-whitespace trim in O(n log n): mirror of _sc_rtrim_into, same reasons (glob + ${#v} + ${v:a:b} only). Result in _SC_LT.
+_sc_ltrim_into() {
+  local _lt_v="$1" _lt_n=${#1} _lt_lo=0 _lt_hi=0 _lt_k=1 _lt_m
+  case "$_lt_v" in [[:space:]]*) ;; *) _SC_LT=$_lt_v; return 0 ;; esac
+  while :; do
+    if [ "$_lt_k" -gt "$_lt_n" ]; then _lt_hi=$((_lt_n + 1)); break; fi
+    case "${_lt_v:0:_lt_k}" in *[![:space:]]*) _lt_hi=$_lt_k; break ;; esac
+    _lt_lo=$_lt_k; _lt_k=$((_lt_k * 2))
+  done
+  while [ $((_lt_hi - _lt_lo)) -gt 1 ]; do
+    _lt_m=$(( (_lt_lo + _lt_hi) / 2 ))
+    case "${_lt_v:0:_lt_m}" in *[![:space:]]*) _lt_hi=$_lt_m ;; *) _lt_lo=$_lt_m ;; esac
+  done
+  _SC_LT=${_lt_v:_lt_lo}
+  return 0
+}
 _sc_wrapper_prelude_into() {
   local cmd="$1"
   local _before_struct _cr _crt

@@ -69,6 +69,25 @@ sc_mark_guard_ask() {
   done
 }
 
+# Text after the last / or \ (one trailing / dropped first): same result as ${fp%/} ${fp##*/} ${fp##*\\},
+# which are quadratic on a long last component. Glob + slices only. Result in _SC_BN.
+_sc_basename_into() {
+  local _bn_v="$1" _bn_n=${#1} _bn_lo=0 _bn_hi=0 _bn_k=1 _bn_m
+  case "$_bn_v" in */) _bn_n=$((_bn_n - 1)); _bn_v=${_bn_v:0:_bn_n} ;; esac
+  case "$_bn_v" in *[/\\]*) ;; *) _SC_BN=$_bn_v; return 0 ;; esac
+  while :; do
+    if [ "$_bn_k" -ge "$_bn_n" ]; then _bn_hi=$_bn_n; break; fi   # load-bearing: without it k overshoots n and this never ends
+    case "${_bn_v:_bn_n-_bn_k}" in *[/\\]*) _bn_hi=$_bn_k; break ;; esac
+    _bn_lo=$_bn_k; _bn_k=$((_bn_k * 2))
+  done
+  while [ $((_bn_hi - _bn_lo)) -gt 1 ]; do
+    _bn_m=$(( (_bn_lo + _bn_hi) / 2 ))
+    case "${_bn_v:_bn_n-_bn_m}" in *[/\\]*) _bn_hi=$_bn_m ;; *) _bn_lo=$_bn_m ;; esac
+  done
+  _SC_BN=${_bn_v:_bn_n-_bn_lo}
+  return 0
+}
+
 # A deny on a file-path tool (Read/Write/Edit...) records the file's name for the
 # session. block-workaround-check.sh then warns when a later call names it again:
 # a script, a redirect or a build step reaches the file past the guard that only
@@ -80,7 +99,7 @@ sc_record_blocked_file() {
   sid=$(printf '%s' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-') || return 0
   fp=$(printf '%s' "$_INPUT" | jq -r '.tool_input | .file_path // .notebook_path // .path // empty' 2>/dev/null) || return 0
   [ -n "$sid" ] && [ -n "$fp" ] || return 0
-  fp="${fp%/}"; fp="${fp##*/}"; fp="${fp##*\\}"
+  _sc_basename_into "$fp"; fp="$_SC_BN"
   [ -n "$fp" ] || return 0
   f="${SUPERCHARGER_STATE:-${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}/scope/.blocked-files-$sid"
   mkdir -p "${f%/*}" 2>/dev/null || return 0
