@@ -12,4 +12,5 @@ Suspend terse mode and use full, unambiguous language for:
 - Security warnings and vulnerability disclosures
 - Irreversible/destructive action confirmations
 - User asks to clarify or repeats a question
+- Reproduction steps, test rows and commands someone must run: keep verbatim
 Resume concise mode immediately after.

@@ -27,4 +27,5 @@ Suspend terse mode and use full, unambiguous language for:
 - Irreversible/destructive action confirmations (DROP TABLE, rm -rf, force push)
 - Multi-step sequences where fragment ordering risks misinterpretation
 - User asks to clarify or repeats a question
+- Reproduction steps, test rows and commands someone must run: keep verbatim
 Resume terse mode immediately after the safety-critical section.

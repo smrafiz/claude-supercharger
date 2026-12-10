@@ -13,7 +13,7 @@ mkdir -p "$SCOPE"
 
 echo "=== Readback Arm Tests ==="
 
-EXP2='{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"readback: the same gate command has failed 2 times this session. Stop patching: write readback-handoff now and continue in a fresh session."}}'
+EXP2='{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"readback: the same gate command has failed 2 times this session. Stop patching: write a handoff note (readback-handoff if installed) now and continue in a fresh session."}}'
 EXP3="${EXP2/failed 2 times/failed 3 times}"
 EXPPTU="${EXP2/PostToolUseFailure/PostToolUse}"
 
