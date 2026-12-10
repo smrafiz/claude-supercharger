@@ -18,14 +18,16 @@ _LCS="C ${_UTF:+$_UTF}"
 # --- unit rows ----------------------------------------------------------------------------------------
 _bn() { # input -> "[<result>]"
   # 60 s cap: a removed bound check in _sc_basename_into never ends, and CI must fail rather than hang
-  LC_ALL=C LIB="$LIB" BASHBIN="$BASH" python3 -I -c '
+  # The input goes over stdin, never argv or env: Git Bash rewrites a bare / (to C:/Program Files/Git/) and
+  # path-like values on the way to native python, and argv is not UTF-8 clean there.
+  printf '%s' "$1" | LC_ALL=C LIB="$LIB" BASHBIN="$BASH" python3 -I -c '
 import os, subprocess, sys
 try:
-    r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; _sc_basename_into \"$1\"; printf \"[%s]\" \"$_SC_BN\"", "_", sys.argv[1]], capture_output=True, timeout=60)
+    r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; IFS= read -r -d \"\" v; _sc_basename_into \"$v\"; printf \"[%s]\" \"$_SC_BN\""], input=sys.stdin.buffer.read(), capture_output=True, timeout=60)
     sys.stdout.write((r.stdout + r.stderr).decode("utf-8", "replace"))
 except subprocess.TimeoutExpired:
     sys.stdout.write("HANG")
-' "$1" 2>&1
+' 2>&1
 }
 _u() { # name, input, expected
   begin_test "U $1: _sc_basename_into"

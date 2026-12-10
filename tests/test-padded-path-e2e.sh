@@ -41,7 +41,7 @@ def run(hook, args, tool, fp, cwd, hm=home, fix=None):
     env = dict(os.environ, HOME=hm, SUPERCHARGER_STATE=st, LC_ALL="C")
     t0 = time.perf_counter()
     try:
-        r = subprocess.run([BASH, os.path.join(HOOKS, hook)] + args, input=payload.encode(), capture_output=True, timeout=120, env=env)
+        r = subprocess.run([BASH, HOOKS.replace("\\", "/") + "/" + hook] + args, input=payload.encode(), capture_output=True, timeout=120, env=env)
     except subprocess.TimeoutExpired:
         return None, "", 120.0
     return r.returncode, r.stdout.decode("utf-8", "replace"), time.perf_counter() - t0
@@ -83,7 +83,7 @@ if _rj:
     os.chmod(os.path.join(_sd, "jq"), 0o755)
     _pt = json.dumps({"tool_name": "Edit", "cwd": "C:\\proj", "session_id": "e2ew", "tool_input": {"file_path": "C:\\Users\\x\\f.txt", "old_string": "a", "new_string": "b"}})
     _env = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL="C", PATH=_sd + os.pathsep + os.environ["PATH"])
-    _r = subprocess.run([BASH, os.path.join(HOOKS, "critical-infra-guard.sh")], input=_pt.encode(), capture_output=True, timeout=120, env=_env)
+    _r = subprocess.run([BASH, HOOKS.replace("\\", "/") + "/critical-infra-guard.sh"], input=_pt.encode(), capture_output=True, timeout=120, env=_env)
     emit("W-nofork", _r.returncode == 0 and _r.stdout == b"" and not os.path.exists(_log), "rc=%s out=%r jq-called=%s" % (_r.returncode, _r.stdout[:40], os.path.exists(_log)), 0)
 else:
     print("W-nofork skip")
