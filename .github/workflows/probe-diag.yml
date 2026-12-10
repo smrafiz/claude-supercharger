@@ -13,17 +13,5 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: fix/path-guards-leading-10
-      - name: python-launched hook, show stderr
-        run: |
-          H="$PWD/hooks"; echo "HOOKS=$H BASH=$BASH"; cygpath -w "$H"
-          HOOKS="$H" BASHBIN="$BASH" python3 -I -c '
-          import os, json, subprocess, tempfile
-          t = tempfile.mkdtemp(); print("tmp", t)
-          pl = json.dumps({"tool_name":"Write","cwd":t,"session_id":"d1","tool_input":{"file_path":t+"\\out\\x.txt","content":"x"}})
-          for label, hk in (("env-path", os.path.join(os.environ["HOOKS"], "path-guard.sh")),):
-              r = subprocess.run([os.environ["BASHBIN"], hk], input=pl.encode(), capture_output=True, timeout=60, env=dict(os.environ, HOME=t, SUPERCHARGER_STATE=t, LC_ALL="C"))
-              print(label, hk, "rc", r.returncode); print("STDOUT", r.stdout[:300]); print("STDERR", r.stderr[:1500])
-          '
-      - name: same payload via bash, show stderr and rc
-        run: |
-          T="$(mktemp -d)"; printf '%s' "{\"tool_name\":\"Write\",\"cwd\":\"$T\",\"session_id\":\"d2\",\"tool_input\":{\"file_path\":\"$T/out/x.txt\",\"content\":\"x\"}}" | HOME="$T" SUPERCHARGER_STATE="$T" bash hooks/path-guard.sh; echo "rc=$?"
+      - name: basename test, every row
+        run: bash tests/test-lib-deny-basename.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-500 || true
