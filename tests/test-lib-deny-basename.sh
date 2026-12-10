@@ -24,7 +24,7 @@ _bn() { # input -> "[<result>]"
 import os, subprocess, sys
 try:
     r = subprocess.run([os.environ["BASHBIN"], "-c", "source \"$LIB\"; IFS= read -r -d \"\" v; _sc_basename_into \"$v\"; printf \"[%s]\" \"$_SC_BN\""], input=sys.stdin.buffer.read(), capture_output=True, timeout=60)
-    sys.stdout.write((r.stdout + r.stderr).decode("utf-8", "replace"))
+    sys.stdout.buffer.write(r.stdout + r.stderr)  # raw bytes: native Windows python would re-encode text as cp1252
 except subprocess.TimeoutExpired:
     sys.stdout.write("HANG")
 ' 2>&1
@@ -112,7 +112,8 @@ done < "$FZ"
 echo "n=$n bad=$bad"
 """
 try:
-    r = subprocess.run([os.environ["BASHBIN"], "-c", child], capture_output=True, timeout=120)
+    # script over stdin, not -c: Windows command-line quoting mangles the \\ and " in it
+    r = subprocess.run([os.environ["BASHBIN"], "-s"], input=child.encode(), capture_output=True, timeout=120)
     print((r.stdout + r.stderr).decode("utf-8", "replace").strip())
 except subprocess.TimeoutExpired:
     print("HANG")
