@@ -58,7 +58,11 @@ eval "$_CI_NOCASE" 2>/dev/null || true
 if [ "$_CI_HIT" != "1" ]; then
   _ci_re='"(file_path|notebook_path)"[[:space:]]*:[[:space:]]*"([^"]+)"'
   [[ $_INPUT =~ $_ci_re ]] && case "${BASH_REMATCH[2]}" in
-    *\\*|[[:space:]]*|*[[:space:]]|'~'*) _CI_HIT=1 ;;
+    [[:space:]]*|*[[:space:]]|'~'*) _CI_HIT=1 ;;
+    # A Windows drive path (C:\\...) is all separators: NTFS rejects " tab and control chars in names, so it
+    # cannot hide a decoy behind an escape. Keep the no-fork link test (the jq path costs ~15 ms a call).
+    [A-Za-z]:\\\\*) _sc_ci_has_link "${BASH_REMATCH[2]}" && _CI_HIT=1 ;;
+    *\\*) _CI_HIT=1 ;;
     *) _sc_ci_has_link "${BASH_REMATCH[2]}" && _CI_HIT=1 ;; esac
 fi
 [ "$_CI_HIT" = "1" ] || exit 0

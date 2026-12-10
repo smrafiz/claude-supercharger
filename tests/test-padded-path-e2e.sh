@@ -68,9 +68,25 @@ for row, nm in (("E6-quote", "a\"b.txt"), ("E6-bslash", "a\\b.txt"), ("E6-tab", 
     try:
         os.symlink(target, os.path.join(decoy, nm))
     except OSError:
-        emit(row, True, "", 0); continue
+        print(row, "skip"); continue
     rc, so, dt = run("critical-infra-guard.sh", [], "Edit", os.path.join(decoy, nm), decoy); emit(row, "\"ask\"" in so, "no ask: " + so[:40], dt)
-rc, so, dt = run("critical-infra-guard.sh", [], "Edit", note, decoy, fix=("/notes.txt", "\\/notes.txt")); emit("E6-fslash", "\"ask\"" in so, "no ask: " + so[:40], dt)
+if "/notes.txt" not in json.dumps(note): print("E6-fslash skip")
+else:
+    rc, so, dt = run("critical-infra-guard.sh", [], "Edit", note, decoy, fix=("/notes.txt", "\\/notes.txt")); emit("E6-fslash", "\"ask\"" in so, "no ask: " + so[:40], dt)
+# A Windows drive path (JSON C:\\Users\\...) must keep the no-fork fast path: exit 0, silent, and jq never runs.
+import shutil as _sh
+_rj = _sh.which("jq")
+if _rj:
+    _sd = os.path.join(root, "shim"); os.makedirs(_sd)
+    _log = os.path.join(root, "jq.calls")
+    open(os.path.join(_sd, "jq"), "w").write("#!/bin/sh\necho x >> \"" + _log + "\"\nexec \"" + _rj + "\" \"$@\"\n")
+    os.chmod(os.path.join(_sd, "jq"), 0o755)
+    _pt = json.dumps({"tool_name": "Edit", "cwd": "C:\\proj", "session_id": "e2ew", "tool_input": {"file_path": "C:\\Users\\x\\f.txt", "old_string": "a", "new_string": "b"}})
+    _env = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL="C", PATH=_sd + os.pathsep + os.environ["PATH"])
+    _r = subprocess.run([BASH, os.path.join(HOOKS, "critical-infra-guard.sh")], input=_pt.encode(), capture_output=True, timeout=120, env=_env)
+    emit("W-nofork", _r.returncode == 0 and _r.stdout == b"" and not os.path.exists(_log), "rc=%s out=%r jq-called=%s" % (_r.returncode, _r.stdout[:40], os.path.exists(_log)), 0)
+else:
+    print("W-nofork skip")
 rc, so, dt = run("scope-guard.sh", ["check"], "Edit", PAD + os.path.join(proj, "in.txt") + PAD, proj); emit("SG-check", rc == 0, "rc=%s" % rc, dt)
 key = os.path.join(home, ".ssh", "id_rsa")
 rc, so, dt = run("env-file-guard.sh", [], "Read", key, proj); emit("EF-base", rc == 2, "rc=%s" % rc, dt)
@@ -81,7 +97,7 @@ shutil.rmtree(root, ignore_errors=True)
 _row() { # row, description
   begin_test "$1 $2"
   got=$(printf '%s\n' "$rows" | sed -n "s/^$1 //p")
-  if [ "$got" = ok ]; then pass; else fail "got: ${got:-<no row>} | $(printf '%s' "$rows" | tail -c 300)"; fi
+  if [ "$got" = ok ]; then pass; elif [ "$got" = skip ]; then echo "    (skipped: this filesystem or platform cannot build the case; not exercised)"; pass; else fail "got: ${got:-<no row>} | $(printf '%s' "$rows" | tail -c 300)"; fi
 }
 _row PG-base 'path-guard: Write outside the project denied (baseline)'
 _row PG-lead 'path-guard: 128k leading pad, outside the project: deny rc 2, under bound'
@@ -99,6 +115,7 @@ _row E6-bslash 'E-6 decoy symlink: name with a backslash (JSON \\) asks'
 _row E6-tab 'E-6 decoy symlink: name with a tab (JSON \t mid-name) asks'
 _row E6-ctl 'E-6 decoy symlink: name with a control char (JSON \u0001 mid-name) asks'
 _row E6-fslash 'E-6 decoy symlink: mid-path JSON \/ spelling asks'
+_row W-nofork 'critical-infra-guard: a Windows drive path keeps the no-fork path (exit 0, silent, jq never called)'
 _row SG-check 'scope-guard check: padded path exits 0 under bound'
 _row EF-base 'env-file-guard: Read of the credential file denied (baseline)'
 _row EF-trail 'env-file-guard: 128k trailing pad on the credential path: rc 2 and a deny, under bound'
