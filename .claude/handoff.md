@@ -4,14 +4,18 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-09 (session `2a32f519`, "Claude SC"; agents stopped, nothing running).*
-- master `becb3eb6` (#415); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412 (regex fixes), #414 (linear trailing trim, cmd-normalize), #415 (linear trailing trim, sc_norm_path). All merged on green dispatch runs incl. Windows.
-- **Checked out: `fix/path-guards-leading-10` (E1, UNPUSHED, 3 local commits `5e76d1e3`, `49cdebdb`, `eea35162`; no PR).** Leading trim in sc_norm_path, linear basename in lib-deny, critical-infra pre-filter (decoy-symlink ask bypass). Opus R1 done; the R1 SHOULD fixes (`49cdebdb`) were built by a stopped builder: 3 suites pass (e2e 19, critical-infra 58, basename 25) but the mutation proof and Opus R2 are NOT done. Next: mutation proof, R2, push (needs the user's word), dispatch `ci.yml`, merge on green.
-- Open after E1: E2 (15 leading-trim sites in cmd-normalize, 3 in safety.sh, agent-allowlist-guard:142; cold: cmd-normalize:1294, safety 310/602, agent-allowlist 142), PR-B masked-grep, `.pub`-run quadratic, new T2: env-file-guard `.env` + trailing spaces gets no deny (probably Windows-only bypass), Readback C2/C3/C7 then C8, C6, C5; **D3 (keep, never auto-approved) still needs the user's explicit yes**.
-- Throwaway remote branches awaiting the user's OK to delete: `probe/trim-10`, `probe/diag-415`. Unanswered: OK to run a `claude -p` probe (API key + spend) for padded file_path acceptance.
-- Per-machine: autopilot full on this Mac until 02:01 (2026-12-10); disk was ~18 GB free on 2026-12-09.
+*Verified 2026-12-13 (session `9c8cc57a`; Opus M1 planner may still be running, nothing else).*
+- master `c0a64363` (#419, C6 merged); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414, #415, #416 (E1), #417, #419.
+- **Checked out: `fix/leading-trim-e2` (E2, pushed `6f891aff` + handoff commit; NO PR, no Windows dispatch).** 19 leading-trim sites swapped; unit 83/83, e2e 8/8, 19/19 mutants red, differential fuzz identical, shellcheck clean. **Opus R1: 1 MUST (M1)**: helper copies the whole string per call, per-option loops (cmd-normalize 425/435/444/474) ~2-3x slower CPU than old idiom, so git-safety hits the 15 s timeout at about half the input size (fails open). Plus S1: 12 sites lack git-safety e2e rows. Not mergeable until M1 is fixed and R2 passes.
+- Next: Opus plan for M1 (fast path + call-site guard), Sonnet builds with timing row + 12 S1 rows, Opus R2 (fix diff only, round 2 of 3), full suite, `gh workflow run ci.yml --ref fix/leading-trim-e2`, PR/merge on the user's word only.
+- Open: PR #418 (handoff, open); E3 `lib-prompt-source.sh:21`; PR-B masked-grep; `.pub`-run; env-file-guard `.env`+trailing spaces; Readback C8 (after their gates fixture), C5 only after replay shows FPs. Throwaway remote branches `probe/trim-10`, `probe/diag-415` await the user's OK to delete; unanswered: OK to run a `claude -p` probe; local `feat/readback-c6` not deleted.
+- Per-machine: autopilot full on this Mac until 01:02 (2026-12-14); bash 3.2 only measured, glibc/Windows via dispatch.
 
 ### Log
+#### 2026-12-13 — 9c8cc57a
+C6 merged (#419; Opus R1 MUST: flag created mid-session left nobody enforcing, fixed with `sc_rb_clear_covers`). E2 built by Sonnet (19 sites) and pushed WIP; gates, mutation proof, fuzz, timing done; Opus R1 found M1 (helper slower on per-option loops, fail-open at lower input size) + S1 (12 missing e2e rows). Fix plan pending.
+Detail: `.claude/handoff-9c8cc57a-8988-4a33-b53c-22623e83c57e.md`
+
 #### 2026-12-09 — 2a32f519 (deep)
 Continued #10: Opus probe plan, glob-only linear trim helper (probe runs proved it on ubuntu/macOS/Windows), merged #414 and #415 (Windows gate caught a test-only HOME spelling bug via a diag branch). Opus R1 on #415 found the leading trim and lib-deny line 83 still quadratic; Opus PR-E plan, E1 built and R1-reviewed (unpushed). R1 also found a decoy-symlink ask bypass in critical-infra and a probable `.env`+trailing-spaces bypass. Memory pass + engineering notes (KNOWN-ISSUES #10) done.
 Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
@@ -27,10 +31,6 @@ Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md` (the 12-07 ent
 #### 2026-12-07 — 7727109f
 Profiled KNOWN-ISSUES #9 (71 of 71.2 s in `_SED_READS_RE`, exponential on backslash runs), Opus plan, Sonnet build; Opus R1 caught a lost unquoted-delimiter deny (fixed), R2 clean. Merged #407, #408, #409; #408 turned master's Windows gate red (bare `bash` = WSL stub), fixed in #409 and verified by a Windows dispatch run. Release held.
 Detail: `.claude/handoff-7727109f-e250-44a1-b8b5-5a158e8baf6c.md`
-
-#### 2026-12-07 — 482bed59
-Fixed #404's Windows key row (jq CRLF), merged #404 + #405 (T0), released v4.5.2 from a clean clone, updated this machine.
-Detail: `.claude/handoff-2d3fa15a-7bce-4288-982f-19aa581820a0.md` (deep; same session, resumed — the 482bed59 file is its short brief).
 
 ### Per-machine / per-account facts
 - **Worktrees are per-machine.** `.claude/worktrees/` is not in git. On 2026-11-03 this machine had
