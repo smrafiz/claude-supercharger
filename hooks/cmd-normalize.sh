@@ -252,6 +252,7 @@ _sc_rtrim_into() {
   return 0
 }
 # Leading-whitespace trim in O(n log n): mirror of _sc_rtrim_into, same reasons (glob + ${#v} + ${v:a:b} only). Result in _SC_LT.
+# Per-option loop sites guard with a one-char arm first: the call copies the string, which doubled the loop's cost (M1).
 _sc_ltrim_into() {
   local _lt_v="$1" _lt_n=${#1} _lt_lo=0 _lt_hi=0 _lt_k=1 _lt_m
   case "$_lt_v" in [[:space:]]*) ;; *) _SC_LT=$_lt_v; return 0 ;; esac
@@ -293,7 +294,7 @@ _sc_wrapper_prelude_into() {
     _before_all="$cmd"
     while :; do
       _before_struct="$cmd"
-      case "$cmd" in [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
+      case "$cmd" in [[:space:]][![:space:]]*) cmd=${cmd:1} ;; [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
       # v4.2.0: also drop the group's CLOSING token. Stripping only the opener left
       # `)` glued to the last word, so `(rm -rf /)` was checked as `rm -rf /)` and
       # every target and end-anchored flag rule missed it.
@@ -362,9 +363,9 @@ _sc_wrapper_prelude_into() {
         'chroot '*)
           _cr="${cmd#chroot}"
           while :; do
-            case "$_cr" in [[:space:]]*) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac
+            case "$_cr" in [[:space:]][![:space:]]*) _cr=${_cr:1} ;; [[:space:]]*) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac
             case "$_cr" in
-              -[ugG][[:space:]]*) _cr="${_cr#-?}"; _sc_ltrim_into "$_cr"; _cr=$_SC_LT; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
+              -[ugG][[:space:]]*) _cr="${_cr#-?}"; case "$_cr" in [[:space:]][![:space:]]*) _cr=${_cr:1} ;; [[:space:]]*) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               -*) _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               *) break ;;
             esac
@@ -376,11 +377,11 @@ _sc_wrapper_prelude_into() {
         'runuser '*)
           _cr="${cmd#runuser}"; _crt=""
           while :; do
-            case "$_cr" in [[:space:]]*) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac
+            case "$_cr" in [[:space:]][![:space:]]*) _cr=${_cr:1} ;; [[:space:]]*) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac
             case "$_cr" in
               -u[[:space:]]*|--user[[:space:]]*|-[gGsw][[:space:]]*|--group[[:space:]]*|--shell[[:space:]]*)
                 case "$_cr" in -u*|--user*) _crt=1 ;; esac
-                _cr="${_cr#"${_cr%%[[:space:]]*}"}"; _sc_ltrim_into "$_cr"; _cr=$_SC_LT; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
+                _cr="${_cr#"${_cr%%[[:space:]]*}"}"; case "$_cr" in [[:space:]][![:space:]]*) _cr=${_cr:1} ;; [[:space:]]*) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               --user=*) _crt=1; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               -*) _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               *) break ;;
@@ -420,9 +421,9 @@ _sc_wrapper_prelude_into() {
   # v4.1.14: busybox is a multi-call launcher — `busybox rm -rf /` runs rm.
   while [[ "$cmd" =~ ^(sudo|command|builtin|exec|env|doas|nohup|setsid|nice|ionice|timeout|stdbuf|chrt|taskset|xargs|parallel|busybox|caffeinate|xcrun|arch|chronic|unbuffer|flock|watch|script|wsl|proxychains|proxychains4)[[:space:]]+ ]]; do
     _w="${BASH_REMATCH[1]}"
-    cmd="${cmd#"${BASH_REMATCH[0]}"}"
+    cmd="${cmd:${#BASH_REMATCH[0]}}"
     while :; do
-      case "$cmd" in [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
+      case "$cmd" in [[:space:]][![:space:]]*) cmd=${cmd:1} ;; [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
       case "$cmd" in
         -*)
           _tok="${cmd%%[[:space:]]*}"
@@ -432,7 +433,7 @@ _sc_wrapper_prelude_into() {
           # option value hid `script -qc 'cat <secret>' /dev/null` from every rule.
           case "${_w}:${_tok}" in
             script:-*c|flock:-*c|script:--command|flock:--command)
-              _sc_ltrim_into "$cmd"; cmd=$_SC_LT
+              case "$cmd" in [[:space:]][![:space:]]*) cmd=${cmd:1} ;; [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
               case "$cmd" in
                 \'*\'*) _tok="${cmd#\'}"; cmd="${_tok%%\'*} ${_tok#*\'}" ;;
                 \"*\"*) _tok="${cmd#\"}"; cmd="${_tok%%\"*} ${_tok#*\"}" ;;
@@ -441,7 +442,7 @@ _sc_wrapper_prelude_into() {
             # `xargs -a FILE` feeds FILE's lines to the command: keep FILE visible as
             # an input redirect instead of dropping it with the option.
             xargs:-a|xargs:--arg-file|xargs:-[0rtxp]*a)
-              _sc_ltrim_into "$cmd"; cmd=$_SC_LT
+              case "$cmd" in [[:space:]][![:space:]]*) cmd=${cmd:1} ;; [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
               _tok="${cmd%%[[:space:]]*}"
               cmd="${cmd#"$_tok"}"
               _xa="${_xa:+$_xa }< $_tok"
@@ -471,7 +472,7 @@ _sc_wrapper_prelude_into() {
             caffeinate:-t|caffeinate:-w|watch:-n|watch:--interval|flock:-w|flock:-E|\
             xcrun:--sdk|xcrun:--toolchain|wsl:-d|wsl:--distribution|wsl:-u|wsl:--user|wsl:--cd|\
             proxychains:-f|proxychains4:-f)
-              _sc_ltrim_into "$cmd"; cmd=$_SC_LT
+              case "$cmd" in [[:space:]][![:space:]]*) cmd=${cmd:1} ;; [[:space:]]*) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac
               _tok="${cmd%%[[:space:]]*}"
               cmd="${cmd#"$_tok"}"
               ;;
@@ -516,12 +517,12 @@ _sc_wrapper_prelude_into() {
       # and `-C $(printf /tmp)` left `b"` / `/tmp)` behind as the subcommand.
       local _g_vrx='^('"$_g_q"'[^'"$_g_q"']*'"$_g_q"'|"[^"]*"|\$\([^)]*\)|[^[:space:]'"$_g_q"'"$]+|\$)+'
       while :; do
-        _g_rest="${_g_rest# }"; case "$_g_rest" in [[:space:]]*) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; esac
+        case "$_g_rest" in [[:space:]][![:space:]]*) _g_rest=${_g_rest:1} ;; [[:space:]]*) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; esac
         _g_tok="${_g_rest%%[[:space:]]*}"
         case "$_g_tok" in
           -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)
             _g_rest="${_g_rest#"$_g_tok"}"
-            _g_rest="${_g_rest# }"; case "$_g_rest" in [[:space:]]*) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; esac
+            case "$_g_rest" in [[:space:]][![:space:]]*) _g_rest=${_g_rest:1} ;; [[:space:]]*) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; esac
             if [[ "$_g_rest" =~ $_g_vrx ]]; then _g_tok="${BASH_REMATCH[0]}"; else _g_tok="${_g_rest%%[[:space:]]*}"; fi
             _g_rest="${_g_rest:${#_g_tok}}" ;;
           -*) [ -z "${_g_tok#-}" ] && break; _g_rest="${_g_rest#"$_g_tok"}" ;;

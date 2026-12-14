@@ -263,6 +263,81 @@ done
 echo "bad=[$bad]"' 2>&1)
 if [ "$got" = "bad=[]" ]; then pass; else fail "$got"; fi
 
+# --- per-option loops (M1): a one-char gap must not reach the helper, and the walk costs no more than the old idiom ---
+# The helper copies its argument; per option on a long command that doubled the cost of the loop. Each row counts helper
+# calls (a wrapper around the real one) on a single-separator command: any call means a site lost its one-char arm.
+_cn_rows() { # locale -> "id n=<calls> out=[...]" per row
+  LC_ALL="$1" SRC="$SRC" "$BASH" -c '
+source "$SRC"
+eval "_lt_orig() $(declare -f _sc_ltrim_into | sed 1d)"
+_sc_ltrim_into() { _n=$((_n + 1)); _lt_orig "$@"; }
+r() { _n=0; _sc_wrapper_prelude_into "$2"; printf "%s n=%s out=[%s]\n" "$1" "$_n" "$_SC_WP"; }
+r CN1 "( cat x)"
+r CN2 "chroot /srv cat x"
+r CN3 "chroot -u bob /srv cat x"
+r CN4 "runuser -u bob cat x"
+r CN5 "nice -n 5 cat x"
+r CN6 "script -c '"'"'cat x'"'"' /dev/null"
+r CN7 "xargs -a f cat x"
+r CN8 "$(printf "git -C\t/r\tstatus")"
+' 2>&1
+}
+_CN_WANT='CN1 n=0 out=[cat x]
+CN2 n=0 out=[cat x]
+CN3 n=0 out=[cat x]
+CN4 n=0 out=[cat x]
+CN5 n=0 out=[cat x]
+CN6 n=0 out=[cat x  /dev/null]
+CN7 n=0 out=[cat x < f]
+CN8 n=0 out=[git status]'
+_CN_DESC="CN1 ( cat x|CN2 chroot /srv|CN3 chroot -u bob /srv|CN4 runuser -u bob|CN5 nice -n 5|CN6 script -c|CN7 xargs -a f|CN8 git -C<tab>/r<tab>"
+for _lc in $_LCS; do
+  _cn=$(_cn_rows "$_lc")
+  _oldifs=$IFS; IFS='|'
+  for _d in $_CN_DESC; do
+    IFS=$_oldifs
+    _id=${_d%% *}
+    begin_test "CN $_id ($_lc): ${_d#* } + one-char gaps: exact output, helper never called"
+    got=$(printf '%s\n' "$_cn" | grep "^$_id ")
+    want=$(printf '%s\n' "$_CN_WANT" | grep "^$_id ")
+    if [ "$got" = "$want" ]; then pass; else fail "got: ${got:-<no row>} want: $want"; fi
+    IFS='|'
+  done
+  IFS=$_oldifs
+done
+
+# Timing: `nice ` + `-n 5 ` x K through the prelude vs the old idiom walking the same string, CPU of each child.
+# The walk is quadratic in K for both (each step copies the rest), so the bound is relative: prelude <= max(0.3 s, 1.5 x old).
+# Measured macOS bash 3.2: fixed 0.97x the old walk, the E2 helper-per-option form 2.0x.
+_tl() { # locale, K
+  begin_test "TL nice -n 5 x $2 ($1): prelude CPU within 1.5x the old-idiom walk"
+  local res
+  res=$(SRC="$SRC" BASHBIN="$BASH" LCV="$1" K="$2" python3 -I -c '
+import os, subprocess
+try:
+    import resource
+except ImportError:
+    resource = None
+body = "source \"$SRC\"; s=\"nice \"; i=0; while [ $i -lt $K ]; do s+=\"-n 5 \"; i=$((i+1)); done; s+=\"cat x\"; "
+pre = body + "_sc_wrapper_prelude_into \"$s\"; printf %s \"$_SC_WP\""
+ref = body + ("c=${s#nice }; while :; do c=\"${c#\"${c%%[![:space:]]*}\"}\"; case \"$c\" in -*) t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\"; "
+              "c=\"${c#\"${c%%[![:space:]]*}\"}\"; t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\" ;; *) break ;; esac; done; printf %s \"$c\"")
+def cpu(cmd):
+    env = dict(os.environ, LC_ALL=os.environ["LCV"])
+    b = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    r = subprocess.run([os.environ["BASHBIN"], "-c", cmd], env=env, capture_output=True, timeout=120)
+    if not resource: return r.stdout, 0.0
+    a = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return r.stdout, (a.ru_utime - b.ru_utime) + (a.ru_stime - b.ru_stime)
+po, pt = cpu(pre); ro, rt = cpu(ref)
+if po != b"cat x" or ro != b"cat x": print("WRONG pre=%r ref=%r" % (po[:40], ro[:40]))
+elif pt > max(0.3, 1.5 * rt): print("SLOW prelude %.2fs old walk %.2fs" % (pt, rt))
+else: print("OK")
+' 2>&1)
+  if [ "$res" = OK ]; then pass; else fail "$res"; fi
+}
+_tl C 3000
+[ -n "$_UTF" ] && _tl "$_UTF" 1000
 # --- lint: the old leading-trim idiom is gone from every hook that sources the helper --------------------------------
 begin_test "L2 lint: no old leading-trim idiom in cmd-normalize.sh, safety.sh, agent-allowlist-guard.sh"
 _hd=$(dirname "$SRC")

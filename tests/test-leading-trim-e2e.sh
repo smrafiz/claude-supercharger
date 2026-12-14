@@ -69,6 +69,16 @@ row("E-CC1", "cloud-cli-destructive-guard.sh", UTF, "kubectl -n", "prod delete n
 # E-D1 is a behaviour row, not pinned to safety.sh:1375: normalize_cmd collapses the run before that grep, so the site is cold.
 row("E-D1", "safety.sh", UTF, "psql -f", "m.sql", {"ask"}, dict(BIG, SUPERCHARGER_DETECT_BUDGET_S="0"))
 row("E-S1", "safety.sh", "C", "", "rm -rf ~/", {"deny", "ask"}, BIG)
+# per site in the git-safety chain (S1, M1): pad at the site, rest of the command after it. G423 is the wrapper-word strip
+# (a 128k literal prefix pattern was quadratic), G425 the per-option trim after a dropped value, GT tab-separated -C values repeated
+# (a missed ${v# } on a long rest was quadratic). Labels are cmd-normalize.sh line numbers at the time of writing.
+GIT = "git push --force origin main"
+for _n, _pre, _post in (("G296", "(", GIT + ")"), ("G365", "chroot", "/srv " + GIT), ("G367", "chroot -u", "bob /srv " + GIT),
+        ("G379", "runuser", "-u bob " + GIT), ("G383", "runuser -u", "bob " + GIT), ("G423", "nice", GIT),
+        ("G425", "nice -n 5", GIT), ("G435", "script -c", "\"" + GIT + "\" /dev/null"), ("G444", "xargs -a", "f " + GIT),
+        ("G474", "nice -n", "5 " + GIT), ("G519", "git", "push --force origin main"), ("G524", "git -C", "/r push --force origin main"),
+        ("G632", "", GIT), ("GT", "git -C\t/r" + "\t-C\t/r" * 39 + " push --force origin main \"", "\"")):
+    row(_n, "git-safety.sh", UTF, _pre + " " if _pre else "", _post, {"deny"})
 # the default work cap must still turn a padded command into a "too large" ask, quickly
 sv, st_ms = run("safety.sh", " " * (N // 10) + "ls", "C")
 v, ms = run("safety.sh", " " * N + "ls", "C")
@@ -88,6 +98,20 @@ _row E-HG1 'human-approval-gate (UTF-8): kubectl -n + 40k pad + prod delete name
 _row E-CC1 'cloud-cli-destructive-guard (UTF-8): kubectl -n + 128k pad + prod delete namespace x judged like the bare form, under bound'
 _row E-D1 'safety (UTF-8, raised cap): psql -f + 128k pad + m.sql asks about the destructive file, under bound'
 _row E-S1 'safety (C, raised cap): 128k pad before a recursive delete of ~/ judged like the bare command, under bound'
+_row G296 'git-safety (UTF-8): ( + 128k pad + git push --force origin main) denies, under bound'
+_row G365 'git-safety (UTF-8): chroot + 128k pad + /srv git push --force denies, under bound'
+_row G367 'git-safety (UTF-8): chroot -u + 128k pad + bob /srv git push --force denies, under bound'
+_row G379 'git-safety (UTF-8): runuser + 128k pad + -u bob git push --force denies, under bound'
+_row G383 'git-safety (UTF-8): runuser -u + 128k pad + bob git push --force denies, under bound'
+_row G423 'git-safety (UTF-8): nice + 128k pad + git push --force denies, under bound'
+_row G425 'git-safety (UTF-8): nice -n 5 + 128k pad + git push --force denies, under bound'
+_row G435 'git-safety (UTF-8): script -c + 128k pad + quoted git push --force denies, under bound'
+_row G444 'git-safety (UTF-8): xargs -a + 128k pad + f git push --force denies, under bound'
+_row G474 'git-safety (UTF-8): nice -n + 128k pad + 5 git push --force denies, under bound'
+_row G519 'git-safety (UTF-8): git + 128k pad + push --force denies, under bound'
+_row G524 'git-safety (UTF-8): git -C + 128k pad + /r push --force denies, under bound'
+_row G632 'git-safety (UTF-8): 128k pad + git push --force denies, under bound'
+_row GT 'git-safety (UTF-8): git -C<tab>/r + 39 x <tab>-C<tab>/r + push --force + quoted 128k pad denies, under bound'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report
