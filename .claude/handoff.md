@@ -4,14 +4,18 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-13 (session `9c8cc57a`; Opus M1 planner may still be running, nothing else).*
-- master `c0a64363` (#419, C6 merged); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414, #415, #416 (E1), #417, #419.
-- **Checked out: `fix/leading-trim-e2` (E2, pushed `6f891aff` + handoff commit; NO PR, no Windows dispatch).** 19 leading-trim sites swapped; unit 83/83, e2e 8/8, 19/19 mutants red, differential fuzz identical, shellcheck clean. **Opus R1: 1 MUST (M1)**: helper copies the whole string per call, per-option loops (cmd-normalize 425/435/444/474) ~2-3x slower CPU than old idiom, so git-safety hits the 15 s timeout at about half the input size (fails open). Plus S1: 12 sites lack git-safety e2e rows. Not mergeable until M1 is fixed and R2 passes.
-- Next: Opus plan for M1 (fast path + call-site guard), Sonnet builds with timing row + 12 S1 rows, Opus R2 (fix diff only, round 2 of 3), full suite, `gh workflow run ci.yml --ref fix/leading-trim-e2`, PR/merge on the user's word only.
+*Verified 2026-12-14 (session `9c8cc57a`).*
+- master `31c8d7c8` (#420, E2 merged); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414, #415, #416 (E1), #417, #419, #420.
+- **E2 (KNOWN-ISSUES #10) merged as #420**, squash of head `869ad12b` (E2 swaps, M1, R3 probe arm, R4 second probe). Opus R4: no MUST/SHOULD, 2 CONSIDERs. Gates rc 0 (leading-trim 147/147, e2e 24/24); dispatch CI run 49267577596 green on ubuntu bash 5, macOS, Windows x4; PR CI green on the same sha. Local full suite rc=1 from 2 timing rows under load, both pass alone.
+- Next, all unstarted: delete local `fix/leading-trim-e2`; E3 `lib-prompt-source.sh:21`; long-first-token class doc; hoist sites ~1240/1246 arm; R4 CONSIDER 1 (helper under-strips NBSP on invalid UTF-8) and 2 (no row for non-ASCII gaps 1400-1999); PR-B masked-grep; `.pub`-run; env-file-guard `.env`+trailing spaces; Readback C8 (after their gates fixture), C5 only after replay shows FPs.
 - Open: PR #418 (handoff, open); E3 `lib-prompt-source.sh:21`; PR-B masked-grep; `.pub`-run; env-file-guard `.env`+trailing spaces; Readback C8 (after their gates fixture), C5 only after replay shows FPs. Throwaway remote branches `probe/trim-10`, `probe/diag-415` await the user's OK to delete; unanswered: OK to run a `claude -p` probe; local `feat/readback-c6` not deleted.
-- Per-machine: autopilot full on this Mac until 01:02 (2026-12-14); bash 3.2 only measured, glibc/Windows via dispatch.
+- Per-machine: autopilot full on this Mac until 17:21 (2026-12-14) unless renewed; bash 3.2 only measured locally, glibc/Windows via dispatch.
 
 ### Log
+#### 2026-12-14 — 9c8cc57a
+E2 finished and merged (#420): R1 M1 -> one-char arm; R2 MUST (2+ char gaps) -> 1024-char probe; R3 MUST (1024+ gaps, user waived one round beyond the cap) -> second 8192 probe; R4 review clean. Dispatch CI green on all OSes, PR CI green on the same sha. Two load-only timing flakes in the local full suite.
+Detail: `.claude/handoff-9c8cc57a-8988-4a33-b53c-22623e83c57e.md`
+
 #### 2026-12-13 — 9c8cc57a
 C6 merged (#419; Opus R1 MUST: flag created mid-session left nobody enforcing, fixed with `sc_rb_clear_covers`). E2 built by Sonnet (19 sites) and pushed WIP; gates, mutation proof, fuzz, timing done; Opus R1 found M1 (helper slower on per-option loops, fail-open at lower input size) + S1 (12 missing e2e rows). Fix plan pending.
 Detail: `.claude/handoff-9c8cc57a-8988-4a33-b53c-22623e83c57e.md`
