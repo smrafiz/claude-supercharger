@@ -252,6 +252,11 @@ _sc_rtrim_into() {
   return 0
 }
 # Leading-whitespace trim in O(n log n): mirror of _sc_rtrim_into, same reasons (glob + ${#v} + ${v:a:b} only). Result in _SC_LT.
+# Per-option loop sites probe the first 1024 chars (_lp) and call this only for a longer run: the call copies the string,
+# which per option more than doubled the walk (M1, R2). Shorter ASCII runs are cut by length; other spaces take the old
+# two-step strip on that short run, so a run under 1024 chars strips exactly like the old idiom in every locale.
+# A run of 1024+ is probed again on 8192 chars (R3: a call per option at 1024-2000-char gaps was 1.8x the old walk): an
+# ASCII run under 8192 is cut by length, a non-ASCII run of 1000-1399 takes the two-step strip, anything else calls this.
 _sc_ltrim_into() {
   local _lt_v="$1" _lt_n=${#1} _lt_lo=0 _lt_hi=0 _lt_k=1 _lt_m
   case "$_lt_v" in [[:space:]]*) ;; *) _SC_LT=$_lt_v; return 0 ;; esac
@@ -269,7 +274,7 @@ _sc_ltrim_into() {
 }
 _sc_wrapper_prelude_into() {
   local cmd="$1"
-  local _before_struct _cr _crt
+  local _before_struct _cr _crt _lp
   # v2.29.34: STRUCTURAL PRELUDE. A segment only had its verb recognised when the
   # verb came first, so any shell structure hid it: `( rm -rf / )`, `{ rm -rf /; }`,
   # `if true; then rm -rf /; fi`, for/while/case bodies, and function bodies. The
@@ -293,7 +298,7 @@ _sc_wrapper_prelude_into() {
     _before_all="$cmd"
     while :; do
       _before_struct="$cmd"
-      cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+      _lp=${cmd:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${cmd:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac
       # v4.2.0: also drop the group's CLOSING token. Stripping only the opener left
       # `)` glued to the last word, so `(rm -rf /)` was checked as `rm -rf /)` and
       # every target and end-anchored flag rule missed it.
@@ -362,9 +367,9 @@ _sc_wrapper_prelude_into() {
         'chroot '*)
           _cr="${cmd#chroot}"
           while :; do
-            _cr="${_cr#"${_cr%%[![:space:]]*}"}"
+            _lp=${_cr:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${_cr:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac
             case "$_cr" in
-              -[ugG][[:space:]]*) _cr="${_cr#-?}"; _cr="${_cr#"${_cr%%[![:space:]]*}"}"; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
+              -[ugG][[:space:]]*) _cr="${_cr#-?}"; _lp=${_cr:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${_cr:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               -*) _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               *) break ;;
             esac
@@ -376,11 +381,11 @@ _sc_wrapper_prelude_into() {
         'runuser '*)
           _cr="${cmd#runuser}"; _crt=""
           while :; do
-            _cr="${_cr#"${_cr%%[![:space:]]*}"}"
+            _lp=${_cr:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${_cr:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac
             case "$_cr" in
               -u[[:space:]]*|--user[[:space:]]*|-[gGsw][[:space:]]*|--group[[:space:]]*|--shell[[:space:]]*)
                 case "$_cr" in -u*|--user*) _crt=1 ;; esac
-                _cr="${_cr#"${_cr%%[[:space:]]*}"}"; _cr="${_cr#"${_cr%%[![:space:]]*}"}"; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
+                _cr="${_cr#"${_cr%%[[:space:]]*}"}"; _lp=${_cr:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${_cr:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _sc_ltrim_into "$_cr"; _cr=$_SC_LT ;; esac ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${_cr%%[![:space:]]*}; _cr=${_cr#"$_lp"} ;; *) _cr=${_cr:${#_lp}} ;; esac ;; esac; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               --user=*) _crt=1; _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               -*) _cr="${_cr#"${_cr%%[[:space:]]*}"}" ;;
               *) break ;;
@@ -420,9 +425,9 @@ _sc_wrapper_prelude_into() {
   # v4.1.14: busybox is a multi-call launcher — `busybox rm -rf /` runs rm.
   while [[ "$cmd" =~ ^(sudo|command|builtin|exec|env|doas|nohup|setsid|nice|ionice|timeout|stdbuf|chrt|taskset|xargs|parallel|busybox|caffeinate|xcrun|arch|chronic|unbuffer|flock|watch|script|wsl|proxychains|proxychains4)[[:space:]]+ ]]; do
     _w="${BASH_REMATCH[1]}"
-    cmd="${cmd#"${BASH_REMATCH[0]}"}"
+    cmd="${cmd:${#BASH_REMATCH[0]}}"
     while :; do
-      cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+      _lp=${cmd:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${cmd:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac
       case "$cmd" in
         -*)
           _tok="${cmd%%[[:space:]]*}"
@@ -432,7 +437,7 @@ _sc_wrapper_prelude_into() {
           # option value hid `script -qc 'cat <secret>' /dev/null` from every rule.
           case "${_w}:${_tok}" in
             script:-*c|flock:-*c|script:--command|flock:--command)
-              cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+              _lp=${cmd:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${cmd:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac
               case "$cmd" in
                 \'*\'*) _tok="${cmd#\'}"; cmd="${_tok%%\'*} ${_tok#*\'}" ;;
                 \"*\"*) _tok="${cmd#\"}"; cmd="${_tok%%\"*} ${_tok#*\"}" ;;
@@ -441,7 +446,7 @@ _sc_wrapper_prelude_into() {
             # `xargs -a FILE` feeds FILE's lines to the command: keep FILE visible as
             # an input redirect instead of dropping it with the option.
             xargs:-a|xargs:--arg-file|xargs:-[0rtxp]*a)
-              cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+              _lp=${cmd:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${cmd:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac
               _tok="${cmd%%[[:space:]]*}"
               cmd="${cmd#"$_tok"}"
               _xa="${_xa:+$_xa }< $_tok"
@@ -471,7 +476,7 @@ _sc_wrapper_prelude_into() {
             caffeinate:-t|caffeinate:-w|watch:-n|watch:--interval|flock:-w|flock:-E|\
             xcrun:--sdk|xcrun:--toolchain|wsl:-d|wsl:--distribution|wsl:-u|wsl:--user|wsl:--cd|\
             proxychains:-f|proxychains4:-f)
-              cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+              _lp=${cmd:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${cmd:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) _sc_ltrim_into "$cmd"; cmd=$_SC_LT ;; esac ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${cmd%%[![:space:]]*}; cmd=${cmd#"$_lp"} ;; *) cmd=${cmd:${#_lp}} ;; esac ;; esac
               _tok="${cmd%%[[:space:]]*}"
               cmd="${cmd#"$_tok"}"
               ;;
@@ -516,12 +521,12 @@ _sc_wrapper_prelude_into() {
       # and `-C $(printf /tmp)` left `b"` / `/tmp)` behind as the subcommand.
       local _g_vrx='^('"$_g_q"'[^'"$_g_q"']*'"$_g_q"'|"[^"]*"|\$\([^)]*\)|[^[:space:]'"$_g_q"'"$]+|\$)+'
       while :; do
-        _g_rest="${_g_rest#"${_g_rest%%[![:space:]]*}"}"
+        _lp=${_g_rest:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${_g_rest:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${_g_rest%%[![:space:]]*}; _g_rest=${_g_rest#"$_lp"} ;; *) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; esac ;; *) _g_rest=${_g_rest:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${_g_rest%%[![:space:]]*}; _g_rest=${_g_rest#"$_lp"} ;; *) _g_rest=${_g_rest:${#_lp}} ;; esac ;; esac
         _g_tok="${_g_rest%%[[:space:]]*}"
         case "$_g_tok" in
           -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)
             _g_rest="${_g_rest#"$_g_tok"}"
-            _g_rest="${_g_rest#"${_g_rest%%[![:space:]]*}"}"
+            _lp=${_g_rest:0:1024}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 0) ;; 1024) _lp=${_g_rest:0:8192}; _lp=${_lp%%[![:space:]]*}; case ${#_lp} in 8192) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; *) case $_lp in *[!$' \t\n\v\f\r']*) case ${#_lp} in 1[0-3]??) _lp=${_g_rest%%[![:space:]]*}; _g_rest=${_g_rest#"$_lp"} ;; *) _sc_ltrim_into "$_g_rest"; _g_rest=$_SC_LT ;; esac ;; *) _g_rest=${_g_rest:${#_lp}} ;; esac ;; esac ;; *) case $_lp in *[!$' \t\n\v\f\r']*) _lp=${_g_rest%%[![:space:]]*}; _g_rest=${_g_rest#"$_lp"} ;; *) _g_rest=${_g_rest:${#_lp}} ;; esac ;; esac
             if [[ "$_g_rest" =~ $_g_vrx ]]; then _g_tok="${BASH_REMATCH[0]}"; else _g_tok="${_g_rest%%[[:space:]]*}"; fi
             _g_rest="${_g_rest:${#_g_tok}}" ;;
           -*) [ -z "${_g_tok#-}" ] && break; _g_rest="${_g_rest#"$_g_tok"}" ;;
@@ -628,8 +633,8 @@ normalize_cmd() {
   # is sourced by safety.sh, git-safety.sh, enforce-pkg-manager.sh and runs on
   # EVERY Bash tool call, so the forks compounded on the hot path. Parameter
   # expansion is behavior-identical (verified by fuzz-safety + cmd-normalize tests).
-  # Trim leading, then trailing whitespace (spaces + tabs).
-  cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+  # Trim leading, then trailing whitespace (any [[:space:]] run).
+  _sc_ltrim_into "$cmd"; cmd=$_SC_LT
   _sc_rtrim_into "$cmd"; cmd="$_SC_RT"
   # Strip one leading backslash (was sed 's/^\\//').
   #
@@ -1237,13 +1242,13 @@ sc_hoist_global_opts_into() {
       gh) vals=" -R --repo " ;; # cobra: `gh -R o/r release delete` runs (verified 2026-11-09)
     esac
     while :; do
-      tok="${rest#"${rest%%[![:space:]]*}"}"; used+="${rest%"$tok"}"; rest="$tok"
+      _sc_ltrim_into "$rest"; tok=$_SC_LT; used+="${rest:0:${#rest}-${#tok}}"; rest="$tok"
       tok="${rest%%[[:space:];&|)]*}"
       case "$tok" in
         --|-|'') break ;;
         -*) used+="$tok"; rest="${rest#"$tok"}"
             case "$vals" in *" $tok "*)
-              tok="${rest#"${rest%%[![:space:]]*}"}"; used+="${rest%"$tok"}"; rest="$tok"
+              _sc_ltrim_into "$rest"; tok=$_SC_LT; used+="${rest:0:${#rest}-${#tok}}"; rest="$tok"
               tok="${rest%%[[:space:];&|)]*}"; used+="$tok"; rest="${rest#"$tok"}" ;;
             esac ;;
         *) break ;;
@@ -1291,7 +1296,7 @@ split_segments() {
       local seg="$cmd"
       # Mirror the python per-segment logic (strip() first, THEN prefixes) so the
       # fast-path is self-contained and order-identical to the fork path.
-      seg="${seg#"${seg%%[![:space:]]*}"}"; _sc_rtrim_into "$seg"; seg="$_SC_RT"
+      _sc_ltrim_into "$seg"; _sc_rtrim_into "$_SC_LT"; seg="$_SC_RT"
       _sc_wrapper_prelude_into "$seg"; seg="$_SC_WP"
       while [[ "$seg" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+ ]]; do seg="${seg#"${BASH_REMATCH[0]}"}"; done
       [ -n "$seg" ] && printf '%s\n' "$seg"

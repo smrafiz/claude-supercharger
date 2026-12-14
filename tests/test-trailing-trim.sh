@@ -144,8 +144,8 @@ _site S8 'prelude (cat x + 32000 spaces, unclosed'
 _site S9 'prelude { cat x + 32000 spaces, unclosed'
 
 # --- static lint ---------------------------------------------------------------------------------------
-begin_test "L1 lint: no old trailing-trim idiom in cmd-normalize.sh"
-_l=$(grep -nE '%"\$\{[A-Za-z_][A-Za-z0-9_]*##\*\[!\[:space:\]\]\}"' "$SRC" || true)
+begin_test "L1 lint: no old trailing-trim idiom in cmd-normalize.sh or agent-allowlist-guard.sh"
+_l=$(grep -nE '%"\$\{[A-Za-z_][A-Za-z0-9_]*##\*\[!\[:space:\]\]\}"' "$SRC" "$(dirname "$SRC")/agent-allowlist-guard.sh" || true)
 if [ -z "$_l" ]; then pass; else fail "$_l"; fi
 
 report

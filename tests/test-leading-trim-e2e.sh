@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# End to end (KNOWN-ISSUES #10, E2): a Bash command padded with 128k whitespace must be judged like the unpadded
+# one, fast, by the hooks that normalise it. The old leading-trim idiom was quadratic, so a padded command outran
+# the 15 s hook timeout and the harness ran it unchecked. Each row: the unpadded baseline first (the expected
+# verdict), then the same command at N/10 (the timing reference) and at N under max(3000 ms, 12 x the small run).
+# SC_HOOKS_DIR overrides the hooks directory under test (a copy of master proves the rows fail before the fix).
+REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# shellcheck source=helpers.sh
+source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
+HOOKS="${SC_HOOKS_DIR:-$REPO_DIR/hooks}"
+
+echo "=== padded Bash commands end to end ==="
+
+_FLOOR_MS=3000
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _FLOOR_MS=60000 ;; esac
+_UTF=$(locale -a 2>/dev/null | grep -i -m1 'utf-\{0,1\}8')
+
+rows=$(HOOKS="$HOOKS" BASHBIN="$BASH" FLOOR_MS="$_FLOOR_MS" UTF="${_UTF:-C}" python3 -I -c '
+import json, os, shutil, subprocess, tempfile, time
+HOOKS, BASH = os.environ["HOOKS"], os.environ["BASHBIN"]
+floor = float(os.environ["FLOOR_MS"])
+UTF = os.environ["UTF"]
+N = 131072
+root = os.path.realpath(tempfile.mkdtemp())
+proj = os.path.join(root, "proj"); home = os.path.join(root, "home"); st = os.path.join(root, "st")
+for d in (proj, home, st):
+    os.makedirs(d)
+open(os.path.join(proj, "m.sql"), "w").write("DROP TABLE users;\n")
+n = [0]
+def run(hook, cmd, lc, extra=None):
+    n[0] += 1
+    payload = json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": "e2e%d" % n[0], "tool_input": {"command": cmd}})
+    env = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=lc)
+    env.update(extra or {})
+    t0 = time.perf_counter()
+    try:
+        r = subprocess.run([BASH, HOOKS.replace("\\", "/") + "/" + hook], input=payload.encode(), capture_output=True, timeout=120, env=env, cwd=proj)
+    except subprocess.TimeoutExpired:
+        return "timeout", 120000.0
+    so = r.stdout.decode("utf-8", "replace")
+    if "too large" in so: v = "toolarge"
+    elif r.returncode == 2 or "\"deny\"" in so: v = "deny"
+    elif "\"ask\"" in so: v = "ask"
+    elif "\"allow\"" in so: v = "approve"
+    else: v = "pass"
+    return v, (time.perf_counter() - t0) * 1000
+def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N):
+    # base_want: verdicts the unpadded baseline may have (a baseline that passes would test nothing)
+    base_cmd = pre + post
+    bv, _ = run(hook, base_cmd, lc, extra)
+    if bv not in base_want:
+        print(name, "bad:baseline verdict %s, want one of %s" % (bv, sorted(base_want))); return
+    want = want or bv
+    sv, st_ms = run(hook, pre + " " * (n_pad // 10) + post, lc, extra)
+    limit = max(floor, 12 * st_ms)
+    v, ms = run(hook, pre + " " * n_pad + post, lc, extra)
+    if v != want: print(name, "bad:verdict %s want %s (%.0f ms)" % (v, want, ms))
+    elif ms > limit: print(name, "slow:%.0f ms, limit %.0f (small %.0f)" % (ms, limit, st_ms))
+    else: print(name, "ok")
+BIG = {"SUPERCHARGER_GUARD_MAX_WORK": "10000000"}
+row("E-G1", "git-safety.sh", "C", "", "git push --force origin main", {"deny"})
+row("E-SA1", "smart-approve.sh", UTF, "", "ls", {"approve"})
+row("E-SA2", "smart-approve.sh", UTF, "(", "ls)", {"approve"})
+# 40000, not N: at 64k+ the gate itself dies on SIGPIPE (rc 141, allowed) in DISPLAY_CMD=$(printf ... | head -c 200), a separate
+# pre-existing defect unrelated to the trim. At 40000 a single reverted site stays under 3 s, so this row guards the verdict and
+# the sum of sites (the whole old tree), not any one site.
+row("E-HG1", "human-approval-gate.sh", UTF, "kubectl -n", "prod delete namespace x", {"ask", "deny"}, n_pad=40000)
+row("E-CC1", "cloud-cli-destructive-guard.sh", UTF, "kubectl -n", "prod delete namespace x", {"ask", "deny"})
+# E-D1 is a behaviour row, not pinned to safety.sh:1375: normalize_cmd collapses the run before that grep, so the site is cold.
+row("E-D1", "safety.sh", UTF, "psql -f", "m.sql", {"ask"}, dict(BIG, SUPERCHARGER_DETECT_BUDGET_S="0"))
+row("E-S1", "safety.sh", "C", "", "rm -rf ~/", {"deny", "ask"}, BIG)
+# per site in the git-safety chain (S1, M1): pad at the site, rest of the command after it. G423 is the wrapper-word strip
+# (a 128k literal prefix pattern was quadratic), G425 the per-option trim after a dropped value, GT tab-separated -C values repeated
+# (a missed ${v# } on a long rest was quadratic). Labels are cmd-normalize.sh line numbers at the time of writing.
+GIT = "git push --force origin main"
+for _n, _pre, _post in (("G296", "(", GIT + ")"), ("G365", "chroot", "/srv " + GIT), ("G367", "chroot -u", "bob /srv " + GIT),
+        ("G379", "runuser", "-u bob " + GIT), ("G383", "runuser -u", "bob " + GIT), ("G423", "nice", GIT),
+        ("G425", "nice -n 5", GIT), ("G435", "script -c", "\"" + GIT + "\" /dev/null"), ("G444", "xargs -a", "f " + GIT),
+        ("G474", "nice -n", "5 " + GIT), ("G519", "git", "push --force origin main"), ("G524", "git -C", "/r push --force origin main"),
+        ("G632", "", GIT), ("GT", "git -C\t/r" + "\t-C\t/r" * 39 + " push --force origin main \"", "\"")):
+    row(_n, "git-safety.sh", UTF, _pre + " " if _pre else "", _post, {"deny"})
+# R2: per-option walk with two-space gaps. A gap of 2+ chars skipped the one-char arm and paid the helper string copy per
+# option: 2.4x the old walk, past the 15 s timeout at 45 KB. Reference: the old-idiom walk over the same string in the same
+# Bash (C locale); the hook must stay within max(floor, 1.5 x walk). Measured macOS bash 3.2 at K=4500: walk ~2.9 s,
+# old tree ~1.0x the walk, E2+M1 ~2.4x, fixed ~0.75x.
+WALK = ("IFS= read -r -d \"\" s; c=${s#nice}; while :; do c=\"${c#\"${c%%[![:space:]]*}\"}\"; case \"$c\" in -*) t=\"${c%%[[:space:]]*}\"; "
+        "c=\"${c#\"$t\"}\"; c=\"${c#\"${c%%[![:space:]]*}\"}\"; t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\" ;; *) break ;; esac; done; printf %s \"$c\"")
+_cmd = "nice  " + "-n  5  " * 4500 + GIT
+t0 = time.perf_counter()
+_w = subprocess.run([BASH, "-c", WALK], input=(_cmd + "\0").encode(), capture_output=True, timeout=120, env=dict(os.environ, LC_ALL="C"))
+wms = (time.perf_counter() - t0) * 1000
+v, ms = run("git-safety.sh", _cmd, UTF)
+lim = max(floor, 1.5 * wms)
+if _w.stdout.decode() != GIT: print("G2SP", "bad:walk %r" % _w.stdout[:40])
+elif v != "deny": print("G2SP", "bad:verdict %s (%.0f ms)" % (v, ms))
+elif ms > lim: print("G2SP", "slow:%.0f ms, limit %.0f (old walk %.0f)" % (ms, lim, wms))
+else: print("G2SP", "ok")
+# R3: gaps of 1024 chars sent every option to the helper (a string copy per option): 1.9x the old walk, past the 15 s
+# timeout at 555 KB. Same reference walk; measured macOS bash 3.2 at K=150 (309 KB): walk ~2.6 s, old tree 3.2 s,
+# helper-per-option 6.2 s (fails), fixed 1.9 s.
+_g = " " * 1024
+_cmd = "nice" + _g + ("-n" + _g + "5" + _g) * 150 + GIT
+t0 = time.perf_counter()
+_w = subprocess.run([BASH, "-c", WALK], input=(_cmd + "\0").encode(), capture_output=True, timeout=120, env=dict(os.environ, LC_ALL="C"))
+wms = (time.perf_counter() - t0) * 1000
+v, ms = run("git-safety.sh", _cmd, UTF)
+lim = max(floor, 1.5 * wms)
+if _w.stdout.decode() != GIT: print("G1K", "bad:walk %r" % _w.stdout[:40])
+elif v != "deny": print("G1K", "bad:verdict %s (%.0f ms)" % (v, ms))
+elif ms > lim: print("G1K", "slow:%.0f ms, limit %.0f (old walk %.0f)" % (ms, lim, wms))
+else: print("G1K", "ok")
+# the default work cap must still turn a padded command into a "too large" ask, quickly
+sv, st_ms = run("safety.sh", " " * (N // 10) + "ls", "C")
+v, ms = run("safety.sh", " " * N + "ls", "C")
+print("E-CAP", "ok" if v == "toolarge" and ms <= max(floor, 12 * st_ms) else "bad:%s %.0f ms (small %.0f)" % (v, ms, st_ms))
+shutil.rmtree(root, ignore_errors=True)
+' 2>&1)
+
+_row() { # row, description
+  begin_test "$1 $2"
+  got=$(printf '%s\n' "$rows" | sed -n "s/^$1 //p")
+  if [ "$got" = ok ]; then pass; else fail "got: ${got:-<no row>} | $(printf '%s' "$rows" | tail -c 300)"; fi
+}
+_row E-G1 'git-safety (C): 128k pad before git push --force denies like the bare command, under bound'
+_row E-SA1 'smart-approve (UTF-8): 128k pad before ls is approved like ls, under bound'
+_row E-SA2 'smart-approve (UTF-8): ( + 128k pad + ls) is approved like (ls), under bound'
+_row E-HG1 'human-approval-gate (UTF-8): kubectl -n + 40k pad + prod delete namespace x denied like the bare form, under bound'
+_row E-CC1 'cloud-cli-destructive-guard (UTF-8): kubectl -n + 128k pad + prod delete namespace x judged like the bare form, under bound'
+_row E-D1 'safety (UTF-8, raised cap): psql -f + 128k pad + m.sql asks about the destructive file, under bound'
+_row E-S1 'safety (C, raised cap): 128k pad before a recursive delete of ~/ judged like the bare command, under bound'
+_row G296 'git-safety (UTF-8): ( + 128k pad + git push --force origin main) denies, under bound'
+_row G365 'git-safety (UTF-8): chroot + 128k pad + /srv git push --force denies, under bound'
+_row G367 'git-safety (UTF-8): chroot -u + 128k pad + bob /srv git push --force denies, under bound'
+_row G379 'git-safety (UTF-8): runuser + 128k pad + -u bob git push --force denies, under bound'
+_row G383 'git-safety (UTF-8): runuser -u + 128k pad + bob git push --force denies, under bound'
+_row G423 'git-safety (UTF-8): nice + 128k pad + git push --force denies, under bound'
+_row G425 'git-safety (UTF-8): nice -n 5 + 128k pad + git push --force denies, under bound'
+_row G435 'git-safety (UTF-8): script -c + 128k pad + quoted git push --force denies, under bound'
+_row G444 'git-safety (UTF-8): xargs -a + 128k pad + f git push --force denies, under bound'
+_row G474 'git-safety (UTF-8): nice -n + 128k pad + 5 git push --force denies, under bound'
+_row G519 'git-safety (UTF-8): git + 128k pad + push --force denies, under bound'
+_row G524 'git-safety (UTF-8): git -C + 128k pad + /r push --force denies, under bound'
+_row G632 'git-safety (UTF-8): 128k pad + git push --force denies, under bound'
+_row GT 'git-safety (UTF-8): git -C<tab>/r + 39 x <tab>-C<tab>/r + push --force + quoted 128k pad denies, under bound'
+_row G2SP 'git-safety (UTF-8): nice + (-n 5) x 4500 with two-space gaps + git push --force denies within 1.5x the old-idiom walk'
+_row G1K 'git-safety (UTF-8): nice + (-n 5) x 150 with 1024-space gaps + git push --force denies within 1.5x the old-idiom walk'
+_row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
+
+report
