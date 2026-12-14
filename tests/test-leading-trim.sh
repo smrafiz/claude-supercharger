@@ -263,7 +263,7 @@ done
 echo "bad=[$bad]"' 2>&1)
 if [ "$got" = "bad=[]" ]; then pass; else fail "$got"; fi
 
-# --- per-option loops (M1): a one-char gap must not reach the helper, and the walk costs no more than the old idiom ---
+# --- per-option loops (M1, R2): a gap under 1024 chars must not reach the helper, and the walk costs no more than the old idiom ---
 # The helper copies its argument; per option on a long command that doubled the cost of the loop. Each row counts helper
 # calls (a wrapper around the real one) on a single-separator command: any call means a site lost its one-char arm.
 _cn_rows() { # locale -> "id n=<calls> out=[...]" per row
@@ -280,6 +280,17 @@ r CN5 "nice -n 5 cat x"
 r CN6 "script -c '"'"'cat x'"'"' /dev/null"
 r CN7 "xargs -a f cat x"
 r CN8 "$(printf "git -C\t/r\tstatus")"
+g8=$(printf " \t \t \t \t"); s1023=$(printf "%1023s" ""); s1024=$(printf "%1024s" "")
+r CN9 "nice  -n  5  cat x"
+r CN10 "nice${g8}-n${g8}5${g8}cat x"
+r CN11 "git        -C        /r        status"
+r CN12 "chroot  -u  bob  /srv  cat x"
+r CN13 "runuser  -u  bob  cat x"
+r CN14 "(  cat x)"
+r CN15 "script  -c  '"'"'cat x'"'"' /dev/null"
+r CN16 "xargs  -a  f  cat x"
+r CN17 "nice -n${s1023}5 cat x"
+r CN18 "nice -n${s1024}5 cat x"
 ' 2>&1
 }
 _CN_WANT='CN1 n=0 out=[cat x]
@@ -289,15 +300,25 @@ CN4 n=0 out=[cat x]
 CN5 n=0 out=[cat x]
 CN6 n=0 out=[cat x  /dev/null]
 CN7 n=0 out=[cat x < f]
-CN8 n=0 out=[git status]'
-_CN_DESC="CN1 ( cat x|CN2 chroot /srv|CN3 chroot -u bob /srv|CN4 runuser -u bob|CN5 nice -n 5|CN6 script -c|CN7 xargs -a f|CN8 git -C<tab>/r<tab>"
+CN8 n=0 out=[git status]
+CN9 n=0 out=[cat x]
+CN10 n=0 out=[cat x]
+CN11 n=0 out=[git status]
+CN12 n=0 out=[cat x]
+CN13 n=0 out=[cat x]
+CN14 n=0 out=[cat x]
+CN15 n=0 out=[cat x  /dev/null]
+CN16 n=0 out=[cat x < f]
+CN17 n=0 out=[cat x]
+CN18 n=1 out=[cat x]'
+_CN_DESC="CN1 ( cat x|CN2 chroot /srv|CN3 chroot -u bob /srv|CN4 runuser -u bob|CN5 nice -n 5|CN6 script -c|CN7 xargs -a f|CN8 git -C<tab>/r<tab>|CN9 nice -n 5, 2-space gaps|CN10 nice -n 5, 8-char space/tab gaps|CN11 git -C /r, 8-space gaps|CN12 chroot -u bob /srv, 2-space gaps|CN13 runuser -u bob, 2-space gaps|CN14 ( cat x), 2-space gap|CN15 script -c, 2-space gaps|CN16 xargs -a f, 2-space gaps|CN17 nice -n + 1023-space gap (under the probe)|CN18 nice -n + 1024-space gap (helper once)"
 for _lc in $_LCS; do
   _cn=$(_cn_rows "$_lc")
   _oldifs=$IFS; IFS='|'
   for _d in $_CN_DESC; do
     IFS=$_oldifs
     _id=${_d%% *}
-    begin_test "CN $_id ($_lc): ${_d#* } + one-char gaps: exact output, helper never called"
+    begin_test "CN $_id ($_lc): ${_d#* }: exact output, helper call count"
     got=$(printf '%s\n' "$_cn" | grep "^$_id ")
     want=$(printf '%s\n' "$_CN_WANT" | grep "^$_id ")
     if [ "$got" = "$want" ]; then pass; else fail "got: ${got:-<no row>} want: $want"; fi
@@ -309,18 +330,18 @@ done
 # Timing: `nice ` + `-n 5 ` x K through the prelude vs the old idiom walking the same string, CPU of each child.
 # The walk is quadratic in K for both (each step copies the rest), so the bound is relative: prelude <= max(0.3 s, 1.5 x old).
 # Measured macOS bash 3.2: fixed 0.97x the old walk, the E2 helper-per-option form 2.0x.
-_tl() { # locale, K
-  begin_test "TL nice -n 5 x $2 ($1): prelude CPU within 1.5x the old-idiom walk"
+_tl() { # locale, K [, gap: default one space]
+  begin_test "TL nice -n 5 x $2 ($1)${3:+, ${#3}-space gaps}: prelude CPU within 1.5x the old-idiom walk"
   local res
-  res=$(SRC="$SRC" BASHBIN="$BASH" LCV="$1" K="$2" python3 -I -c '
+  res=$(SRC="$SRC" BASHBIN="$BASH" LCV="$1" K="$2" SEP="${3:- }" python3 -I -c '
 import os, subprocess
 try:
     import resource
 except ImportError:
     resource = None
-body = "source \"$SRC\"; s=\"nice \"; i=0; while [ $i -lt $K ]; do s+=\"-n 5 \"; i=$((i+1)); done; s+=\"cat x\"; "
+body = "source \"$SRC\"; s=\"nice$SEP\"; i=0; while [ $i -lt $K ]; do s+=\"-n${SEP}5${SEP}\"; i=$((i+1)); done; s+=\"cat x\"; "
 pre = body + "_sc_wrapper_prelude_into \"$s\"; printf %s \"$_SC_WP\""
-ref = body + ("c=${s#nice }; while :; do c=\"${c#\"${c%%[![:space:]]*}\"}\"; case \"$c\" in -*) t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\"; "
+ref = body + ("c=${s#nice$SEP}; while :; do c=\"${c#\"${c%%[![:space:]]*}\"}\"; case \"$c\" in -*) t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\"; "
               "c=\"${c#\"${c%%[![:space:]]*}\"}\"; t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\" ;; *) break ;; esac; done; printf %s \"$c\"")
 def cpu(cmd):
     env = dict(os.environ, LC_ALL=os.environ["LCV"])
@@ -338,6 +359,52 @@ else: print("OK")
 }
 _tl C 3000
 [ -n "$_UTF" ] && _tl "$_UTF" 1000
+# R2: a gap of 2+ chars skipped the one-char arm and paid the helper's copy per option (2.2-2.7x the old walk).
+_tl C 3000 '  '
+[ -n "$_UTF" ] && _tl "$_UTF" 1000 '  '
+# --- per-option arm (R2): the first cmd arm equals the old idiom for every run under 1024 chars, and all 11 sites share it --
+# The arm decides on a 1024-char probe, which can be valid UTF-8 while the whole string is not; a short non-ASCII run therefore
+# keeps the old two-step strip. Corpus: runs at 0-3, 8, 63/64, 1022-1025 of ASCII, NBSP, U+3000, U+0085, lone A0, then tails with
+# multibyte and invalid bytes near and past the probe. Runs of 1024+ with non-ASCII spaces go to the helper (R1 C1, not claimed here).
+_fa=$(mktemp "${TMPDIR:-/tmp}/ltfaXXXXXX")
+python3 -I -c '
+import random, sys
+random.seed(13)
+A = [b" ", b"\t", b"\n", b"\r", b"\v", b"\f"]
+M = [" ".encode(), "　".encode(), "\u0085".encode(), b"\xa0"]
+T = [b"", b"x", b"\xc3\xa9b", "　y".encode(), b"\xa0z", b"\xffq", b"-n 5"]
+out = []
+for _ in range(3000):
+    L = random.choice([0, 1, 2, 3, 8, 63, 64, 1022, 1023, 1024, 1025])
+    p = random.choice([0, 0, 0.1, 1.0]) if L < 1024 else 0
+    run = b"".join(random.choice(M) if random.random() < p else random.choice(A) for _ in range(L))
+    s = run + random.choice(T if L < 1023 else T[:3] + T[5:]) + b"b" * random.choice([0, 70, 1100])
+    if random.random() < 0.4: s += random.choice([b"\xff", b"\xa0", b"\xc3", b"\xe3\x80"])
+    out.append(s)
+sys.stdout.buffer.write(b"\0".join(out) + b"\0")
+' > "$_fa"
+_arm=$(grep -m1 '^ *_lp=\${cmd:0:1024}' "$SRC" | sed 's/^ *//')
+for _lc in $_LCS; do
+  begin_test "F-A arm fuzz ($_lc): 3000 strings, the per-option arm equals the old idiom"
+  got=$(LC_ALL="$_lc" SRC="$SRC" FA="$_fa" ARM="${_arm//cmd/X}" "$BASH" -c '
+source "$SRC"; [ -n "$ARM" ] || { echo "no arm"; exit; }
+eval "_fa_arm() { local _lp; $ARM; }"
+n=0; bad=0
+while IFS= read -r -d "" X; do
+  n=$((n + 1)); old="${X#"${X%%[![:space:]]*}"}"; _fa_arm
+  [ "$old" = "$X" ] || bad=$((bad + 1))
+done < "$FA"
+echo "n=$n bad=$bad"' 2>&1)
+  if [ "$got" = "n=3000 bad=0" ]; then pass; else fail "got: ${got:0:120}"; fi
+done
+rm -f "$_fa"
+begin_test "L3 lint: the 11 per-option arms are the first cmd arm with only the variable changed (cmd x5, _cr x4, _g_rest x2)"
+got=$(SRC="$SRC" ARM="$_arm" python3 -I -c '
+import os
+s, a = open(os.environ["SRC"]).read(), os.environ["ARM"]
+print(" ".join("%s=%d" % (v, s.count(a.replace("cmd", v))) for v in ("cmd", "_cr", "_g_rest")) if a else "no arm")
+' 2>&1)
+if [ "$got" = "cmd=5 _cr=4 _g_rest=2" ]; then pass; else fail "got: $got"; fi
 # --- lint: the old leading-trim idiom is gone from every hook that sources the helper --------------------------------
 begin_test "L2 lint: no old leading-trim idiom in cmd-normalize.sh, safety.sh, agent-allowlist-guard.sh"
 _hd=$(dirname "$SRC")

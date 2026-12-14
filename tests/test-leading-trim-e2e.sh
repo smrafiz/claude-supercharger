@@ -79,6 +79,22 @@ for _n, _pre, _post in (("G296", "(", GIT + ")"), ("G365", "chroot", "/srv " + G
         ("G474", "nice -n", "5 " + GIT), ("G519", "git", "push --force origin main"), ("G524", "git -C", "/r push --force origin main"),
         ("G632", "", GIT), ("GT", "git -C\t/r" + "\t-C\t/r" * 39 + " push --force origin main \"", "\"")):
     row(_n, "git-safety.sh", UTF, _pre + " " if _pre else "", _post, {"deny"})
+# R2: per-option walk with two-space gaps. A gap of 2+ chars skipped the one-char arm and paid the helper string copy per
+# option: 2.4x the old walk, past the 15 s timeout at 45 KB. Reference: the old-idiom walk over the same string in the same
+# Bash (C locale); the hook must stay within max(floor, 1.5 x walk). Measured macOS bash 3.2 at K=4500: walk ~2.9 s,
+# old tree ~1.0x the walk, E2+M1 ~2.4x, fixed ~0.75x.
+WALK = ("IFS= read -r -d \"\" s; c=${s#nice}; while :; do c=\"${c#\"${c%%[![:space:]]*}\"}\"; case \"$c\" in -*) t=\"${c%%[[:space:]]*}\"; "
+        "c=\"${c#\"$t\"}\"; c=\"${c#\"${c%%[![:space:]]*}\"}\"; t=\"${c%%[[:space:]]*}\"; c=\"${c#\"$t\"}\" ;; *) break ;; esac; done; printf %s \"$c\"")
+_cmd = "nice  " + "-n  5  " * 4500 + GIT
+t0 = time.perf_counter()
+_w = subprocess.run([BASH, "-c", WALK], input=(_cmd + "\0").encode(), capture_output=True, timeout=120, env=dict(os.environ, LC_ALL="C"))
+wms = (time.perf_counter() - t0) * 1000
+v, ms = run("git-safety.sh", _cmd, UTF)
+lim = max(floor, 1.5 * wms)
+if _w.stdout.decode() != GIT: print("G2SP", "bad:walk %r" % _w.stdout[:40])
+elif v != "deny": print("G2SP", "bad:verdict %s (%.0f ms)" % (v, ms))
+elif ms > lim: print("G2SP", "slow:%.0f ms, limit %.0f (old walk %.0f)" % (ms, lim, wms))
+else: print("G2SP", "ok")
 # the default work cap must still turn a padded command into a "too large" ask, quickly
 sv, st_ms = run("safety.sh", " " * (N // 10) + "ls", "C")
 v, ms = run("safety.sh", " " * N + "ls", "C")
@@ -112,6 +128,7 @@ _row G519 'git-safety (UTF-8): git + 128k pad + push --force denies, under bound
 _row G524 'git-safety (UTF-8): git -C + 128k pad + /r push --force denies, under bound'
 _row G632 'git-safety (UTF-8): 128k pad + git push --force denies, under bound'
 _row GT 'git-safety (UTF-8): git -C<tab>/r + 39 x <tab>-C<tab>/r + push --force + quoted 128k pad denies, under bound'
+_row G2SP 'git-safety (UTF-8): nice + (-n 5) x 4500 with two-space gaps + git push --force denies within 1.5x the old-idiom walk'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report
