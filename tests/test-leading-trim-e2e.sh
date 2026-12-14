@@ -95,6 +95,20 @@ if _w.stdout.decode() != GIT: print("G2SP", "bad:walk %r" % _w.stdout[:40])
 elif v != "deny": print("G2SP", "bad:verdict %s (%.0f ms)" % (v, ms))
 elif ms > lim: print("G2SP", "slow:%.0f ms, limit %.0f (old walk %.0f)" % (ms, lim, wms))
 else: print("G2SP", "ok")
+# R3: gaps of 1024 chars sent every option to the helper (a string copy per option): 1.9x the old walk, past the 15 s
+# timeout at 555 KB. Same reference walk; measured macOS bash 3.2 at K=150 (309 KB): walk ~2.6 s, old tree 3.2 s,
+# helper-per-option 6.2 s (fails), fixed 1.9 s.
+_g = " " * 1024
+_cmd = "nice" + _g + ("-n" + _g + "5" + _g) * 150 + GIT
+t0 = time.perf_counter()
+_w = subprocess.run([BASH, "-c", WALK], input=(_cmd + "\0").encode(), capture_output=True, timeout=120, env=dict(os.environ, LC_ALL="C"))
+wms = (time.perf_counter() - t0) * 1000
+v, ms = run("git-safety.sh", _cmd, UTF)
+lim = max(floor, 1.5 * wms)
+if _w.stdout.decode() != GIT: print("G1K", "bad:walk %r" % _w.stdout[:40])
+elif v != "deny": print("G1K", "bad:verdict %s (%.0f ms)" % (v, ms))
+elif ms > lim: print("G1K", "slow:%.0f ms, limit %.0f (old walk %.0f)" % (ms, lim, wms))
+else: print("G1K", "ok")
 # the default work cap must still turn a padded command into a "too large" ask, quickly
 sv, st_ms = run("safety.sh", " " * (N // 10) + "ls", "C")
 v, ms = run("safety.sh", " " * N + "ls", "C")
@@ -129,6 +143,7 @@ _row G524 'git-safety (UTF-8): git -C + 128k pad + /r push --force denies, under
 _row G632 'git-safety (UTF-8): 128k pad + git push --force denies, under bound'
 _row GT 'git-safety (UTF-8): git -C<tab>/r + 39 x <tab>-C<tab>/r + push --force + quoted 128k pad denies, under bound'
 _row G2SP 'git-safety (UTF-8): nice + (-n 5) x 4500 with two-space gaps + git push --force denies within 1.5x the old-idiom walk'
+_row G1K 'git-safety (UTF-8): nice + (-n 5) x 150 with 1024-space gaps + git push --force denies within 1.5x the old-idiom walk'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report

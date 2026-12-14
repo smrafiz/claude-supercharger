@@ -263,7 +263,7 @@ done
 echo "bad=[$bad]"' 2>&1)
 if [ "$got" = "bad=[]" ]; then pass; else fail "$got"; fi
 
-# --- per-option loops (M1, R2): a gap under 1024 chars must not reach the helper, and the walk costs no more than the old idiom ---
+# --- per-option loops (M1, R2, R3): an ASCII gap under 8192 chars must not reach the helper, and the walk costs no more than the old idiom ---
 # The helper copies its argument; per option on a long command that doubled the cost of the loop. Each row counts helper
 # calls (a wrapper around the real one) on a single-separator command: any call means a site lost its one-char arm.
 _cn_rows() { # locale -> "id n=<calls> out=[...]" per row
@@ -291,6 +291,15 @@ r CN15 "script  -c  '"'"'cat x'"'"' /dev/null"
 r CN16 "xargs  -a  f  cat x"
 r CN17 "nice -n${s1023}5 cat x"
 r CN18 "nice -n${s1024}5 cat x"
+s1025=$(printf "%1025s" ""); s2000=$(printf "%2000s" ""); s8191=$(printf "%8191s" ""); s8192=$(printf "%8192s" "")
+r CN19 "nice -n${s1025}5 cat x"
+r CN20 "nice -n${s2000}5 cat x"
+r CN21 "nice -n${s8191}5 cat x"
+r CN22 "nice -n${s8192}5 cat x"
+r CN23 "nice${s2000}-n${s2000}5${s2000}cat x"
+r CN24 "git${s2000}-C${s2000}/r${s2000}status"
+r CN25 "chroot${s1025}-u${s1025}bob${s1025}/srv${s1025}cat x"
+r CN26 "(${s8191}cat x)"
 ' 2>&1
 }
 _CN_WANT='CN1 n=0 out=[cat x]
@@ -310,8 +319,16 @@ CN14 n=0 out=[cat x]
 CN15 n=0 out=[cat x  /dev/null]
 CN16 n=0 out=[cat x < f]
 CN17 n=0 out=[cat x]
-CN18 n=1 out=[cat x]'
-_CN_DESC="CN1 ( cat x|CN2 chroot /srv|CN3 chroot -u bob /srv|CN4 runuser -u bob|CN5 nice -n 5|CN6 script -c|CN7 xargs -a f|CN8 git -C<tab>/r<tab>|CN9 nice -n 5, 2-space gaps|CN10 nice -n 5, 8-char space/tab gaps|CN11 git -C /r, 8-space gaps|CN12 chroot -u bob /srv, 2-space gaps|CN13 runuser -u bob, 2-space gaps|CN14 ( cat x), 2-space gap|CN15 script -c, 2-space gaps|CN16 xargs -a f, 2-space gaps|CN17 nice -n + 1023-space gap (under the probe)|CN18 nice -n + 1024-space gap (helper once)"
+CN18 n=0 out=[cat x]
+CN19 n=0 out=[cat x]
+CN20 n=0 out=[cat x]
+CN21 n=0 out=[cat x]
+CN22 n=1 out=[cat x]
+CN23 n=0 out=[cat x]
+CN24 n=0 out=[git status]
+CN25 n=0 out=[cat x]
+CN26 n=0 out=[cat x]'
+_CN_DESC="CN1 ( cat x|CN2 chroot /srv|CN3 chroot -u bob /srv|CN4 runuser -u bob|CN5 nice -n 5|CN6 script -c|CN7 xargs -a f|CN8 git -C<tab>/r<tab>|CN9 nice -n 5, 2-space gaps|CN10 nice -n 5, 8-char space/tab gaps|CN11 git -C /r, 8-space gaps|CN12 chroot -u bob /srv, 2-space gaps|CN13 runuser -u bob, 2-space gaps|CN14 ( cat x), 2-space gap|CN15 script -c, 2-space gaps|CN16 xargs -a f, 2-space gaps|CN17 nice -n + 1023-space gap (under the probe)|CN18 nice -n + 1024-space gap (second probe, no helper)|CN19 nice -n + 1025-space gap|CN20 nice -n + 2000-space gap|CN21 nice -n + 8191-space gap (under the second probe)|CN22 nice -n + 8192-space gap (helper once)|CN23 nice -n 5, 2000-space gaps|CN24 git -C /r, 2000-space gaps|CN25 chroot -u bob /srv, 1025-space gaps|CN26 ( + 8191 spaces + cat x)"
 for _lc in $_LCS; do
   _cn=$(_cn_rows "$_lc")
   _oldifs=$IFS; IFS='|'
@@ -362,6 +379,12 @@ _tl C 3000
 # R2: a gap of 2+ chars skipped the one-char arm and paid the helper's copy per option (2.2-2.7x the old walk).
 _tl C 3000 '  '
 [ -n "$_UTF" ] && _tl "$_UTF" 1000 '  '
+# R3: a gap of 1024+ called the helper per option (1.8x the old walk in C at 1024-1025, past the 15 s timeout end to end).
+_tl C 120 "$(printf '%1024s' '')"
+_tl C 85 "$(printf '%2048s' '')"
+# Non-ASCII gaps of 1000-1399 take the old two-step strip (exact; the helper was 1.56x the walk at 1024 x U+3000).
+_u=$(printf '%1024s' ''); _u=${_u// /$'\343\200\200'}
+[ -n "$_UTF" ] && _tl "$_UTF" 40 "$_u"
 # --- per-option arm (R2): the first cmd arm equals the old idiom for every run under 1024 chars, and all 11 sites share it --
 # The arm decides on a 1024-char probe, which can be valid UTF-8 while the whole string is not; a short non-ASCII run therefore
 # keeps the old two-step strip. Corpus: runs at 0-3, 8, 63/64, 1022-1025 of ASCII, NBSP, U+3000, U+0085, lone A0, then tails with
@@ -398,6 +421,38 @@ echo "n=$n bad=$bad"' 2>&1)
   if [ "$got" = "n=3000 bad=0" ]; then pass; else fail "got: ${got:0:120}"; fi
 done
 rm -f "$_fa"
+# --- second probe (R3): runs at the edges of both probes (1023-1025, 8191-8193 chars), multibyte and invalid tails -------
+# A run of 1024+ is probed again on 8192 chars. Invalid bytes put bash 3.2 in byte mode, where the probe can split a
+# multibyte char at its end (\xc3\xa9 after 8191 spaces). Deterministic: 8k runs with invalid bytes cost ~1.7 s each
+# under the old idiom in UTF-8, so the random F-A corpus stays under 1024 and these 48 strings pin the window edges.
+_fw=$(mktemp "${TMPDIR:-/tmp}/ltfwXXXXXX")
+python3 -I -c '
+import sys
+b = b"b" * 9000
+V = (b"", b"x", b"-n 5", u"\u3000y".encode(), u"\u00a0y".encode())
+out = []
+for L in (1023, 1024, 1025, 8191, 8192, 8193):
+    r = b" " * (L - 1) + b"\t"
+    I = (b"\xffq", b"\xc3\xa9b\xff", b"\xe3\x80\xff", b"x" + b + b"\xff") if L < 8191 else (b"\xffq", b"\xc3\xa9b\xff") if L == 8191 else ()
+    out += [r + t for t in V + I]
+m = b" " * 1000 + u"\u00a0".encode() * 100
+out += [m + b"x", m + b"x\xff", m + b"x" + b + b"\xff", b" " * 1000 + u"\u3000".encode() * 100 + b"y\xff"]
+sys.stdout.buffer.write(b"\0".join(out) + b"\0")
+' > "$_fw"
+for _lc in $_LCS; do
+  begin_test "F-W window edges ($_lc): 48 runs at 1023-1025 and 8191-8193 chars, and 1100 with NBSP/U+3000, the per-option arm equals the old idiom"
+  got=$(LC_ALL="$_lc" SRC="$SRC" FW="$_fw" ARM="${_arm//cmd/X}" "$BASH" -c '
+set -u; source "$SRC"; [ -n "$ARM" ] || { echo "no arm"; exit; }
+eval "_fw_arm() { local _lp; $ARM; }"
+n=0; bad=0
+while IFS= read -r -d "" X; do
+  n=$((n + 1)); old="${X#"${X%%[![:space:]]*}"}"; _fw_arm
+  [ "$old" = "$X" ] || bad=$((bad + 1))
+done < "$FW"
+echo "n=$n bad=$bad"' 2>&1)
+  if [ "$got" = "n=48 bad=0" ]; then pass; else fail "got: ${got:0:120}"; fi
+done
+rm -f "$_fw"
 begin_test "L3 lint: the 11 per-option arms are the first cmd arm with only the variable changed (cmd x5, _cr x4, _g_rest x2)"
 got=$(SRC="$SRC" ARM="$_arm" python3 -I -c '
 import os
