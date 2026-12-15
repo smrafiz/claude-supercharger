@@ -37,7 +37,22 @@ prompt_is_harness() {
   # Leading whitespace first: a report delivered as "\nAnother Claude session..."
   # slipped past every prefix below and fired destructive-prompt-scanner on the
   # commands it quoted (3x on 2026-10-05). Linear glob-only ltrim (KNOWN-ISSUES #10 E3).
-  local _p; _sc_ps_ltrim_into "$1"; _p=$_SC_PS_LT
+  local _p _rm _lo _hi _m; _sc_ps_ltrim_into "$1"; _p=$_SC_PS_LT
+  # On invalid UTF-8 the fast-path case passes a leading ASCII space byte-wise, but the valid prefix slices in the
+  # trim count NBSP/U+3000 as [[:space:]]; the old idiom stopped there. If the removed prefix holds a non-ASCII
+  # space the WHOLE string does not treat as space (invalid UTF-8), it is not a plain pad: not harness (errs toward blocking).
+  if [ "${#_p}" -lt "${#1}" ]; then
+    _rm=${1:0:${#1}-${#_p}}
+    case "$_rm" in *[!$' \t\n\r\v\f']*)
+      # bisect to the first non-ASCII-whitespace character (glob-only, O(n log n); %% here is quadratic)
+      _lo=0; _hi=${#_rm}
+      while [ $((_hi - _lo)) -gt 1 ]; do
+        _m=$(( (_lo + _hi) / 2 ))
+        case "${_rm:0:_m}" in *[!$' \t\n\r\v\f']*) _hi=$_m ;; *) _lo=$_m ;; esac
+      done
+      case "${1:_lo}" in [[:space:]]*) ;; *) return 1 ;; esac ;;
+    esac
+  fi
   case "$_p" in
     "<task-notification"*|"<command-"*|"<local-command-"*|"<bash-"*|"<system-reminder"*|\
     "Another Claude session sent a message"*|"This session is being continued"*|"Stop hook feedback:"*)

@@ -69,6 +69,11 @@ if [ -n "$_UTF" ]; then
   if [ "$got" = same ]; then pass; else fail "$got"; fi
 fi
 
+# E3 R1: invalid UTF-8 after a leading ASCII space + valid non-ASCII space must not be classed harness (old function: 1)
+_u U15-sp-nbsp-invalid $' \xc2\xa0<task-notification>\xff' 1
+_u U16-tab-nbsp-invalid $'\t\xc2\xa0<task-notification>token \xff' 1
+_u U17-sp-u3000-invalid $' \xe3\x80\x80<bash-\xff' 1
+
 # --- timed rows: prompt_is_harness over long inputs, exact rc and child CPU under the bound ------------------
 _timed() { # name, locale, kind, want rc, description
   begin_test "T $1 ($2): $5"
@@ -135,6 +140,7 @@ for _ in range(20000):
 sys.stdout.buffer.write("\0".join(out).encode("utf-8") + b"\0")
 ' > "$_fz"
 _fzl=$(mktemp "${TMPDIR:-/tmp}/pslongXXXXXX")
+_fzl2=$(mktemp "${TMPDIR:-/tmp}/pslong2XXXXXX")
 python3 -I -c '
 import sys
 out = []
@@ -143,8 +149,10 @@ for i, n in enumerate(lens):
     tail = ["<task-notification x", "hello", "", "<bash-"][i % 4]
     out.append((" " if i % 2 else "\t") * n + tail)
 assert len(out) == 20
-sys.stdout.buffer.write("\0".join(out).encode("utf-8") + b"\0")
-' > "$_fzl"
+# the 8 runs at 65535-65537 go to a second file and are checked against a literal rc, not the quadratic old function
+sys.stdout.buffer.write("\0".join(out[:12]).encode("utf-8") + b"\0")
+open(sys.argv[1], "wb").write("\0".join(out[12:]).encode("utf-8") + b"\0")
+' "$_fzl2" > "$_fzl"
 _fzi=$(mktemp "${TMPDIR:-/tmp}/psbadXXXXXX")
 python3 -I -c '
 import random, sys
@@ -156,6 +164,12 @@ for _ in range(3000):
     s = b"".join(random.choice(junk) for _ in range(random.randint(0, 12)))
     if random.random() < 0.5: s += random.choice(pre)
     out.append(s)
+# E3 R1 shape: ASCII space or tab, a valid multibyte space, a prefix, a later invalid byte
+for lead in (b" ", b"\t"):
+    for sp in (b"\xc2\xa0", b"\xe3\x80\x80"):
+        for p in pre:
+            for tail in (b"\xff", b"x \xff", b""):
+                out.append(lead + sp + p + tail)
 sys.stdout.buffer.write(b"\0".join(out) + b"\0")
 ' > "$_fzi"
 _fzrun() { # locale, file -> "n=<count> bad=<diffs>"
@@ -173,15 +187,21 @@ for _lc in $_LCS; do
   begin_test "F fuzz ($_lc): 20000 strings, prompt_is_harness equals the old function"
   got=$(_fzrun "$_lc" "$_fz")
   if [ "$got" = "n=20000 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
-  begin_test "F long runs ($_lc): 20 runs at 1023-1025, 8191-8193, 65535-65537, equal to the old function"
+  begin_test "F long runs ($_lc): 12 runs at 1023-1025 and 8191-8193, equal to the old function"
   got=$(_fzrun "$_lc" "$_fzl")
-  if [ "$got" = "n=20 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
+  if [ "$got" = "n=12 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
+  begin_test "F long runs ($_lc): 8 runs at 65535-65537 give the literal rc 0 1 1 0 0 1 1 0"
+  got=$(LC_ALL="$_lc" SRC="$SRC" FZ="$_fzl2" "$BASH" -c '
+source "$SRC"; r=""
+while IFS= read -r -d "" s; do prompt_is_harness "$s"; r="$r$? "; done < "$FZ"
+echo "$r"' 2>&1)
+  if [ "$got" = "0 1 1 0 0 1 1 0 " ]; then pass; else fail "got: ${got: -80}"; fi
   begin_test "F invalid UTF-8 ($_lc): 3000 strings, diffs reported only (non-gating)"
   got=$(_fzrun "$_lc" "$_fzi")
   echo "    info: $got"
   pass
 done
-rm -f "$_fz" "$_fzl" "$_fzi"
+rm -f "$_fz" "$_fzl" "$_fzl2" "$_fzi"
 
 # --- drift D and lint L -----------------------------------------------------------------------------------------
 begin_test "D drift: _sc_ps_ltrim_into body equals cmd-normalize.sh _sc_ltrim_into"
