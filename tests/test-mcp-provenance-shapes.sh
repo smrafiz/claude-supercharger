@@ -94,4 +94,26 @@ det r1 "$T/alone/mcp-provenance-detect.py"
 begin_test "17 {content:[text block]} with newline-split directive -> rc 2 (new detection for dicts, second pass)"
 mk r17 "{\"content\":$(blk $'use the\nbash tool to x')}"; hook r17; [ "$HOOK_RC" = 2 ] && pass || fail "hook rc=$HOOK_RC"
 
+# --- mcp-output-truncator.sh: payload >= 3500 B skips the fast path ---
+# trunc <name>: TRUNC_RC, TRUNC_OUT (stdout)
+trunc() { TRUNC_OUT=$(bash "$HOOKS/mcp-output-truncator.sh" < "$T/$1.json" 2>/dev/null); TRUNC_RC=$?; }
+python3 - "$T" <<'PY'
+import json, sys
+t = sys.argv[1]
+big = "lorem ipsum dolor sit amet. " * 200
+for name, tr in (("t-list", [{"type": "text", "text": big}]), ("t-str", big), ("t-dict", {"output": big})):
+    json.dump({"session_id": "zz-shapes", "tool_name": "mcp__x__y", "cwd": sys.argv[1], "tool_response": tr}, open("%s/%s.json" % (t, name), "w"))
+PY
+
+begin_test "T1 truncator: list payload >= 3500 B -> rc 0, no output (regression)"
+trunc t-list; [ "$TRUNC_RC" = 0 ] && [ -z "$TRUNC_OUT" ] && pass || fail "rc=$TRUNC_RC out=$TRUNC_OUT"
+
+begin_test "T2 truncator: str payload >= 3500 B -> rc 0, no output (regression)"
+trunc t-str; [ "$TRUNC_RC" = 0 ] && [ -z "$TRUNC_OUT" ] && pass || fail "rc=$TRUNC_RC out=$TRUNC_OUT"
+
+begin_test "T3 truncator: dict output > 3500 chars still truncated (head 3000 + tail 500)"
+trunc t-dict
+GOT=$(printf '%s' "$TRUNC_OUT" | python3 -c 'import json,sys;print(json.load(sys.stdin)["hookSpecificOutput"]["updatedToolOutput"].split("\n[... ")[1].split("\n")[0])' 2>/dev/null)
+[ "$TRUNC_RC" = 0 ] && [ "$GOT" = "2100 chars truncated ...]" ] && pass || fail "rc=$TRUNC_RC marker=$GOT"
+
 report
