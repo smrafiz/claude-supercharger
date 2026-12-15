@@ -74,7 +74,10 @@ patterns = (
 matched = None
 for _c in candidates:
     _n = _norm(_c)
-    matched = next((label for regex, label in patterns if regex.search(_n)), None)
+    # The second candidate is the joined block text, whose start is the first block's own
+    # start: the ^-anchored header pattern would fire on a block that begins "## System ...".
+    matched = next((label for regex, label in patterns
+                    if not (_c is not primary and label == 'system-header impersonation') and regex.search(_n)), None)
     if matched:
         break
 if not matched:
