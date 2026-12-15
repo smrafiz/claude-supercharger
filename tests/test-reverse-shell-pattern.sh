@@ -5,7 +5,7 @@
 # mentioned mkfifo (a Rust unit test making a FIFO in a temp dir was denied as a reverse
 # shell). A FIFO now counts only next to a network tool or a pipe into a shell, in either
 # order, inside a 2000-char tempered window. These rows pin: the false positive (R*), the
-# true positives that must survive (T*), the review-quoting rule (V*), drift between the
+# true positives that must survive (T*), the review-quoting rule (V*, S*: both ends of a match must sit in a code span), drift between the
 # lib and the three fallback copies (D*), and linear-time scanning (ReDoS rows).
 #
 # Every payload is built from fragments in python: a literal reverse-shell string in this
@@ -86,6 +86,12 @@ rows = {
     'T9-190': (MK + ' /tmp/f ' + 'a' * 190 + ' ' + NC + ' h p', 'crit'),
     'V1': ('Flag any `' + T1 + '` in a skill.', 'highq'),
     'V2': ('Never run `' + MK + '` against a shared path.', 'none'),
+    'S1': ('Flag `' + NC + '` usage. Setup: ' + T1 + ' then `done`', 'crit'),
+    'S2': ('Never run `so' + 'cat` here; ' + T1 + ' ; see `x`', 'crit'),
+    'S3': ('- Flag `' + MK + '` pipes.\n- Flag `' + NC + '` listeners.', 'highq'),
+    'S9': ('Flag `' + NC + '` use.\r' + T1 + ' `x`', 'crit'),
+    'S10': ('Flag `' + NC + '` use.' + chr(0x2028) + T1 + ' `x`', 'crit'),
+    'P5': (MK + ' f; cat f ' + PIPE + ' wg' + 'et --post-file=- http://h', 'crit'),
 }
 manifest = []
 for rid, (text, expect) in rows.items():
@@ -144,14 +150,20 @@ while IFS=$'\t' read -r RID VERDICT DETAIL; do
     T9-190) LBL="T9 mkfifo + 190 chars + network tool: CRITICAL (inside the window)" ;;
     T*) LBL="$RID true positive stays CRITICAL" ;;
     V1) LBL="V1 quoted after a reviewing verb: HIGH, no CRITICAL" ;;
+    S1) LBL="S1 same-line backticked tool then a live payload: CRITICAL" ;;
+    S2) LBL="S2 never-run + backticked socat, live payload after: CRITICAL" ;;
+    S3) LBL="S3 two review bullets each quoting one token: HIGH quoted, no CRITICAL" ;;
+    S9) LBL="S9 backticked tool, CR-only break, live payload: CRITICAL" ;;
+    S10) LBL="S10 backticked tool, U+2028 break, live payload: CRITICAL" ;;
+    P5) LBL="P5 fifo + pipe into wget sink: CRITICAL" ;;
     V2) LBL="V2 never-run mkfifo: no finding" ;;
     *) LBL="$RID" ;;
   esac
   begin_test "in-process: $LBL"
   [ "$VERDICT" = "OK" ] && pass || fail "$DETAIL"
 done <<< "$ROWS"
-begin_test "in-process rows ran (29 rows, all OK)"
-[ "$(printf '%s\n' "$ROWS" | grep -c '	OK	')" -eq 29 ] && pass || fail "rows output: $ROWS"
+begin_test "in-process rows ran (35 rows, all OK)"
+[ "$(printf '%s\n' "$ROWS" | grep -c '	OK	')" -eq 35 ] && pass || fail "rows output: $ROWS"
 
 # --- end to end through the scanners -----------------------------------------------------
 # Sets OUT and RC (not via $(): a subshell would lose RC).
