@@ -39,7 +39,10 @@ try:
 except Exception:
     sys.exit(0)
 
-output = (d.get('tool_response') or {}).get('output') or ''
+resp = d.get('tool_response')
+if not isinstance(resp, dict):  # list of content blocks / str: nothing to truncate, must not crash
+    sys.exit(0)
+output = resp.get('output') or ''
 if not isinstance(output, str):
     sys.exit(0)
 original_len = len(output)
