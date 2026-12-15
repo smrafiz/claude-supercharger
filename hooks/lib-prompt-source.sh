@@ -13,12 +13,31 @@
 # text still reaches the model. prompt-secret-guard WARNS on them instead of
 # blocking, since blocking only loses the message (2026-11-12).
 
+# Leading-whitespace trim in O(n log n), glob-only (KNOWN-ISSUES #10 E3). This is a COPY of _sc_ltrim_into in
+# cmd-normalize.sh (renamed _lt_ -> _pl_, _SC_LT -> _SC_PS_LT) so this lib stays standalone; a test keeps the two identical.
+# Result in _SC_PS_LT.
+_sc_ps_ltrim_into() {
+  local _pl_v="$1" _pl_n=${#1} _pl_lo=0 _pl_hi=0 _pl_k=1 _pl_m
+  case "$_pl_v" in [[:space:]]*) ;; *) _SC_PS_LT=$_pl_v; return 0 ;; esac
+  while :; do
+    if [ "$_pl_k" -gt "$_pl_n" ]; then _pl_hi=$((_pl_n + 1)); break; fi
+    case "${_pl_v:0:_pl_k}" in *[![:space:]]*) _pl_hi=$_pl_k; break ;; esac
+    _pl_lo=$_pl_k; _pl_k=$((_pl_k * 2))
+  done
+  while [ $((_pl_hi - _pl_lo)) -gt 1 ]; do
+    _pl_m=$(( (_pl_lo + _pl_hi) / 2 ))
+    case "${_pl_v:0:_pl_m}" in *[![:space:]]*) _pl_hi=$_pl_m ;; *) _pl_lo=$_pl_m ;; esac
+  done
+  _SC_PS_LT=${_pl_v:_pl_lo}
+  return 0
+}
+
 # prompt_is_harness <prompt> — 0 when the prompt is a harness message.
 prompt_is_harness() {
   # Leading whitespace first: a report delivered as "\nAnother Claude session..."
   # slipped past every prefix below and fired destructive-prompt-scanner on the
-  # commands it quoted (3x on 2026-10-05). Fork-free ltrim.
-  local _p="${1#"${1%%[![:space:]]*}"}"
+  # commands it quoted (3x on 2026-10-05). Linear glob-only ltrim (KNOWN-ISSUES #10 E3).
+  local _p; _sc_ps_ltrim_into "$1"; _p=$_SC_PS_LT
   case "$_p" in
     "<task-notification"*|"<command-"*|"<local-command-"*|"<bash-"*|"<system-reminder"*|\
     "Another Claude session sent a message"*|"This session is being continued"*|"Stop hook feedback:"*)
