@@ -4,12 +4,13 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-15 (session `ddc8d265`).*
-- master `839d0742` (#424); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414, #415, #416, #417, #419, #420, #422 (E3), #423 (provenance/truncator list-str fix).
-- **IN FLIGHT:** local branch `fix/reverse-shell-mkfifo` (`54f760fa`, unpushed, no PR): mkfifo CRITICAL false-positive fix. Opus R1 found **2 MUST** (both reproduced): a cross-line network-first match gets downgraded to "quoted in review" (master DENY becomes a warning); >200-char padding bypass. Waiting on the user's ruling on the window (recommended 200 → 2000), then a fix round, Opus R2, push, Windows dispatch, PR.
-- Queued, unstarted: env-file-guard `.env`+trailing spaces; URL-credential placeholders (output scanner only); provenance follow-ups; pre-existing `_quoted_in_review` O(hits x line) fail-open on workflow/peer scanners; PR-B masked-grep; `.pub`-run; R4 CONSIDER 1/2; Readback C8/C5. Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`.
-- Open: PR #418 (stale 2026-12-10 handoff, superseded; close on the user's word). Remote `probe/trim-10`, `probe/diag-415` await the user's OK to delete; merged local branches uncleaned.
-- Per-machine (this Mac): installed Supercharger updated to `f0fc4f6e` on 2026-12-15 via `update.sh --yes` (list-payload replay rc 0 on installed hooks); autopilot full until 16:44 (2026-12-15); bash 3.2 only measured locally, glibc/Windows via dispatch.
+*Verified 2026-12-15 (session `ddc8d265`, updated after the mkfifo round 3).*
+- master `eaf0d318` (#426, Windows CPU cap 4 -> 12 s for prompt-source-trim T5); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414-#417, #419, #420, #422 (E3), #423 (provenance/truncator list-str), #426.
+- **IN FLIGHT:** local branch `fix/reverse-shell-mkfifo` (`2970f01c`, 3 commits over master, **unpushed, no PR**): mkfifo CRITICAL false-positive fix. T2 cap (3 rounds) REACHED with **1 MUST open** (Opus R3, reproduced by me): `_quoted_in_review` multi-line branch checks only first/last line and counts the verb inside the match, so a live `curl|sh` / `env|curl` / `base64 -d|sh` on a middle line split by CR or U+2028 is HIGH, master CRITICAL (probe `scratchpad/r3/probe_c.py`, V1-V4). R3 candidate fix: in `_quoted_in_review`, `if m.re.pattern != _REVERSE_SHELL: return False` before the multi-line logic, plus a V1 test row. SHOULD S1: a quoted `nc`...`mkfifo` match can consume the FIFO of a live payload (fix direction: overlapping re-search). **The user must decide**: waive one narrow round (recommended), re-plan, or accept in writing. Also undecided: restore pre-existing misses (gawk /inet/tcp, `sh -il`, `| sudo sh`, `| exec sh`, `"$SHELL" -i`, busybox sh, fish) that 54f760fa dropped.
+- Open PRs: #425 (this handoff; CI green on rerun), #418 (stale, close on the user's word). Remote `probe/trim-10`, `probe/diag-415` await the user's OK to delete; merged local branches uncleaned.
+- Known intermittent: ubuntu rows G435/G524 in `test-leading-trim-e2e` (39 s and 26 s, near-identical across 4 failures, passed on reruns); cause unproven, Opus investigation queued. Pre-existing: 1 MB single-line many-hit input exceeds the 15 s hook timeout on master (workflow-guard has no onFailure so it fails open).
+- Queued, unstarted: env-file-guard `.env`+trailing spaces; URL-credential placeholders (output scanner only); provenance follow-ups; PR-B masked-grep, `.pub`-run, R4 CONSIDER 1/2, Readback C8/C5.
+- Per-machine (this Mac): installed Supercharger is `f0fc4f6e` (update.sh --yes 2026-12-15); autopilot full until 16:44; load average spiked above 100 during parallel gates, which fails timing rows (rerun alone before believing).
 
 ### Log
 #### 2026-12-15 — ddc8d265 (deep)
