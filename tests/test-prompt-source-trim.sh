@@ -15,7 +15,7 @@ echo "=== lib-prompt-source.sh leading trim: prompt_is_harness correct and linea
 
 _CPU=2
 _FLOOR_MS=3000
-case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _CPU=4; _FLOOR_MS=60000 ;; esac
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) _CPU=12; _FLOOR_MS=60000 ;; esac  # T5 took 4.47-4.71 s at cap 4 on a loaded runner (master 839d0742); the quadratic old trim needs 35.9 s, so 12 still catches it
 _UTF=$(locale -a 2>/dev/null | grep -i -m1 'utf-\{0,1\}8')
 _LCS="C ${_UTF:+$_UTF}"
 
