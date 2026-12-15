@@ -4,17 +4,17 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-15 (session `99ea8b8b`).*
-- master `f0fc4f6e` (#423); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414, #415, #416, #417, #419, #420, #422 (E3), #423 (provenance).
-- **E3 merged (#422, `aaa5f3e9`)** and **provenance/truncator list-str fix merged (#423, `f0fc4f6e`)**. Both: Opus R1 + R2, dispatch CI green on ubuntu bash 5, macOS, Windows x4 incl. the aggregate gate; PR CI green on the same sha. #423 first failed Windows on a CRLF literal compare (row 4b), fixed in `c8f530be`.
-- Next, all unstarted, in order: mkfifo CRITICAL rating (4 copies), env-file-guard `.env`+trailing spaces, URL-credential placeholders in the output scanner. Then provenance follow-ups, R4 CONSIDER 1/2, PR-B masked-grep, `.pub`-run, Readback C8/C5. Detail: `.claude/handoff-99ea8b8b-8d41-49a5-a90e-3725907655a0.md`.
-- Open: PR #418 (stale 2026-12-10 handoff, superseded; close on the user's word). Remote `probe/trim-10`, `probe/diag-415` await the user's OK to delete; local merged branches not cleaned.
-- Per-machine (this Mac): installed Supercharger updated to `f0fc4f6e` on 2026-12-15 via `update.sh --yes` (red Docs hook errors verified fixed by replay); autopilot full until 16:44 (2026-12-15); bash 3.2 only measured locally, glibc/Windows via dispatch.
+*Verified 2026-12-15 (session `ddc8d265`).*
+- master `839d0742` (#424); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414, #415, #416, #417, #419, #420, #422 (E3), #423 (provenance/truncator list-str fix).
+- **IN FLIGHT:** local branch `fix/reverse-shell-mkfifo` (`54f760fa`, unpushed, no PR): mkfifo CRITICAL false-positive fix. Opus R1 found **2 MUST** (both reproduced): a cross-line network-first match gets downgraded to "quoted in review" (master DENY becomes a warning); >200-char padding bypass. Waiting on the user's ruling on the window (recommended 200 → 2000), then a fix round, Opus R2, push, Windows dispatch, PR.
+- Queued, unstarted: env-file-guard `.env`+trailing spaces; URL-credential placeholders (output scanner only); provenance follow-ups; pre-existing `_quoted_in_review` O(hits x line) fail-open on workflow/peer scanners; PR-B masked-grep; `.pub`-run; R4 CONSIDER 1/2; Readback C8/C5. Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`.
+- Open: PR #418 (stale 2026-12-10 handoff, superseded; close on the user's word). Remote `probe/trim-10`, `probe/diag-415` await the user's OK to delete; merged local branches uncleaned.
+- Per-machine (this Mac): installed Supercharger updated to `f0fc4f6e` on 2026-12-15 via `update.sh --yes` (list-payload replay rc 0 on installed hooks); autopilot full until 16:44 (2026-12-15); bash 3.2 only measured locally, glibc/Windows via dispatch.
 
 ### Log
-#### 2026-12-15 — 99ea8b8b
-E3 (#422) and the Claude Docs provenance/truncator crash fix (#423) merged; Opus plan, Sonnet build, R1 and R2 each. Windows dispatch gate caught a CRLF byte-compare in the new provenance test; ubuntu caught the 131072-byte env-string cap on a 128k pad (E4). Installed copy updated and verified by replay.
-Detail: `.claude/handoff-99ea8b8b-8d41-49a5-a90e-3725907655a0.md`
+#### 2026-12-15 — ddc8d265 (deep)
+E3 (#422) and the Claude Docs provenance/truncator crash fix (#423) merged (Opus plan, Sonnet build, R1+R2 each); installed copy updated and replay-verified. Windows gate caught a CRLF byte-compare in the new test; ubuntu caught the 131072-byte env-string cap on a 128k pad. mkfifo rating fix built (`54f760fa`); Opus R1 found 2 MUST, fix round pending the user's window ruling. Memory pass: 7 entries updated, 1 created.
+Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 #### 2026-12-14 — 9c8cc57a
 E2 finished and merged (#420): R1 M1 -> one-char arm; R2 MUST (2+ char gaps) -> 1024-char probe; R3 MUST (1024+ gaps, user waived one round beyond the cap) -> second 8192 probe; R4 review clean. Dispatch CI green on all OSes, PR CI green on the same sha. Two load-only timing flakes in the local full suite.
