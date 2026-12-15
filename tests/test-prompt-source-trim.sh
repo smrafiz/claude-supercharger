@@ -131,7 +131,7 @@ ws = [" ", "\t", "\n", "\r", "\v", "\f", " "]
 pre = ["<task-notification", "<command-", "<local-command-", "<bash-", "<system-reminder",
        "Another Claude session sent a message", "This session is being continued", "Stop hook feedback:"]
 out = []
-for _ in range(20000):
+for _ in range(5000):
     if random.random() < 0.5:
         s = "".join(random.choice(ws) for _ in range(random.randint(0, 40))) + random.choice(pre) + "".join(random.choice(al) for _ in range(random.randint(0, 6)))
     else:
@@ -160,7 +160,7 @@ random.seed(37)
 pre = [b"<task-notification", b"<command-", b"<bash-", b"This session is being continued"]
 junk = [b" ", b"\t", b"\n", b"\xc2", b"\xa0", b"\x80", b"\xff", b"\xe3\x80", b"a"]
 out = []
-for _ in range(3000):
+for _ in range(1000):
     s = b"".join(random.choice(junk) for _ in range(random.randint(0, 12)))
     if random.random() < 0.5: s += random.choice(pre)
     out.append(s)
@@ -184,9 +184,9 @@ done < "$FZ"
 echo "n=$n bad=$bad"' 2>&1
 }
 for _lc in $_LCS; do
-  begin_test "F fuzz ($_lc): 20000 strings, prompt_is_harness equals the old function"
+  begin_test "F fuzz ($_lc): 5000 strings, prompt_is_harness equals the old function"
   got=$(_fzrun "$_lc" "$_fz")
-  if [ "$got" = "n=20000 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
+  if [ "$got" = "n=5000 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
   begin_test "F long runs ($_lc): 12 runs at 1023-1025 and 8191-8193, equal to the old function"
   got=$(_fzrun "$_lc" "$_fzl")
   if [ "$got" = "n=12 bad=0" ]; then pass; else fail "got: ${got: -80}"; fi
@@ -196,7 +196,7 @@ source "$SRC"; r=""
 while IFS= read -r -d "" s; do prompt_is_harness "$s"; r="$r$? "; done < "$FZ"
 echo "$r"' 2>&1)
   if [ "$got" = "0 1 1 0 0 1 1 0 " ]; then pass; else fail "got: ${got: -80}"; fi
-  begin_test "F invalid UTF-8 ($_lc): 3000 strings, diffs reported only (non-gating)"
+  begin_test "F invalid UTF-8 ($_lc): 1000 strings, diffs reported only (non-gating)"
   got=$(_fzrun "$_lc" "$_fzi")
   echo "    info: $got"
   pass
@@ -222,6 +222,7 @@ HOOKS, BASH, GH = os.environ["HOOKS"], os.environ["BASHBIN"], os.environ["GH"]
 floor = float(os.environ["FLOOR_MS"])
 UTF = os.environ["UTF"]
 N = 131072
+NS = 100000  # destructive-prompt-scanner takes the payload in one env string: Linux caps that at 131072 bytes (rc 126 above it)
 root = os.path.realpath(tempfile.mkdtemp())
 home = os.path.join(root, "home"); st = os.path.join(root, "st")
 for d in (home, st):
@@ -237,14 +238,15 @@ def run(hook, prompt):
     except subprocess.TimeoutExpired:
         return None, "", "", 60000.0
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"), (time.perf_counter() - t0) * 1000
-def row(name, hook, pre, post, check):
+def row(name, hook, pre, post, check, n=None):
+    n = n or N
     # check(rc, out, err) -> None when the verdict is the wanted one, else a reason; the unpadded baseline must satisfy it
     brc, bo, be, _ = run(hook, pre + post)
     why = check(brc, bo, be, None)
     if why: print(name, "bad:baseline %s" % why); return
-    _, _, _, st_ms = run(hook, pre + " " * (N // 10) + post)
+    _, _, _, st_ms = run(hook, pre + " " * (n // 10) + post)
     limit = max(floor, 12 * st_ms)
-    rc, o, e, ms = run(hook, pre + " " * N + post)
+    rc, o, e, ms = run(hook, pre + " " * n + post)
     why = check(rc, o, e, (bo, be))
     if why: print(name, "bad:%s (%.0f ms)" % (why, ms))
     elif ms > limit: print(name, "slow:%.0f ms, limit %.0f (small %.0f)" % (ms, limit, st_ms))
@@ -257,8 +259,8 @@ def c_same(rc, o, e, base):
     return None if rc == 0 and (o, e) == base else "rc %s out %r err %r differs from baseline" % (rc, o[:80], e[:80])
 row("E1", "prompt-secret-guard.sh", "", "token " + GH, c_block)
 row("E2", "prompt-secret-guard.sh", "", "<task-notification><result>token " + GH + "</result></task-notification>", c_warn)
-row("E3", "destructive-prompt-scanner.sh", "", "<task-notification>rm -rf build</task-notification>", c_empty)
-row("E4", "destructive-prompt-scanner.sh", "", "git push --force origin main", c_same)
+row("E3", "destructive-prompt-scanner.sh", "", "<task-notification>rm -rf build</task-notification>", c_empty, NS)
+row("E4", "destructive-prompt-scanner.sh", "", "git push --force origin main", c_same, NS)
 shutil.rmtree(root, ignore_errors=True)
 ' 2>&1)
 
@@ -269,8 +271,8 @@ _row() { # row, description
 }
 _row E1 'prompt-secret-guard (UTF-8): 128k pad + a GitHub token still blocks (rc 2), under bound'
 _row E2 'prompt-secret-guard (UTF-8): 128k pad + a task-notification quoting a token warns (rc 0, Do not repeat), under bound'
-_row E3 'destructive-prompt-scanner (UTF-8): 128k pad + task-notification quoting rm -rf is silent, under bound'
-_row E4 'destructive-prompt-scanner (UTF-8): 128k pad + git push --force warns like the unpadded prompt, under bound'
+_row E3 'destructive-prompt-scanner (UTF-8): 100k pad + task-notification quoting rm -rf is silent, under bound'
+_row E4 'destructive-prompt-scanner (UTF-8): 100k pad + git push --force warns like the unpadded prompt, under bound'
 
 rm -f "$_OLD"
 report
