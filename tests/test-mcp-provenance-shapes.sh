@@ -17,7 +17,9 @@ mk() { TR="$2" python3 -c 'import json,os,sys
 json.dump({"session_id":"zz-shapes","hook_event_name":"PostToolUse","tool_name":"mcp__claude_ai_Claude_Docs__update","tool_input":{},"tool_response":json.loads(os.environ["TR"])},open(sys.argv[1],"w"))' "$T/$1.json"; }
 # hook <name>: HOOK_RC.  det <name> [detector path]: DET_RC / DET_ERR / DET_OUT
 hook() { bash "$HOOKS/mcp-provenance.sh" < "$T/$1.json" >/dev/null 2>&1; HOOK_RC=$?; }
-det() { DET_OUT=$(python3 "${2:-$HOOKS/mcp-provenance-detect.py}" < "$T/$1.json" 2>"$T/err"); DET_RC=$?; DET_ERR=$(cat "$T/err"); }
+det() { DET_OUT=$(python3 "${2:-$HOOKS/mcp-provenance-detect.py}" < "$T/$1.json" 2>"$T/err"); DET_RC=$?; DET_ERR=$(cat "$T/err")
+  # python print() writes CRLF on Windows; compare LF-only text
+  DET_OUT=${DET_OUT//$'\r'/}; DET_ERR=${DET_ERR//$'\r'/}; }
 # expect_block <name> <label>: hook rc 2 and detector stdout names the label
 expect_block() { hook "$1"; det "$1"
   [ "$HOOK_RC" = 2 ] && [ "$DET_RC" = 0 ] && [[ "$DET_OUT" == *"(pattern: $2)"* ]] && pass || fail "hook rc=$HOOK_RC det rc=$DET_RC out=$DET_OUT err=$DET_ERR"; }
@@ -119,7 +121,7 @@ mk r22 '{"output":"fine","content":[{"text":"<invoke x"}]}'; expect_block r22 "f
 
 # --- mcp-output-truncator.sh: payload >= 3500 B skips the fast path ---
 # trunc <name>: TRUNC_RC, TRUNC_OUT (stdout)
-trunc() { TRUNC_OUT=$(bash "$HOOKS/mcp-output-truncator.sh" < "$T/$1.json" 2>/dev/null); TRUNC_RC=$?; }
+trunc() { TRUNC_OUT=$(bash "$HOOKS/mcp-output-truncator.sh" < "$T/$1.json" 2>/dev/null); TRUNC_RC=$?; TRUNC_OUT=${TRUNC_OUT//$'\r'/}; }
 python3 - "$T" <<'PY'
 import json, sys
 t = sys.argv[1]
@@ -136,7 +138,7 @@ trunc t-str; [ "$TRUNC_RC" = 0 ] && [ -z "$TRUNC_OUT" ] && pass || fail "rc=$TRU
 
 begin_test "T3 truncator: dict output > 3500 chars still truncated (head 3000 + tail 500)"
 trunc t-dict
-GOT=$(printf '%s' "$TRUNC_OUT" | python3 -c 'import json,sys;print(json.load(sys.stdin)["hookSpecificOutput"]["updatedToolOutput"].split("\n[... ")[1].split("\n")[0])' 2>/dev/null)
+GOT=$(printf '%s' "$TRUNC_OUT" | python3 -c 'import json,sys;print(json.load(sys.stdin)["hookSpecificOutput"]["updatedToolOutput"].split("\n[... ")[1].split("\n")[0])' 2>/dev/null | tr -d '\r')
 [ "$TRUNC_RC" = 0 ] && [ "$GOT" = "2100 chars truncated ...]" ] && pass || fail "rc=$TRUNC_RC marker=$GOT"
 
 report
