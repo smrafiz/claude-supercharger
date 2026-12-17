@@ -118,5 +118,61 @@ begin_test "trace-compactor: list tool_response emits nothing, exit 0"
 OUT=$(printf '%s' "$PY_TB" | python3 -c "import json,sys; print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':[sys.stdin.read()]}))" | bash "$H" 2>/dev/null); RC=$?
 { [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"
 
+# Strict field types: interrupted/isImage carry over as real booleans, stderr as a string.
+begin_test "trace-compactor: interrupted=true, isImage=true, stderr carried over; junk types coerced"
+OUT=$(printf '%s' "$PY_TB" | python3 -c "import json,sys; print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':{'stdout':sys.stdin.read(),'stderr':'E','interrupted':True,'isImage':True}}))" | bash "$H" 2>/dev/null)
+R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [.stderr, .interrupted, .isImage]' 2>&1)
+OUT2=$(printf '%s' "$PY_TB" | python3 -c "import json,sys; print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':{'stdout':sys.stdin.read(),'stderr':5,'interrupted':'yes','isImage':1}}))" | bash "$H" 2>/dev/null)
+R2=$(printf '%s' "$OUT2" | jq -c '.hookSpecificOutput.updatedToolOutput | [.stderr, .interrupted, .isImage]' 2>&1)
+{ [ "$R" = '["E",true,true]' ] && [ "$R2" = '["",false,false]' ]; } && pass || fail "got: $R / $R2"
+
+# Linux caps ONE env/arg string at 131072 bytes (execve E2BIG, rc 126). A wrapper python3
+# on PATH reproduces that cap on any OS: it fails like execve if any env string is >= 131072.
+_CAPDIR=$(mktemp -d)
+_REALPY=$(command -v python3)
+cat >"$_CAPDIR/python3" <<WRAP
+#!/bin/sh
+if "$_REALPY" -c 'import os,sys; sys.exit(1 if any(len(k)+len(v)+2>131072 for k,v in os.environ.items()) else 0)'; then
+  exec "$_REALPY" "\$@"
+fi
+echo 'Argument list too long' >&2
+exit 126
+WRAP
+chmod +x "$_CAPDIR/python3"
+
+_capped() { PATH="$_CAPDIR:$PATH" bash "$H" 2>/dev/null; }
+
+begin_test "trace-compactor: ~128000-byte plain traceback output (payload JSON > 131072) still compacts under the env cap"
+python3 - >"$_CAPDIR/plain.json" <<'PY'
+import json
+out = "Traceback (most recent call last):\n"
+i = 0
+while len(out) < 127900:
+    out += '  File "/app/m%d.py", line %d, in f%d\n    call_%d()\n' % (i, i, i, i); i += 1
+out += "ValueError: boom\n"
+print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':{'stdout':out,'stderr':'','interrupted':False,'isImage':False}}))
+PY
+SZ=$(wc -c <"$_CAPDIR/plain.json" | tr -d ' ')
+OUT=$(_capped <"$_CAPDIR/plain.json"); RC=$?
+T=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.updatedToolOutput | type' 2>&1)
+{ [ "$RC" = 0 ] && [ "$T" = object ] && [ "$SZ" -gt 131072 ]; } && pass || fail "rc=$RC type=$T payload=$SZ"
+
+begin_test "trace-compactor: <131072-byte-raw escape-heavy (tabs/quotes/ANSI) traceback output still compacts under the env cap"
+python3 - >"$_CAPDIR/esc.json" <<'PY'
+import json
+out = "Traceback (most recent call last):\n"
+i = 0
+while len(json.dumps(out)) < 131500:
+    out += '  File "/app/m%d.py", line %d, in f%d\n    call("\t\x1b[31m\t\"\t\"\t\"")\n' % (i, i, i); i += 1
+assert len(out) < 131072
+out += "ValueError: boom\n"
+print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':{'stdout':out,'stderr':'','interrupted':False,'isImage':False}}))
+PY
+SZ=$(wc -c <"$_CAPDIR/esc.json" | tr -d ' ')
+OUT=$(_capped <"$_CAPDIR/esc.json"); RC=$?
+T=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.updatedToolOutput | type' 2>&1)
+{ [ "$RC" = 0 ] && [ "$T" = object ] && [ "$SZ" -gt 131072 ]; } && pass || fail "rc=$RC type=$T payload=$SZ"
+rm -rf "$_CAPDIR"
+
 
 report

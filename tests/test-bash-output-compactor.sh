@@ -193,6 +193,13 @@ OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input"
 R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [type, (keys|sort|join(",")), .stderr, .interrupted, .isImage, (.stdout|contains("commits omitted"))]' 2>&1)
 [ "$R" = '["object","interrupted,isImage,stderr,stdout","boom",false,false,true]' ] && pass || fail "got: $R"
 
+begin_test "bash-output-compactor: interrupted=true, isImage=true, stderr carried over; junk types coerced"
+OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"stderr":"E","interrupted":True,"isImage":True},"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null)
+R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [.stderr, .interrupted, .isImage]' 2>&1)
+OUT2=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"stderr":5,"interrupted":"yes","isImage":1},"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null)
+R2=$(printf '%s' "$OUT2" | jq -c '.hookSpecificOutput.updatedToolOutput | [.stderr, .interrupted, .isImage]' 2>&1)
+{ [ "$R" = '["E",true,true]' ] && [ "$R2" = '["",false,false]' ]; } && pass || fail "got: $R / $R2"
+
 begin_test "bash-output-compactor: string tool_response emits nothing, exit 0"
 OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null); RC=$?
 { [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"

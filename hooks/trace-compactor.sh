@@ -32,7 +32,11 @@ fi
 # Skip python startup cost for short outputs
 [ "${#OUTPUT}" -lt 2000 ] && exit 0
 
-SC_HOOKS_DIR="$HOOKS_DIR" TC_INPUT="$_INPUT" TC_OUTPUT="$OUTPUT" TC_SUPPRESS="$HOOK_SUPPRESS" TC_GENERIC="${SUPERCHARGER_TRACE_COMPACT_GENERIC:-}" python3 <<'PYEOF'
+# The summary goes to a temp file and the final object is built by jq from stdin: no
+# payload-sized value may ride in an env var (Linux caps one string at 128 KiB).
+_TC_SUM=$(mktemp 2>/dev/null) || exit 0
+trap 'rm -f "$_TC_SUM"' EXIT
+SC_HOOKS_DIR="$HOOKS_DIR" TC_OUTPUT="$OUTPUT" TC_SUPPRESS="$HOOK_SUPPRESS" TC_GENERIC="${SUPERCHARGER_TRACE_COMPACT_GENERIC:-}" python3 >"$_TC_SUM" <<'PYEOF' || exit 0
 import os, json, re, sys
 sys.path.insert(0, os.environ.get('SC_HOOKS_DIR', ''))
 from lib_fulloutput import save as _save_full
@@ -133,23 +137,16 @@ if summary is not None:
     # via hookSpecificOutput.updatedToolOutput. Previously this hook emitted a
     # systemMessage which added the summary AS WELL as Claude seeing the full
     # traceback — defeating the purpose. updatedToolOutput cleanly substitutes.
-    # Bash's output shape is an object; a bare string is rejected by Claude Code.
-    # Only stdout is replaced; the rest carries over from the payload.
-    r = json.loads(os.environ.get('TC_INPUT', '{}')).get('tool_response')
-    if not isinstance(r, dict):
-        sys.exit(0)
-    print(json.dumps({
-        'hookSpecificOutput': {
-            'hookEventName': 'PostToolUse',
-            'updatedToolOutput': {
-                'stdout': summary,
-                'stderr': r.get('stderr') or '',
-                'interrupted': bool(r.get('interrupted', False)),
-                'isImage': bool(r.get('isImage', False)),
-            },
-        }
-    }))
+    # Bash's output shape is an object; bash wraps the summary (stdout) with jq below.
+    sys.stdout.write(summary)
     sys.stderr.write(f'[Supercharger] trace-compactor: compacted {original_len} → {new_len} chars\n')
 PYEOF
+
+# Only stdout is replaced; stderr/interrupted/isImage carry over from the payload.
+# Non-object tool_response => emit nothing. Any failure => exit 0 silently.
+[ -s "$_TC_SUM" ] || exit 0
+OUT_JSON=$({ jq -Rs . <"$_TC_SUM"; printf '%s\n' "$_INPUT"; } | jq -cs '.[0] as $s | .[1].tool_response | select(type=="object") | {hookSpecificOutput:{hookEventName:"PostToolUse",updatedToolOutput:{stdout:$s,stderr:(if (.stderr|type)=="string" then .stderr else "" end),interrupted:(.interrupted==true),isImage:(.isImage==true)}}}' 2>/dev/null || true)
+[ -z "$OUT_JSON" ] && exit 0
+printf '%s\n' "$OUT_JSON"
 
 exit 0
