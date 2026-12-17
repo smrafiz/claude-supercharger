@@ -32,7 +32,7 @@ fi
 # Skip python startup cost for short outputs
 [ "${#OUTPUT}" -lt 2000 ] && exit 0
 
-SC_HOOKS_DIR="$HOOKS_DIR" TC_OUTPUT="$OUTPUT" TC_SUPPRESS="$HOOK_SUPPRESS" TC_GENERIC="${SUPERCHARGER_TRACE_COMPACT_GENERIC:-}" python3 <<'PYEOF'
+SC_HOOKS_DIR="$HOOKS_DIR" TC_INPUT="$_INPUT" TC_OUTPUT="$OUTPUT" TC_SUPPRESS="$HOOK_SUPPRESS" TC_GENERIC="${SUPERCHARGER_TRACE_COMPACT_GENERIC:-}" python3 <<'PYEOF'
 import os, json, re, sys
 sys.path.insert(0, os.environ.get('SC_HOOKS_DIR', ''))
 from lib_fulloutput import save as _save_full
@@ -133,13 +133,22 @@ if summary is not None:
     # via hookSpecificOutput.updatedToolOutput. Previously this hook emitted a
     # systemMessage which added the summary AS WELL as Claude seeing the full
     # traceback — defeating the purpose. updatedToolOutput cleanly substitutes.
+    # Bash's output shape is an object; a bare string is rejected by Claude Code.
+    # Only stdout is replaced; the rest carries over from the payload.
+    r = json.loads(os.environ.get('TC_INPUT', '{}')).get('tool_response')
+    if not isinstance(r, dict):
+        sys.exit(0)
     print(json.dumps({
         'hookSpecificOutput': {
             'hookEventName': 'PostToolUse',
-            'updatedToolOutput': summary,
+            'updatedToolOutput': {
+                'stdout': summary,
+                'stderr': r.get('stderr') or '',
+                'interrupted': bool(r.get('interrupted', False)),
+                'isImage': bool(r.get('isImage', False)),
+            },
         }
     }))
-    import sys
     sys.stderr.write(f'[Supercharger] trace-compactor: compacted {original_len} → {new_len} chars\n')
 PYEOF
 

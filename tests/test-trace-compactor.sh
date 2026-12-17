@@ -28,7 +28,7 @@ echo "$OUT" | grep -q 'frames collapsed' && pass || fail "traceback not compacte
 
 # 4.4.2: the old hook replaced the WHOLE output with one line when it held a
 # traceback, so the rest of a test run vanished. Frames collapse; the rest stays.
-_view() { python3 -c "import json,sys; d=sys.stdin.read().strip(); print(json.loads(d)['hookSpecificOutput']['updatedToolOutput'] if d else '')"; }
+_view() { python3 -c "import json,sys; d=sys.stdin.read().strip(); print(json.loads(d)['hookSpecificOutput']['updatedToolOutput']['stdout'] if d else '')"; }
 RUN=$(python3 - <<'PY'
 out = "tests/test_a.py::test_one PASSED\ntests/test_a.py::test_two PASSED\n"
 out += "Traceback (most recent call last):\n"
@@ -103,5 +103,20 @@ echo "$OUT" | grep -q 'updatedToolOutput' && pass || fail "opt-in generic trunca
 begin_test "trace-compactor: short output is ignored (exit 0, no output)"
 OUT=$(printf '%s' "hello short" | jout | bash "$H" 2>/dev/null)
 [ -z "$OUT" ] && pass || fail "short output produced hook output: ${OUT:0:80}"
+
+# 4.5.x: Bash's updatedToolOutput must be the output OBJECT; a bare string is rejected by Claude Code.
+begin_test "trace-compactor: updatedToolOutput is the Bash output object (stdout/stderr/interrupted/isImage)"
+OUT=$(printf '%s' "$PY_TB" | python3 -c "import json,sys; print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':{'stdout':sys.stdin.read(),'stderr':'boom','interrupted':False,'isImage':False}}))" | bash "$H" 2>/dev/null)
+R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [type, (keys|sort|join(",")), .stderr, .interrupted, .isImage, (.stdout|contains("frames collapsed"))]' 2>&1)
+[ "$R" = '["object","interrupted,isImage,stderr,stdout","boom",false,false,true]' ] && pass || fail "got: $R"
+
+begin_test "trace-compactor: string tool_response emits nothing, exit 0"
+OUT=$(printf '%s' "$PY_TB" | python3 -c "import json,sys; print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':sys.stdin.read()}))" | bash "$H" 2>/dev/null); RC=$?
+{ [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"
+
+begin_test "trace-compactor: list tool_response emits nothing, exit 0"
+OUT=$(printf '%s' "$PY_TB" | python3 -c "import json,sys; print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':[sys.stdin.read()]}))" | bash "$H" 2>/dev/null); RC=$?
+{ [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"
+
 
 report

@@ -253,12 +253,16 @@ PYEOF
 # Keep the full output recoverable: the summary is all the model sees.
 COMPACTED="$COMPACTED$(printf '%s' "$OUTPUT" | SC_HOOKS_DIR="$HOOKS_DIR" python3 -c 'import os,sys; sys.path.insert(0, os.environ["SC_HOOKS_DIR"]); from lib_fulloutput import save; sys.stdout.write(save(sys.stdin.read()))' 2>/dev/null)"
 
-OUT_JSON=$(printf '%s' "$COMPACTED" | jq -Rs '.' 2>/dev/null || true)
+# Bash's PostToolUse output shape is an object; a bare string is rejected by Claude Code
+# ("does not match Bash's output shape") and the compaction never lands. Only stdout is
+# replaced; stderr/interrupted/isImage carry over from the payload. Non-object
+# tool_response => emit nothing.
+OUT_JSON=$(printf '%s\n' "$_INPUT" | jq -c --arg s "$COMPACTED" 'select((.tool_response | type) == "object") | .tool_response as $r | {hookSpecificOutput:{hookEventName:"PostToolUse",updatedToolOutput:{stdout:$s,stderr:($r.stderr // ""),interrupted:($r.interrupted // false),isImage:($r.isImage // false)}}}' 2>/dev/null || true)
 [ -z "$OUT_JSON" ] && exit 0
 
 # Use v2.1.121 updatedToolOutput to replace Claude's view with the compacted summary.
 # Original output is preserved in transcript log; only context-injected version is compacted.
-printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$OUT_JSON"
+printf '%s\n' "$OUT_JSON"
 echo "[Supercharger] bash-output-compactor: compressed $LINE_COUNT-line $PATTERN output" >&2
 
 exit 0
