@@ -87,7 +87,7 @@ for i in $(seq 1 60); do LONG_LOG="$LONG_LOG abc${i} commit ${i}\n"; done
 LOG_JSON=$(printf '%b' "$LONG_LOG" | jq -Rs '.')
 INPUT=$(printf '{"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":%s},"cwd":"/tmp"}' "$LOG_JSON")
 OUT=$(echo "$INPUT" | SUPERCHARGER_STATE="$ST" bash "$HOOK" 2>/dev/null)
-SAVED=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.updatedToolOutput' | sed -n 's/.*saved to \([^;]*\);.*/\1/p')
+SAVED=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.updatedToolOutput.stdout' | sed -n 's/.*saved to \([^;]*\);.*/\1/p')
 MODE=$(stat -c '%a' "$SAVED" 2>/dev/null || stat -f '%Lp' "$SAVED" 2>/dev/null)  # GNU first: Linux 'stat -f' reports the filesystem and succeeds
 # Git Bash on Windows has no POSIX modes: stat reports 644 for every file, so the
 # owner-only check is meaningless there (master CI 432c049). The file must still exist.
@@ -98,7 +98,7 @@ rm -rf "$ST"
 
 # 4.4.2: the excerpt is one 30-line window from the FIRST failure; later failures
 # and pytest's short summary fell outside it.
-_cview() { jq -r '.hookSpecificOutput.updatedToolOutput // empty'; }
+_cview() { jq -r '.hookSpecificOutput.updatedToolOutput.stdout // empty'; }
 PYT=$(python3 - <<'PY'
 o = "============ test session starts ============\n"
 o += "tests/test_a.py::test_one FAILED\n"
@@ -139,7 +139,7 @@ printf '%s' "$V" | grep -qF '+45 more warning/error lines omitted' && printf '%s
 # 4.4.2 generic pass (ideas from headroom lossless_compaction / dense_line_elider).
 _gen() { # command, output -> the rewritten view (empty when untouched)
   python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"tool_response":{"stdout":sys.stdin.read()},"cwd":"/tmp"}))' "$1" \
-    | SUPERCHARGER_STATE="$(mktemp -d)" ${3:+env $3} bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedToolOutput // empty'
+    | SUPERCHARGER_STATE="$(mktemp -d)" ${3:+env $3} bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedToolOutput.stdout // empty'
 }
 REP=$(python3 -c "print('starting build'); print('\n'.join(['waiting for lock on /var/cache/apt'] * 400)); print('build done')")
 
@@ -186,5 +186,27 @@ begin_test "bash-output-compactor: a -v run's excerpt shows the assertion, not P
 V=$(_gen "pytest -v" <<<"$VERB")
 printf '%s' "$V" | grep -qF 'E       AssertionError: assert 401 == 200' && [ "$(printf '%s' "$V" | grep -c 'PASSED')" -lt 5 ] \
   && pass || fail "got: $(printf '%s' "$V" | head -8)"
+
+# 4.5.x: Bash's updatedToolOutput must be the output OBJECT; a bare string is rejected by Claude Code.
+begin_test "bash-output-compactor: updatedToolOutput is the Bash output object (stdout/stderr/interrupted/isImage)"
+OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"stderr":"boom","interrupted":False,"isImage":False},"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null)
+R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [type, (keys|sort|join(",")), .stderr, .interrupted, .isImage, (.stdout|contains("commits omitted"))]' 2>&1)
+[ "$R" = '["object","interrupted,isImage,stderr,stdout","boom",false,false,true]' ] && pass || fail "got: $R"
+
+begin_test "bash-output-compactor: interrupted=true, isImage=true, stderr carried over; junk types coerced"
+OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"stderr":"E","interrupted":True,"isImage":True},"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null)
+R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [.stderr, .interrupted, .isImage]' 2>&1)
+OUT2=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"stderr":5,"interrupted":"yes","isImage":1},"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null)
+R2=$(printf '%s' "$OUT2" | jq -c '.hookSpecificOutput.updatedToolOutput | [.stderr, .interrupted, .isImage]' 2>&1)
+{ [ "$R" = '["E",true,true]' ] && [ "$R2" = '["",false,false]' ]; } && pass || fail "got: $R / $R2"
+
+begin_test "bash-output-compactor: string tool_response emits nothing, exit 0"
+OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null); RC=$?
+{ [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"
+
+begin_test "bash-output-compactor: list tool_response emits nothing, exit 0"
+OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":["".join("abc%d commit %d\n" % (i,i) for i in range(60))],"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null); RC=$?
+{ [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"
+
 
 report
