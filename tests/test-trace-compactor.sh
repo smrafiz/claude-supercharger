@@ -152,12 +152,14 @@ chmod +x "$_CAPDIR/python3"
 
 _capped() { PATH="$_CAPDIR:$PATH" bash "$H" 2>/dev/null; }
 
-begin_test "trace-compactor: ~128000-byte plain traceback output (payload JSON > 131072) still compacts under the env cap"
+begin_test "trace-compactor: ~124000-byte plain traceback output (payload JSON > 131072) still compacts under the env cap"
 python3 - >"$_CAPDIR/plain.json" <<'PY'
 import json
 out = "Traceback (most recent call last):\n"
 i = 0
-while len(out) < 127900:
+# 124000, not 128000: on Windows the hook's python fallback prints CRLF, adding one byte per line
+# (about 4.4k here), and 128k + CRLF = 132384 overran the emulated cap (Windows run 49996294532).
+while len(out) < 124000:
     out += '  File "/app/m%d.py", line %d, in f%d\n    call_%d()\n' % (i, i, i, i); i += 1
 out += "ValueError: boom\n"
 print(json.dumps({'tool_name':'Bash','cwd':'/tmp','tool_response':{'stdout':out,'stderr':'','interrupted':False,'isImage':False}}))
