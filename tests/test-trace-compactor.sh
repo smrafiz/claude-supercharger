@@ -100,6 +100,16 @@ begin_test "trace-compactor: generic truncation works when opted in"
 OUT=$(printf '%s' "$PLAIN" | jout | SUPERCHARGER_TRACE_COMPACT_GENERIC=1 bash "$H" 2>/dev/null)
 echo "$OUT" | grep -q 'updatedToolOutput' && pass || fail "opt-in generic truncation did not fire: ${OUT:0:80}"
 
+# 4.5.x: the hook's own EXIT trap replaced lib-suppress's timing trap, so a compacting run wrote no timing record.
+begin_test "trace-compactor: a compacting run still writes its hook-timing record (EXIT trap chains it)"
+_TS=$(mktemp -d); mkdir -p "$_TS/scope"; : >"$_TS/scope/.profiling"
+_tc_lines() { cat "$_TS"/audit/*.jsonl 2>/dev/null | wc -l | tr -d ' '; }
+_B=$(_tc_lines)
+printf '%s' "$PY_TB" | jout | SUPERCHARGER_STATE="$_TS" bash "${TC_HOOK:-$H}" >/dev/null 2>&1
+_A=$(_tc_lines)
+[ $((_A - _B)) -eq 1 ] && pass || fail "timing records delta=$((_A - _B)) (want 1)"
+rm -rf "$_TS"
+
 begin_test "trace-compactor: short output is ignored (exit 0, no output)"
 OUT=$(printf '%s' "hello short" | jout | bash "$H" 2>/dev/null)
 [ -z "$OUT" ] && pass || fail "short output produced hook output: ${OUT:0:80}"

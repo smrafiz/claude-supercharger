@@ -35,7 +35,7 @@ fi
 # The summary goes to a temp file and the final object is built by jq from stdin: no
 # payload-sized value may ride in an env var (Linux caps one string at 128 KiB).
 _TC_SUM=$(mktemp 2>/dev/null) || exit 0
-trap 'rm -f "$_TC_SUM"' EXIT
+trap 'rm -f "$_TC_SUM"; if [ -n "${HOOK_START_MS:-}" ] && declare -F _emit_hook_timing >/dev/null; then _emit_hook_timing || true; fi' EXIT
 SC_HOOKS_DIR="$HOOKS_DIR" TC_OUTPUT="$OUTPUT" TC_SUPPRESS="$HOOK_SUPPRESS" TC_GENERIC="${SUPERCHARGER_TRACE_COMPACT_GENERIC:-}" python3 >"$_TC_SUM" <<'PYEOF' || exit 0
 import os, json, re, sys
 sys.path.insert(0, os.environ.get('SC_HOOKS_DIR', ''))
