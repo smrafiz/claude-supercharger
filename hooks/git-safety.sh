@@ -173,11 +173,13 @@ while IFS= read -r seg; do
         # silent deny of any push command holding a counter loop.
         seg_lc="$seg_lc ; $(printf '%s' "$COMMAND" | { grep -oE '\$\([^()]*\)|`[^`]*`' || true; } | tr '\n' ' ' | tr '[:upper:]' '[:lower:]')" ;;
     esac
-    if [[ "$seg_lc" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?core\.hookspath[=[:space:]] ]]; then
+    # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
+    if [[ "$seg_lc" == *hookspath* ]] && [[ "$seg_lc" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?core\.hookspath[=[:space:]] ]]; then
       block "git -c core.hooksPath= disables git hooks — verification bypass"
     fi
     # An included config file can set core.hooksPath where no rule reads it.
-    if [[ "$seg_lc" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?include(if\.[^=[:space:]]*)?\.path= ]]; then
+    # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
+    if [[ "$seg_lc" == *.path=* ]] && [[ "$seg_lc" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?include(if\.[^=[:space:]]*)?\.path= ]]; then
       ask "git -c include.path / includeIf.*.path loads a config file inline, which can turn off git hooks. Confirm what that file sets."
     fi
     # `git config core.hooksPath <dir>` re-points hooks for every later command;
@@ -204,7 +206,8 @@ while IFS= read -r seg; do
     # An inline alias runs whatever its value says, under a name no rule knows.
     # 2026-10-27: `-calias.x=...` glued is the same option (cc-safety-net corpus).
     # 2026-11-15: `--config-env alias.<name>=VAR` takes the body from $VAR, same ask.
-    if [[ "$COMMAND" =~ (^|[[:space:]])(-c[[:space:]]*|--config-env[[:space:]=]+)[\"\']?alias\. ]]; then
+    # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
+    if [[ "$COMMAND" == *alias.* ]] && [[ "$COMMAND" =~ (^|[[:space:]])(-c[[:space:]]*|--config-env[[:space:]=]+)[\"\']?alias\. ]]; then
       ask "git -c alias.<name>=... defines a command inline; its body is not checked by the git rules. Confirm what it runs."
     fi
     # 2026-10-28: a SAVED alias whose body pushes, resets, cleans, checks out or runs

@@ -113,6 +113,21 @@ else: print("G1K", "ok")
 sv, st_ms = run("safety.sh", " " * (N // 10) + "ls", "C")
 v, ms = run("safety.sh", " " * N + "ls", "C")
 print("E-CAP", "ok" if v == "toolarge" and ms <= max(floor, 12 * st_ms) else "bad:%s %.0f ms (small %.0f)" % (v, ms, st_ms))
+# G-PF: the three unanchored regexes in git-safety.sh (core.hooksPath, include.path, alias.) took ~9 s each on a 128k space run in
+# a glibc UTF-8 locale on AWS runners (27 s, past the 15 s timeout). A glob prefilter keeps them from evaluating when their literal is
+# absent. Platform-independent proof: the xtrace of the G435 payload must show no `=~` against any of the three patterns.
+import re
+_pf_cmd = "script -c " + " " * N + "\"" + GIT + "\" /dev/null"
+_pf_env = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4="+ ")
+_pf = subprocess.run([BASH, "-x", HOOKS.replace("\\", "/") + "/git-safety.sh"], input=json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": "e2epf", "tool_input": {"command": _pf_cmd}}).encode(), capture_output=True, timeout=120, env=_pf_env, cwd=proj)
+_pf_err = _pf.stderr.decode("utf-8", "replace")
+_pf_hits = [m for m in (".hookspath[=", "include(if", "?alias") if any("=~" in l and m in l for l in _pf_err.splitlines())]
+_pf_ok = ("deny" in _pf.stdout.decode("utf-8", "replace") or _pf.returncode == 2) and "== *hookspath*" in _pf_err
+print("G-PF", "ok" if not _pf_hits and _pf_ok else "bad:regex evaluated %s, verdict rc=%d" % (_pf_hits, _pf.returncode))
+# literal present, normal size: each guard still fires through the prefilter
+_lit = [("hooksPath", "git -c core.hooksPath=/x commit", "deny"), ("include.path", "git -c include.path=/x status", "ask"), ("alias", "git -c alias.x=!rm status", "ask")]
+_bad = [n_ for n_, c_, w_ in _lit if run("git-safety.sh", c_, UTF)[0] != w_]
+print("G-PF-LIT", "ok" if not _bad else "bad:" + ",".join(_bad))
 shutil.rmtree(root, ignore_errors=True)
 ' 2>&1)
 
@@ -144,6 +159,8 @@ _row G632 'git-safety (UTF-8): 128k pad + git push --force denies, under bound'
 _row GT 'git-safety (UTF-8): git -C<tab>/r + 39 x <tab>-C<tab>/r + push --force + quoted 128k pad denies, under bound'
 _row G2SP 'git-safety (UTF-8): nice + (-n 5) x 4500 with two-space gaps + git push --force denies within 1.5x the old-idiom walk'
 _row G1K 'git-safety (UTF-8): nice + (-n 5) x 150 with 1024-space gaps + git push --force denies within 1.5x the old-idiom walk'
+_row G-PF 'git-safety (UTF-8, xtrace): script -c + 128k pad evaluates none of the core.hooksPath / include.path / alias. regexes and still denies'
+_row G-PF-LIT 'git-safety: -c core.hooksPath denies, -c include.path asks, -c alias.x asks (literal present, normal size)'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report
