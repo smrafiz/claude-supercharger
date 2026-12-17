@@ -4,15 +4,20 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-15 (session `ddc8d265`, updated after the mkfifo round 3).*
-- master `eaf0d318` (#426, Windows CPU cap 4 -> 12 s for prompt-source-trim T5); last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414-#417, #419, #420, #422 (E3), #423 (provenance/truncator list-str), #426.
-- **IN FLIGHT:** local branch `fix/reverse-shell-mkfifo` (`2970f01c`, 3 commits over master, **unpushed, no PR**): mkfifo CRITICAL false-positive fix. T2 cap (3 rounds) REACHED with **1 MUST open** (Opus R3, reproduced by me): `_quoted_in_review` multi-line branch checks only first/last line and counts the verb inside the match, so a live `curl|sh` / `env|curl` / `base64 -d|sh` on a middle line split by CR or U+2028 is HIGH, master CRITICAL (probe `scratchpad/r3/probe_c.py`, V1-V4). R3 candidate fix: in `_quoted_in_review`, `if m.re.pattern != _REVERSE_SHELL: return False` before the multi-line logic, plus a V1 test row. SHOULD S1: a quoted `nc`...`mkfifo` match can consume the FIFO of a live payload (fix direction: overlapping re-search). **The user must decide**: waive one narrow round (recommended), re-plan, or accept in writing. Also undecided: restore pre-existing misses (gawk /inet/tcp, `sh -il`, `| sudo sh`, `| exec sh`, `"$SHELL" -i`, busybox sh, fish) that 54f760fa dropped.
-- Open PRs: #425 (this handoff; CI green on rerun), #418 (stale, close on the user's word). Remote `probe/trim-10`, `probe/diag-415` await the user's OK to delete; merged local branches uncleaned.
-- Known intermittent: ubuntu rows G435/G524 in `test-leading-trim-e2e` (39 s and 26 s, near-identical across 4 failures, passed on reruns); cause unproven, Opus investigation queued. Pre-existing: 1 MB single-line many-hit input exceeds the 15 s hook timeout on master (workflow-guard has no onFailure so it fails open).
-- Queued, unstarted: env-file-guard `.env`+trailing spaces; URL-credential placeholders (output scanner only); provenance follow-ups; PR-B masked-grep, `.pub`-run, R4 CONSIDER 1/2, Readback C8/C5.
-- Per-machine (this Mac): installed Supercharger is `f0fc4f6e` (update.sh --yes 2026-12-15); autopilot full until 16:44; load average spiked above 100 during parallel gates, which fails timing rows (rerun alone before believing).
+*Verified 2026-12-17 (session `ddc8d265`, after #426, #427 and #428 merged).*
+- master `1ae779f3`; last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414-#417, #419, #420, #422 (E3), #423 (provenance/truncator list/str), #426 (Windows CPU cap 4 -> 12 s, prompt-source-trim T5), #427 (reverse-shell: a lone `mkfifo` is no longer CRITICAL; needs a network/shell-pipe tool within 2000 chars; 7 master detections restored; Windows-only 15 s ReDoS bound), #428 (bash-output-compactor and trace-compactor return `updatedToolOutput` as the Bash object `{stdout,stderr,interrupted,isImage}`; a bare string was rejected by Claude Code so compaction never landed).
+- **No MUST open.** #427 went through Opus R1-R5 (R3 MUST fixed in R4; 7 dropped detections restored in R5, 0 MUST). #428 went through R1 (env-size MUST, fixed), R2, R3 (clean).
+- Open PRs: #425 (this handoff). #418 closed (stale). Remote `probe/trim-10`, `probe/diag-415` still exist (await the user's OK to delete); `probe/diag-trace-win` deleted. Merged local branches uncleaned.
+- Deferred, unbuilt (Opus R5 SHOULDs): reverse-shell `| sudo /bin/sh` and `| exec /bin/sh` (path after the launcher) and gawk `/inet4/` `/inet6/` (`/inet[46]?/`). CONSIDER gaps vs master: `${SHELL} -i`, `fish -i`, `sudo -E`/`-u`, `env -i`, doas/nohup/setsid, `from socket import *`. Open design item: P1/P2 quoting downgrades (a match ending in a quoted span hides a live tail; same-line greedy live middle).
+- Known intermittent: ubuntu rows G435/G524 in `test-leading-trim-e2e` (about 38-39 s and 26 s, near-identical across 6+ failures on the #425/#426/#427/#428 PR runs; each passed on rerun); cause unproven, Opus investigation queued. A cancelled macOS job with 0 steps run is the "runner not acquired" case: rerun it. Pre-existing: `scan_text` is quadratic on a 1 MB single line with many reverse-shell hits (312 s at 4.4 MB); workflow-guard fails open on it. Bash outputs of about 131k or more never compact on Linux (TC_OUTPUT is passed in an env var).
+- Queued, unstarted: dotenv-file guard with trailing spaces; output-scanner placeholders; provenance follow-ups; PR-B masked-grep, `.pub`-run, R4 CONSIDER 1/2, Readback C8/C5; replace wall-clock timing bounds with a scaling check (time at S vs 4S); PowerShell output shape for the two compactors (unchecked).
+- Per-machine (this Mac): installed Supercharger is `f0fc4f6e` (update.sh --yes 2026-12-15), so #427 and #428 are NOT live locally; autopilot full until 17:24 on 2026-12-17; load average above 30 during gates fails timing rows (rerun alone before believing).
 
 ### Log
+#### 2026-12-17 — ddc8d265 (continued)
+Merged #426 (T5 Windows cap), #427 (mkfifo reverse-shell, Opus R1-R5, 7 dropped detections restored after I measured master vs branch) and #428 (compactors emit the Bash output object; Opus R1 found an env-size MUST, R2 a timing-trap SHOULD). Windows dispatch caught two test-only issues, both fixed: T5 on a stale base, and a CRLF-inflated env-cap row (a diag probe branch showed the hook was fine). Closed stale #418; deleted `probe/diag-trace-win`.
+Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
+
 #### 2026-12-15 — ddc8d265 (deep)
 E3 (#422) and the Claude Docs provenance/truncator crash fix (#423) merged (Opus plan, Sonnet build, R1+R2 each); installed copy updated and replay-verified. Windows gate caught a CRLF byte-compare in the new test; ubuntu caught the 131072-byte env-string cap on a 128k pad. mkfifo rating fix built (`54f760fa`); Opus R1 found 2 MUST, fix round pending the user's window ruling. Memory pass: 7 entries updated, 1 created.
 Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
@@ -27,10 +32,6 @@ Detail: `.claude/handoff-9c8cc57a-8988-4a33-b53c-22623e83c57e.md`
 
 #### 2026-12-09 — 2a32f519 (deep)
 Continued #10: Opus probe plan, glob-only linear trim helper (probe runs proved it on ubuntu/macOS/Windows), merged #414 and #415 (Windows gate caught a test-only HOME spelling bug via a diag branch). Opus R1 on #415 found the leading trim and lib-deny line 83 still quadratic; Opus PR-E plan, E1 built and R1-reviewed (unpushed). R1 also found a decoy-symlink ask bypass in critical-infra and a probable `.env`+trailing-spaces bypass. Memory pass + engineering notes (KNOWN-ISSUES #10) done.
-Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
-
-#### 2026-12-08 — 2a32f519
-Opus plan for #10 found the doc's cause wrong (bash trim, not the regex) and 3 more reachable fail-opens; built PR #412 (R1-R3, no MUST); three bash-trim designs each failed a different platform (glibc quadratic; Windows multibyte tear twice), so #412 shipped the regex fixes only and was merged green 2026-12-09 (`5c88a639`). Replied to the Readback coexistence request (accepts + narrowed C6).
 Detail: `.claude/handoff-2a32f519-8f17-4e0d-b435-ca944dd7b825.md`
 
 ### Per-machine / per-account facts

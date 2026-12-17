@@ -1,5 +1,7 @@
 ## Handoff — claude-supercharger — 2026-12-15 (session ddc8d265, deep, final)
 
+> **Superseded 2026-12-17:** the "In Flight" section below is history. #426, #427 (mkfifo, no MUST open; 7 dropped detections restored in R5) and #428 (compactor Bash output object) merged; master is `1ae779f3`. The carry file `.claude/handoff.md` holds the verified current state, the deferred SHOULDs and the open items. Lessons from the tail of this session: a Windows dispatch run can fail on a test-harness artifact (CRLF from the python fallback inflated a 128k row past an emulated 131072-byte cap), so diagnose with a throwaway `probe/` branch before changing the hook; and a cancelled macOS job with 0 steps run is "runner not acquired", so rerun it.
+
 ### Done
 - **E3 #422** (`aaa5f3e9`): `prompt_is_harness` (hooks/lib-prompt-source.sh) uses `_sc_ps_ltrim_into`, a drift-tested copy of `_sc_ltrim_into` (cmd-normalize.sh). tests/test-prompt-source-trim.sh, 41 rows.
 - **Provenance #423** (`f0fc4f6e`): `mcp-provenance-detect.py` and `mcp-output-truncator.sh` accept list/str `tool_response`. tests/test-mcp-provenance-shapes.sh, 29 rows.
