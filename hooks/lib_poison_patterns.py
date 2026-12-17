@@ -185,6 +185,10 @@ def _quoted_in_review(text, m):
         # table row quoting sinks in code is a reference table (sc-security's sink table).
         # Both were our own commands, denied on the Skill tool.
         return text[ls:le].lstrip().startswith('|') or bool(_REVIEW_CTX.search(text[ls:s] + ' ' + text[e:le]))
+    # multi-line quoting checks only the first and last lines, so a live middle line would be
+    # downgraded; only the reverse-shell pattern needs it (greedy CRITICALs must stay CRITICAL)
+    if m.re.pattern != _REVERSE_SHELL:
+        return False
     ls2, le2 = _line_bounds(text, e)
     for a, b, p in ((ls, le, s), (ls2, le2, e)):
         if not (_in_span(text, p, a, b)

