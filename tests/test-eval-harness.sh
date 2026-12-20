@@ -216,4 +216,32 @@ N=$(grep -c -x -- '--print' "$LOG")
 if [ "$N" = "1" ]; then pass; else fail "expected 1 claude call with EVAL_ONLY=s2, got $N"; fi
 rm -rf "$SB"
 
+begin_test "eval: JSON envelope is parsed - PASS with cost and the model that ran"
+SB=$(sandbox); recording_stub "$SB"; one_scenario "$SB"
+printf -- '---\nname: X\ndescription: d\nmodel: sonnet\n---\n\nbody\n' > "$SB/configs/agents/debugger.md"
+LOG="$SB/log"; : > "$LOG"
+ENV_JSON='{"type":"result","subtype":"success","is_error":false,"result":"line one\nthe stub answer","total_cost_usd":0.1,"modelUsage":{"claude-sonnet-5-5":{}}}'
+OUT=$(STUB_LOG="$LOG" STUB_OUT="$ENV_JSON" PATH="$SB/bin:$PATH" bash "$SB/tests/eval-agents.sh" --agent debugger 2>&1); RC=$?
+if [ "$RC" = "0" ] && printf '%s' "$OUT" | grep -q 'PASS.*debugger/s1' \
+   && printf '%s' "$OUT" | grep -q 'cost .0\.1000' && printf '%s' "$OUT" | grep -q 'model claude-sonnet-5-5' \
+   && ! printf '%s' "$OUT" | grep -q 'WARN'; then
+  pass
+else
+  fail "expected rc=0, PASS, cost \$0.1000, model claude-sonnet-5-5, no WARN; got rc=$RC out=$OUT"
+fi
+rm -rf "$SB"
+
+begin_test "eval: WARN when the model that ran is not the agent's frontmatter model"
+SB=$(sandbox); recording_stub "$SB"; one_scenario "$SB"
+printf -- '---\nname: X\ndescription: d\nmodel: sonnet\n---\n\nbody\n' > "$SB/configs/agents/debugger.md"
+LOG="$SB/log"; : > "$LOG"
+ENV_JSON='{"type":"result","subtype":"success","is_error":false,"result":"line one\nthe stub answer","total_cost_usd":0.1,"modelUsage":{"claude-opus-5-1":{}}}'
+OUT=$(STUB_LOG="$LOG" STUB_OUT="$ENV_JSON" PATH="$SB/bin:$PATH" bash "$SB/tests/eval-agents.sh" --agent debugger 2>&1)
+if printf '%s' "$OUT" | grep -q 'WARN.*agent model sonnet, but ran claude-opus-5-1' && printf '%s' "$OUT" | grep -q 'model claude-opus-5-1'; then
+  pass
+else
+  fail "expected a WARN naming sonnet vs claude-opus-5-1; got out=$OUT"
+fi
+rm -rf "$SB"
+
 report

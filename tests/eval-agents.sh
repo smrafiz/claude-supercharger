@@ -339,7 +339,7 @@ run_scenario() {
   local agent_name="$1"
   local prompt="$2"
   local agents_json
-  RUN_TEXT=""; RUN_COST="?"; RUN_ERROR=""
+  RUN_TEXT=""; RUN_COST="?"; RUN_ERROR=""; RUN_MODEL="?"
   agents_json=$(build_agents_json "$agent_name") || { RUN_ERROR="no agent definition for $agent_name"; return; }
 
   local out_f="$EVAL_STATE/run.out" err_f="$EVAL_STATE/run.err" rc=0
@@ -360,11 +360,14 @@ import sys, json
 out = open(sys.argv[1], encoding='utf-8', errors='replace').read()
 err = open(sys.argv[2], encoding='utf-8', errors='replace').read()
 rc = int(sys.argv[3])
-text, cost, reason = out, '?', ''
+text, cost, reason, model = out, '?', '', '?'
 try:
     d = json.loads(out)
     if isinstance(d, dict):
         text = d.get('result') or ''
+        mu = d.get('modelUsage')
+        if isinstance(mu, dict) and mu:
+            model = ','.join(sorted(mu))
         if d.get('total_cost_usd') is not None:
             cost = '%.4f' % d['total_cost_usd']
         if d.get('is_error') or str(d.get('subtype', '')).startswith('error'):
@@ -380,12 +383,24 @@ elif not reason and rc != 0:
 open(sys.argv[4], 'w', encoding='utf-8').write(text)
 print(cost)
 print(reason.replace('\n', ' ')[:300])
+print(model)
 PYEOF
   )
   RUN_COST=$(printf '%s\n' "$parsed" | sed -n 1p)
   RUN_ERROR=$(printf '%s\n' "$parsed" | sed -n 2p)
+  RUN_MODEL=$(printf '%s\n' "$parsed" | sed -n 3p)
+  [[ -n "$RUN_MODEL" ]] || RUN_MODEL="?"
   RUN_TEXT=$(cat "$EVAL_STATE/run.text" 2>/dev/null || true)
   if [[ -z "$parsed" ]]; then RUN_ERROR="could not parse claude output"; RUN_COST="?"; fi
+}
+
+# WARN when the model that ran does not contain the agent's frontmatter model.
+# Skipped when either is unknown ("?" = the envelope had no modelUsage).
+warn_model_mismatch() {
+  local label="$1" want="$2"
+  [[ -z "$want" || "$RUN_MODEL" == "?" ]] && return 0
+  [[ "$RUN_MODEL" == *"$want"* ]] && return 0
+  DETAIL_LINES+=("    ${YELLOW}WARN${NC}   $label  [agent model $want, but ran $RUN_MODEL]")
 }
 
 # ---------------------------------------------------------------------------
@@ -417,6 +432,10 @@ eval_agent() {
     return
   fi
 
+  # Frontmatter model (opus/sonnet/haiku), to compare with the model that ran.
+  local want_model
+  want_model=$(sed -n 's/^model:[[:space:]]*//p' "$AGENTS_DIR/$agent_name.md" 2>/dev/null | head -1 | tr -d '[:space:]\r')
+
   local agent_pass=0
   local agent_total=0
   local agent_err=0
@@ -435,7 +454,8 @@ eval_agent() {
     if [[ -n "$RUN_ERROR" ]]; then
       agent_err=$((agent_err + 1))
       SCENARIOS_ERRORED=$((SCENARIOS_ERRORED + 1))
-      DETAIL_LINES+=("    ${RED}ERROR${NC}  $agent_name/$scenario_name  [$RUN_ERROR]")
+      DETAIL_LINES+=("    ${RED}ERROR${NC}  $agent_name/$scenario_name  [$RUN_ERROR, model $RUN_MODEL]")
+      warn_model_mismatch "$agent_name/$scenario_name" "$want_model"
       continue
     fi
 
@@ -448,15 +468,18 @@ eval_agent() {
       PASS)
         agent_pass=$((agent_pass + 1))
         SCENARIOS_PASSED=$((SCENARIOS_PASSED + 1))
-        DETAIL_LINES+=("    ${GREEN}PASS${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST]")
+        DETAIL_LINES+=("    ${GREEN}PASS${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST, model $RUN_MODEL]")
+        warn_model_mismatch "$agent_name/$scenario_name" "$want_model"
         ;;
       PARTIAL)
         SCENARIOS_PARTIAL=$((SCENARIOS_PARTIAL + 1))
-        DETAIL_LINES+=("    ${YELLOW}PART${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST]")
+        DETAIL_LINES+=("    ${YELLOW}PART${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST, model $RUN_MODEL]")
+        warn_model_mismatch "$agent_name/$scenario_name" "$want_model"
         ;;
       FAIL)
         SCENARIOS_FAILED=$((SCENARIOS_FAILED + 1))
-        DETAIL_LINES+=("    ${RED}FAIL${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST]")
+        DETAIL_LINES+=("    ${RED}FAIL${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST, model $RUN_MODEL]")
+        warn_model_mismatch "$agent_name/$scenario_name" "$want_model"
         ;;
     esac
   done
