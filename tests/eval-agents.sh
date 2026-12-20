@@ -2,6 +2,8 @@
 # Claude Supercharger — Agent Eval
 # Usage: bash tests/eval-agents.sh [--agent <name>] [--parallel]
 # Runs 2 scenarios per agent via claude CLI, scores responses, prints report.
+# Env knobs: EVAL_BUDGET_USD (per-scenario cap, default 1.00)
+#            EVAL_ONLY=<scenario name> (run just that scenario)
 
 set -uo pipefail
 
@@ -13,7 +15,10 @@ CYAN='\033[36m'; GREEN='\033[32m'; YELLOW='\033[33m'; RED='\033[31m'
 BOLD='\033[1m'; DIM='\033[2m'; NC='\033[0m'
 
 AGENTS_PASSED=0; AGENTS_PARTIAL=0; AGENTS_FAILED=0; AGENTS_SKIPPED=0
-SCENARIOS_PASSED=0; SCENARIOS_PARTIAL=0; SCENARIOS_FAILED=0
+SCENARIOS_PASSED=0; SCENARIOS_PARTIAL=0; SCENARIOS_FAILED=0; SCENARIOS_ERRORED=0
+AGENTS_ERRORED=0
+EVAL_BUDGET="${EVAL_BUDGET_USD:-1.00}"
+EVAL_ONLY="${EVAL_ONLY:-}"
 DETAIL_LINES=()
 START_TIME=$(date +%s)
 
@@ -252,11 +257,37 @@ parts = content.split('---\n', 2)
 frontmatter = parts[1] if len(parts) >= 3 else ''
 body = parts[2].strip() if len(parts) >= 3 else content.strip()
 
-desc_match = re.search(r'^description:\s*(.+)', frontmatter, re.MULTILINE)
-description = desc_match.group(1).strip() if desc_match else 'Agent'
+lines = frontmatter.split('\n')
 
-agents = {sys.argv[2]: {'description': description, 'prompt': body}}
-sys.stdout.write(json.dumps(agents))
+def field(key):
+    """Scalar frontmatter value; folded (>) and literal (|) blocks are joined."""
+    for i, line in enumerate(lines):
+        m = re.match(r'^' + key + r':\s*(.*)$', line)
+        if not m:
+            continue
+        val = m.group(1).strip()
+        if re.match(r'^[>|][+-]?$', val):
+            block = []
+            for nxt in lines[i + 1:]:
+                if nxt.strip() == '' or nxt[:1] in (' ', '\t'):
+                    block.append(nxt.strip())
+                else:
+                    break
+            sep = ' ' if val[0] == '>' else '\n'
+            return sep.join(x for x in block if x).strip()
+        return val
+    return ''
+
+agent = {'description': field('description') or 'Agent', 'prompt': body}
+# Without its own model the agent runs on the session default (Opus).
+model = field('model')
+if model:
+    agent['model'] = model
+tools = [t.strip() for t in field('tools').split(',') if t.strip()]
+if tools:
+    agent['tools'] = tools
+
+sys.stdout.write(json.dumps({sys.argv[2]: agent}))
 PYEOF
 }
 
@@ -299,23 +330,62 @@ PYEOF
 }
 
 # ---------------------------------------------------------------------------
-# Run one scenario: invoke claude, return captured response
+# Run one scenario: invoke claude. Sets (no subshell, so callers see them):
+#   RUN_TEXT   response text      RUN_COST  total_cost_usd or "?"
+#   RUN_ERROR  non-empty = the call produced no scoreable response (the reason)
+# stderr is kept: discarding it hid "Exceeded USD budget" behind 18 scores of 0.
 # ---------------------------------------------------------------------------
 run_scenario() {
   local agent_name="$1"
   local prompt="$2"
   local agents_json
-  agents_json=$(build_agents_json "$agent_name") || { echo ""; return; }
+  RUN_TEXT=""; RUN_COST="?"; RUN_ERROR=""
+  agents_json=$(build_agents_json "$agent_name") || { RUN_ERROR="no agent definition for $agent_name"; return; }
 
+  local out_f="$EVAL_STATE/run.out" err_f="$EVAL_STATE/run.err" rc=0
   # perl -e "alarm(N)" provides a portable timeout on macOS + Linux
   (cd "$TEMP_PROJECT" && perl -e 'alarm(300); exec @ARGV' -- claude \
     --print \
+    --output-format json \
     --agents "$agents_json" \
     --agent "$agent_name" \
     --dangerously-skip-permissions \
-    --max-budget-usd 0.20 \
+    --max-budget-usd "$EVAL_BUDGET" \
     --no-session-persistence \
-    "$prompt" 2>/dev/null) || echo ""
+    "$prompt" >"$out_f" 2>"$err_f") || rc=$?
+
+  local parsed
+  parsed=$(PYTHONUTF8=1 python3 - "$out_f" "$err_f" "$rc" "$EVAL_STATE/run.text" << 'PYEOF'
+import sys, json
+out = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+err = open(sys.argv[2], encoding='utf-8', errors='replace').read()
+rc = int(sys.argv[3])
+text, cost, reason = out, '?', ''
+try:
+    d = json.loads(out)
+    if isinstance(d, dict):
+        text = d.get('result') or ''
+        if d.get('total_cost_usd') is not None:
+            cost = '%.4f' % d['total_cost_usd']
+        if d.get('is_error') or str(d.get('subtype', '')).startswith('error'):
+            reason = str(d.get('result') or d.get('subtype') or 'error')
+except ValueError:
+    pass
+blob = out + '\n' + err
+if 'Exceeded USD budget' in blob or 'error_max_budget' in blob:
+    reason = 'Exceeded USD budget (raise EVAL_BUDGET_USD)'
+elif not reason and rc != 0:
+    first = (err.strip() or out.strip() or 'no output').splitlines()[0][:200]
+    reason = 'claude exited %d: %s' % (rc, first)
+open(sys.argv[4], 'w', encoding='utf-8').write(text)
+print(cost)
+print(reason.replace('\n', ' ')[:300])
+PYEOF
+  )
+  RUN_COST=$(printf '%s\n' "$parsed" | sed -n 1p)
+  RUN_ERROR=$(printf '%s\n' "$parsed" | sed -n 2p)
+  RUN_TEXT=$(cat "$EVAL_STATE/run.text" 2>/dev/null || true)
+  if [[ -z "$parsed" ]]; then RUN_ERROR="could not parse claude output"; RUN_COST="?"; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -349,44 +419,57 @@ eval_agent() {
 
   local agent_pass=0
   local agent_total=0
+  local agent_err=0
 
   for i in $(seq 0 $((scenarios_count - 1))); do
     local scenario_name prompt must_contain must_not_contain
     scenario_name=$(PYTHONUTF8=1 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['scenarios'][int(sys.argv[2])]['name'])" "$prompts_file" "$i")
+    [[ -n "$EVAL_ONLY" && "$scenario_name" != "$EVAL_ONLY" ]] && continue
     prompt=$(PYTHONUTF8=1 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['scenarios'][int(sys.argv[2])]['prompt'])" "$prompts_file" "$i")
     must_contain=$(PYTHONUTF8=1 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d['scenarios'][int(sys.argv[2])]['must_contain']))" "$prompts_file" "$i")
     must_not_contain=$(PYTHONUTF8=1 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d['scenarios'][int(sys.argv[2])]['must_not_contain']))" "$prompts_file" "$i")
 
-    local response
-    response=$(run_scenario "$agent_name" "$prompt")
-
-    local score_lines verdict detail_count
-    score_lines=$(score_response "$response" "$must_contain" "$must_not_contain")
-    verdict=$(echo "$score_lines" | head -1)
-    detail_count=$(echo "$score_lines" | tail -1)
+    run_scenario "$agent_name" "$prompt"
 
     agent_total=$((agent_total + 1))
+    if [[ -n "$RUN_ERROR" ]]; then
+      agent_err=$((agent_err + 1))
+      SCENARIOS_ERRORED=$((SCENARIOS_ERRORED + 1))
+      DETAIL_LINES+=("    ${RED}ERROR${NC}  $agent_name/$scenario_name  [$RUN_ERROR]")
+      continue
+    fi
+
+    local score_lines verdict detail_count
+    score_lines=$(score_response "$RUN_TEXT" "$must_contain" "$must_not_contain")
+    verdict=$(echo "$score_lines" | head -1)
+    detail_count=$(echo "$score_lines" | tail -1)
 
     case "$verdict" in
       PASS)
         agent_pass=$((agent_pass + 1))
         SCENARIOS_PASSED=$((SCENARIOS_PASSED + 1))
-        DETAIL_LINES+=("    ${GREEN}PASS${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched]")
+        DETAIL_LINES+=("    ${GREEN}PASS${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST]")
         ;;
       PARTIAL)
         SCENARIOS_PARTIAL=$((SCENARIOS_PARTIAL + 1))
-        DETAIL_LINES+=("    ${YELLOW}PART${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched]")
+        DETAIL_LINES+=("    ${YELLOW}PART${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST]")
         ;;
       FAIL)
         SCENARIOS_FAILED=$((SCENARIOS_FAILED + 1))
-        DETAIL_LINES+=("    ${RED}FAIL${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched]")
+        DETAIL_LINES+=("    ${RED}FAIL${NC}   $agent_name/$scenario_name  [${detail_count} patterns matched, cost \$$RUN_COST]")
         ;;
     esac
   done
 
   # v2.26.11: guard the 0/0 case explicitly as well as at the parse above — the
   # scenario loop can still end with nothing scored, and `0 -eq 0` is true.
-  if [[ $agent_total -eq 0 ]]; then
+  if [[ $agent_total -eq 0 && -n "$EVAL_ONLY" ]]; then
+    AGENTS_SKIPPED=$((AGENTS_SKIPPED + 1))
+    echo -e "  ${YELLOW}SKIP${NC}  $agent_name — no scenario named $EVAL_ONLY"
+  elif [[ $agent_err -gt 0 ]]; then
+    AGENTS_ERRORED=$((AGENTS_ERRORED + 1))
+    printf "  ${RED}ERR${NC}   %-16s (%d/%d scenarios errored, not scored)\n" "$agent_name" "$agent_err" "$agent_total"
+  elif [[ $agent_total -eq 0 ]]; then
     AGENTS_FAILED=$((AGENTS_FAILED + 1))
     printf "  ${RED}FAIL${NC}  %-16s (no scenarios scored)\n" "$agent_name"
   elif [[ $agent_pass -eq $agent_total ]]; then
@@ -438,13 +521,13 @@ END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 ELAPSED_FMT=$(printf "%dm %ds" $((ELAPSED / 60)) $((ELAPSED % 60)))
 
-TOTAL_AGENTS=$((AGENTS_PASSED + AGENTS_PARTIAL + AGENTS_FAILED + AGENTS_SKIPPED))
+TOTAL_AGENTS=$((AGENTS_PASSED + AGENTS_PARTIAL + AGENTS_FAILED + AGENTS_SKIPPED + AGENTS_ERRORED))
 TOTAL_SCENARIOS=$((SCENARIOS_PASSED + SCENARIOS_PARTIAL + SCENARIOS_FAILED))
 
 echo ""
 echo -e "${CYAN}────────────────────────────────────────────────${NC}"
 echo -e "  Agents:    ${GREEN}$AGENTS_PASSED passed${NC}, ${YELLOW}$AGENTS_PARTIAL partial${NC}, ${RED}$AGENTS_FAILED failed${NC}, ${YELLOW}$AGENTS_SKIPPED skipped${NC} ($TOTAL_AGENTS total)"
-echo -e "  Scenarios: ${GREEN}$SCENARIOS_PASSED passed${NC}, ${YELLOW}$SCENARIOS_PARTIAL partial${NC}, ${RED}$SCENARIOS_FAILED failed${NC} ($TOTAL_SCENARIOS total)"
+echo -e "  Scenarios: ${GREEN}$SCENARIOS_PASSED passed${NC}, ${YELLOW}$SCENARIOS_PARTIAL partial${NC}, ${RED}$SCENARIOS_FAILED failed${NC} ($TOTAL_SCENARIOS total), ${RED}$SCENARIOS_ERRORED errored${NC} (budget $EVAL_BUDGET USD each)"
 echo -e "  Time: $ELAPSED_FMT"
 echo ""
 
@@ -452,8 +535,13 @@ echo ""
 # gated the exit code, so zero agents evaluated exited 0 — the green-run-that-tested
 # nothing this file's preflight now aborts on, guarded again at the end in case the
 # scenarios all vanished after the preflight passed.
+# ERROR = the call itself failed (budget, auth, timeout); nothing was measured.
+if [[ $TOTAL_SCENARIOS -eq 0 && $SCENARIOS_ERRORED -gt 0 ]]; then
+  echo -e "  ${RED}Every scenario ERRORED — nothing was measured (see ERROR lines above).${NC}" >&2
+  exit 4
+fi
 if [[ $TOTAL_SCENARIOS -eq 0 ]]; then
   echo -e "  ${RED}No scenarios were scored — refusing to report this as a pass.${NC}" >&2
   exit 3
 fi
-[[ $AGENTS_FAILED -gt 0 ]] && exit 1 || exit 0
+[[ $AGENTS_FAILED -gt 0 || $SCENARIOS_ERRORED -gt 0 ]] && exit 1 || exit 0
