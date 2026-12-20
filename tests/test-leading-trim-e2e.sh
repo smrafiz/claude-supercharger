@@ -137,12 +137,12 @@ def _xt(cmd, sid):
     return r_, r_.stderr.decode("utf-8", "replace").splitlines()
 def _main_rx(lines):
     return [l for l in lines if re.match(r"^\++\d+:main: ", l) and " =~ " in l]
-def _rxlen(name, cmd):
+def _rxlen(name, cmd, need=(".hookspath[=", "include(if", "?alias")):
     r_, ls_ = _xt(cmd, "e2e" + name)
     mr = _main_rx(ls_)
     denied = r_.returncode == 2 or "deny" in r_.stdout.decode("utf-8", "replace")
     longest = max([len(l) for l in mr] or [0])
-    miss = [m for m in (".hookspath[=", "include(if", "?alias") if not any(m in l for l in mr)]
+    miss = [m for m in need if not any(m in l for l in mr)]
     if not denied: print(name, "bad:not denied rc=%d" % r_.returncode)
     elif longest > 4096: print(name, "bad:main =~ line of %d chars" % longest)
     elif miss: print(name, "bad:regex never ran on the short copy: %s" % miss)
@@ -151,6 +151,9 @@ _LIT = " hookspath .path= alias."
 _rxlen("G-RXLEN", "script -c " + " " * N + "\"" + GIT + "\" /dev/null" + _LIT)
 _rxlen("G-RXLEN-C", "git -C " + " " * N + "/r push --force origin main" + _LIT)
 _rxlen("G-RXLEN-T", "git -C" + "\t" * N + "/r push --force origin main" + _LIT)
+# each collapse-gate literal alone: deleting either half of the `*hookspath* || *.path=*` gate must fail one of these
+_rxlen("G-RXLEN-IP", "git -C " + " " * N + "/r push --force origin main" + " .path=", ("include(if",))
+_rxlen("G-RXLEN-HP", "git -C " + " " * N + "/r push --force origin main" + " hookspath", (".hookspath[=",))
 # G-NOFORK: a long git segment with none of the literals the regexes need must not fork the collapse (tr -s), and still passes.
 _nf_r, _nf = _xt("git commit -m " + "ab " * 1700, "e2enofork")
 _nf_tr = [l for l in _nf if "tr -s" in l]
@@ -207,6 +210,8 @@ _row G-PF-LIT 'git-safety: -c core.hooksPath denies, -c include.path asks, -c al
 _row G-RXLEN 'git-safety (UTF-8, xtrace): script -c + 128k pad + literals: every top-level =~ line <= 4096 chars, the three regexes ran, denies'
 _row G-RXLEN-C 'git-safety (UTF-8, xtrace): git -C + 128k pad + literals: every top-level =~ line <= 4096 chars, denies'
 _row G-RXLEN-T 'git-safety (UTF-8, xtrace): git -C + 128k tabs + literals: every top-level =~ line <= 4096 chars, denies'
+_row G-RXLEN-IP 'git-safety (UTF-8, xtrace): git -C + 128k pad + only .path=: every top-level =~ line <= 4096 chars, include.path regex ran, denies'
+_row G-RXLEN-HP 'git-safety (UTF-8, xtrace): git -C + 128k pad + only hookspath: every top-level =~ line <= 4096 chars, hooksPath regex ran, denies'
 _row G-NOFORK 'git-safety (UTF-8, xtrace): git commit -m + 5000 unquoted chars, no hookspath/.path= literal: no tr -s collapse fork, passes'
 _row G-HP 'git-safety (UTF-8): git -c + 128k pad + core.hooksPath denies like the bare form'
 _row G-HP2 'git-safety (UTF-8): git + 128k pad + -c core.hooksPath denies'
