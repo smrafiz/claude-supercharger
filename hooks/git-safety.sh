@@ -138,6 +138,12 @@ case "$CMD" in
     ;;
 esac
 
+# COMMAND does not change between segments: collapse it once for the alias regex (see _gs_lc_rx below).
+_gs_cmd_rx=$COMMAND
+if [ "${#COMMAND}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ]; then
+  case "$COMMAND" in *alias.*) _gs_cmd_rx=$(printf '%s' "$COMMAND" | tr -s ' \t\n\r\v\f' ' ') ;; esac
+fi
+
 while IFS= read -r seg; do
   [ -z "$seg" ] && continue
   # 2026-10-28: send-pack is push's plumbing, with the same --force and +refspec;
@@ -173,19 +179,26 @@ while IFS= read -r seg; do
         # silent deny of any push command holding a counter loop.
         seg_lc="$seg_lc ; $(printf '%s' "$COMMAND" | { grep -oE '\$\([^()]*\)|`[^`]*`' || true; } | tr '\n' ' ' | tr '[:upper:]' '[:lower:]')" ;;
     esac
+    # A padded literal still re-arms the regexes below (they run once the glob matches), so a large operand is collapsed first:
+    # the patterns use whitespace only as [[:space:]], so one space per ASCII run (tr, never ${v//}: quadratic) judges the same.
+    _gs_lc_rx=$seg_lc
+    # Only when a literal the regexes need is present (a long commit message with none of them skips the fork).
+    if [ "${#seg_lc}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ] && [[ "$seg_lc" == *hookspath* || "$seg_lc" == *.path=* ]]; then
+      _gs_lc_rx=$(printf '%s' "$seg_lc" | tr -s ' \t\n\r\v\f' ' ')
+    fi
     # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
-    if [[ "$seg_lc" == *hookspath* ]] && [[ "$seg_lc" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?core\.hookspath[=[:space:]] ]]; then
+    if [[ "$seg_lc" == *hookspath* ]] && [[ "$_gs_lc_rx" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?core\.hookspath[=[:space:]] ]]; then
       block "git -c core.hooksPath= disables git hooks — verification bypass"
     fi
     # An included config file can set core.hooksPath where no rule reads it.
     # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
-    if [[ "$seg_lc" == *.path=* ]] && [[ "$seg_lc" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?include(if\.[^=[:space:]]*)?\.path= ]]; then
+    if [[ "$seg_lc" == *.path=* ]] && [[ "$_gs_lc_rx" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?include(if\.[^=[:space:]]*)?\.path= ]]; then
       ask "git -c include.path / includeIf.*.path loads a config file inline, which can turn off git hooks. Confirm what that file sets."
     fi
     # `git config core.hooksPath <dir>` re-points hooks for every later command;
     # reading it (--get, get) or unsetting it stays allowed.
-    if [[ "$seg" =~ ^git[[:space:]]+config[[:space:]] ]] && [[ "$seg_lc" =~ (^|[[:space:]])core\.hookspath[[:space:]]+[^[:space:]] ]] && \
-       ! [[ "$seg_lc" =~ (^|[[:space:]])(--get|--get-all|--get-regexp|get|--unset|--unset-all|unset|-l|--list|list)([[:space:]]|$) ]]; then
+    if [[ "$seg" =~ ^git[[:space:]]+config[[:space:]] ]] && [[ "$seg_lc" == *hookspath* ]] && [[ "$_gs_lc_rx" =~ (^|[[:space:]])core\.hookspath[[:space:]]+[^[:space:]] ]] && \
+       ! [[ "$_gs_lc_rx" =~ (^|[[:space:]])(--get|--get-all|--get-regexp|get|--unset|--unset-all|unset|-l|--list|list)([[:space:]]|$) ]]; then
       block "git config core.hooksPath <dir> re-points git hooks away from the repo's own — verification bypass"
     fi
   fi
@@ -207,7 +220,7 @@ while IFS= read -r seg; do
     # 2026-10-27: `-calias.x=...` glued is the same option (cc-safety-net corpus).
     # 2026-11-15: `--config-env alias.<name>=VAR` takes the body from $VAR, same ask.
     # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
-    if [[ "$COMMAND" == *alias.* ]] && [[ "$COMMAND" =~ (^|[[:space:]])(-c[[:space:]]*|--config-env[[:space:]=]+)[\"\']?alias\. ]]; then
+    if [[ "$COMMAND" == *alias.* ]] && [[ "$_gs_cmd_rx" =~ (^|[[:space:]])(-c[[:space:]]*|--config-env[[:space:]=]+)[\"\']?alias\. ]]; then
       ask "git -c alias.<name>=... defines a command inline; its body is not checked by the git rules. Confirm what it runs."
     fi
     # 2026-10-28: a SAVED alias whose body pushes, resets, cleans, checks out or runs

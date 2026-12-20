@@ -149,7 +149,8 @@ unset TEST_SHARD
 _HEAVY="test-command-prelude-matrix test-hooks test-perf-chain test-credential-access-matrix \
 test-safety-bash-evasions test-list-hooks test-safety-fp test-download-execute-matrix \
 test-claude-md-marker test-claim-evidence-gate test-cloud-cli-destructive-guard \
-test-hook-contracts test-install test-bash-injection-scanner test-deny-rule-fp test-sweep5"
+test-hook-contracts test-install test-bash-injection-scanner test-deny-rule-fp test-sweep5 \
+test-git-safety-collapse-fuzz"
 _is_heavy() { case " $_HEAVY " in *" $1 "*) return 0 ;; esac; return 1; }
 # _pick <name>: is this file in our shard? Advances _n for non-heavy files.
 _pick() {

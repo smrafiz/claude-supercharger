@@ -624,7 +624,7 @@ normalize_cmd() {
   # shell: replaying real commands showed 3 python heredocs newly denied when it
   # was scanned. Keep only the text before the first heredoc body.
   local _sb_src="$cmd" _sb_h
-  if [[ "$_sb_src" =~ (^|[^<])\<\<-?[[:space:]]*[\'\"]?[A-Za-z_] ]] && [[ "$_sb_src" == *$'\n'* ]]; then
+  if [[ "$_sb_src" == *'<<'* ]] && [[ "$_sb_src" == *$'\n'* ]] && [[ "$_sb_src" =~ (^|[^<])\<\<-?[[:space:]]*[\'\"]?[A-Za-z_] ]]; then
     local _sb_head="${_sb_src%%"${BASH_REMATCH[0]}"*}"
     local _sb_rest="${_sb_src#"$_sb_head"}"
     _sb_src="$_sb_head${_sb_rest%%$'\n'*}"
