@@ -535,3 +535,20 @@ which whitespace does it trim (JS `trim` strips U+FEFF and NBSP; the bash glob d
 **Reproduce.** Build the command in python, never the shell, e.g.
 `{"tool_name":"Bash","tool_input":{"command":"grep " + " "*24000}}`, run it through
 `bash hooks/safety.sh`, and time it; halve and double the size to read the ratio.
+
+**AWS finding, FIXED in #429 (2026-12-17).** The ubuntu rows G435/G524 of `tests/test-leading-trim-e2e.sh`
+(38-40 s and 26-27 s against 4-6 s limits) failed only on AWS-hosted runners (5 of 5 AWS jobs, 0 of 33
+Azure jobs among 38 CI jobs). A 20-job probe reproduced it on every AWS job (Intel Xeon 6975P-C, bash 5.3.9,
+glibc, `C.utf8`: G435 27.2 s, G524 18.2 s; the `C` locale 0.26 s; Azure 1.3-1.7 s). A timestamped `bash -x`
+trace put about 9 s on each of three unanchored regexes in `hooks/git-safety.sh`: `-c core.hookspath` (:176),
+`-c include.path=` (:180) and `-c|--config-env alias.` (:207), each run on the 131072-space padded string.
+27 s is past the 15 s hook timeout, so a padded `script -c ...` or `git -C ...` command went unchecked
+(fail-open). Fix: a glob prefilter on each regex's required literal (`*hookspath*`, `*.path=*`, `*alias.*`);
+re-probe 0.26 s on AWS. Opus R1: no MUST; superset fuzz of 20000 strings, 0 mismatches. The mechanism inside
+glibc is not identified. The local macOS run (bash 3.2) does not reproduce it.
+
+**OPEN after #429 (Opus R1):** (a) SHOULD: adding the literal words `hookspath`, `.path=`, `alias.` to a padded
+command puts all three regexes back on the padded string (same on master; 9.3, 7.1 and 4.3 ms per regex on
+a Mac). Real fix: collapse whitespace runs before these regexes. (b) CONSIDER: `cmd-normalize.sh:627`
+`(^|[^<])\<\<-?` has the same unanchored shape on the padded raw command. (c) CONSIDER: G-PF positively
+asserts only the `*hookspath*` prefilter; a regex rewrite could make its needles pass vacuously.

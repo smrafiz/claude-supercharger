@@ -1,4 +1,79 @@
-## Handoff — claude-supercharger — 2026-12-15 (session ddc8d265, deep, final)
+## Handoff — claude-supercharger — 2026-12-17 (session ddc8d265, deep, final)
+
+### Done
+- **#425** handoff, **#426** Windows CPU cap 4 -> 12 s (`tests/test-prompt-source-trim.sh:18`), **#427** reverse-shell mkfifo (Opus R1-R5, 0 MUST; 7 dropped detections restored; Windows-only 15 s ReDoS bound), **#428** compactors emit the Bash output object (`hooks/bash-output-compactor.sh`, `hooks/trace-compactor.sh`), **#429** git-safety glob prefilters (`hooks/git-safety.sh`, `tests/test-leading-trim-e2e.sh` rows G-PF, G-PF-LIT), **#430** carry file. All squash-merged on a green tested sha with `--match-head-commit`.
+- Root cause of the ubuntu G435/G524 flake found and fixed (see Measurements). Installed on this Mac: `tools/update.sh --yes` rc 0, commit `1b52e5d4`, claude-check hooks 184/184, installed hooks contain the prefilter, `_TC_SUM` and the object shape (only the shebang differs, installer rewrite).
+- Cleanup: remote `probe/g435-aws`, `probe/trim-10`, `probe/diag-415` deleted; 33 merged local branches deleted (each verified: PR merged with the same tip, or ancestor of master).
+
+### In Flight
+- none merged-pending. Open PRs: none (the docs PR for this brief is the only thing in progress, see Files Touched).
+- Kept local, unmerged: `docs/handoff-2026-12-10` (1 ahead), `fix/guard-work-cap` (4 ahead). Their remote branches and about 30 remote branches of merged PRs still exist (the user authorized only the 3 probes).
+
+### Decisions Made
+- Do not loosen G435/G524 bounds: the rows catch a real fail-open (Opus advice, confirmed by the AWS probe).
+- Ship the prefilter fix alone; hold R1's SHOULD (crafted-literal variant) and CONSIDERs for a separate T2 PR: each extra round on a guard has surfaced a new defect.
+- Probe via a push-triggered throwaway workflow on a branch that is never merged and is deleted after.
+- Merge #429 only after 3 green runs on the same sha (PR runs, Windows dispatch); macOS "cancelled with 0 steps" is rerun, not diagnosed.
+
+### What Failed
+- `probe` named commit message: a hook blocked a conventional-commit `probe:` prefix; reworded to `test: probe ...`.
+- A carry-file rewrite tripped Supercharger's credential-read guard on wording; the user approved a retry with reworded text.
+- I told the user I would push #428 "unless you say hold": violates "push only on my word". Corrected; now I always wait for the explicit word.
+- Windows dispatch red on #428 was a test-harness artifact (CRLF inflated 127971 -> 132384 bytes past an emulated 131072 cap), not a hook bug.
+
+### Blockers
+- none.
+
+### Worktrees
+- none (main checkout only; `git worktree list` shows one entry).
+
+### Files Touched
+- `hooks/git-safety.sh` (+6/-3, #429), `tests/test-leading-trim-e2e.sh` (+17, #429).
+- `.claude/handoff.md`, this file: carry file and brief. `docs/KNOWN-ISSUES.md` #10: AWS finding (docs PR in progress).
+- Memory (outside repo): `aws-runner-slow-regex-utf8.md` and `bash-updatedtooloutput-object-shape.md` created; `project-state-2026-12-07.md`, `macos-runner-not-acquired.md`, `padded-path-guard-hang-facts.md`, `MEMORY.md` updated.
+
+### Resume With
+Read `.claude/handoff.md`. Standing rules: Opus plans and reviews T2, Sonnet builds, never Fable, no worktrees, push and merge only on my word, merge only on green with tested sha == PR head, Windows proof via `gh workflow run ci.yml --ref <branch>`, 4.5.3 HELD, one step at a time. Next: Opus T2 plan for whitespace-collapse hardening of git-safety and `cmd-normalize.sh:627`.
+
+### Start With
+- `/sc-health` first: confirms the freshly installed hooks load in the new session. Then watch for the error "does not match Bash's output shape" on a large Bash output (live acceptance of #428 is unconfirmed).
+
+### Measurements
+- G435 (`script -c` + 131072 spaces + quoted `git push --force`), C.utf8, AWS-hosted ubuntu (Intel Xeon 6975P-C, kernel 7.0.0-1018-aws, bash 5.3.9): 27194 ms before the fix; G524 18188 ms. Same payload in `C`: 261 ms. Azure (AMD EPYC 9V74): 1702 ms and 1312 ms. After #429 (run 50026529834, 20 jobs: 5 AWS, 15 Azure): AWS 260-264 ms and 255-260 ms; Azure 246-548 ms and 243-533 ms. Probe script `probe/g435.py` lived only on the deleted branch; trace showed 8.954 s, 8.959 s, 8.966 s after git-safety.sh lines 176, 180, 207 (pre-fix numbering).
+- Before the fix, across 38 ubuntu "Test suite" jobs over 34 CI runs since 2026-12-10: 5 of 5 AWS jobs slow, 0 of 33 Azure (about 1 in 500k by chance). Failing job ids 49461414926, 49500272463, 49505430596, 49977158875, 49990868962.
+- Mac bash 3.2, UTF-8: G435 2.18 s before, 0.33 s after (load 35-50, indicative). Linear: 0.53 s at 131k, 1.02 s at 262k, 1.93 s at 524k.
+- R1 fuzz: 20000 strings, original vs prefilter, 0 mismatches in en_US.UTF-8 and C; 32 commands, 0 verdict diffs master vs branch.
+- #428: Linux execve fails rc 126 for any single env/argv string over 131072 bytes (old `TC_INPUT`). Windows: python `print` writes CRLF.
+- mkfifo #427 ReDoS: 4.4 MB about 4x the 1.1 MB time (linear); `scan_text` single-line many-hit still quadratic, 312 s at 4.4 MB.
+
+### Rejected — do not rebuild
+- Loosening or raising the G435/G524 timing bounds: would hide a real fail-open (the hook takes 27 s on AWS, past the 15 s hook timeout).
+- Passing the compactor payload in an env var (`TC_INPUT`): rc 126 on Linux at 96k-131k outputs. Use a `mktemp` file plus jq on stdin.
+- Bare-string `updatedToolOutput` for Bash: rejected by Claude Code, compaction never landed.
+- Prefilter-only as the final answer: R1 shows three added literal words restore the slow path (SHOULD, pre-existing).
+
+### Dead ends
+- Runner image (same ubuntu-26.04 image 20261129.15 on AWS and Azure), slower machine (AWS finished the suite in 352-357 s vs Azure 346-586 s), load, cold first call, bound tightness: none explained it.
+- Local reproduction on macOS bash 3.2: linear, cannot reproduce; only an AWS-class runner does.
+- glibc mechanism (alignment-dependent memcpy vs regex engine n^2) is unproven; the fix does not depend on it.
+
+### Open questions
+- UNVERIFIED: does Claude Code accept the compactor Bash object live? Evidence: a new session after the 2026-12-17 install compacts a large Bash output without the shape error.
+- UNVERIFIED: other regexes on the padded path (R1 flagged `cmd-normalize.sh:627`; lines 329, 331, 335, 426 are `^`-anchored, low risk). Evidence: re-run `probe/g435.py`-style trace on an AWS runner after the hardening.
+- UNVERIFIED: PowerShell output shape for both compactors.
+
+### Reproduce
+- AWS slowness: create a throwaway branch with `on: push: branches: [<branch>]`, a 20-job `ubuntu-latest` matrix (`fail-fast: false`) printing `/sys/class/dmi/id/sys_vendor`, then a `bash -x` timestamped run of `hooks/git-safety.sh` on the G435 payload (see `tests/test-leading-trim-e2e.sh` rows G435/G524 for the payload). Delete the branch after.
+- Gates: `bash tests/test-leading-trim-e2e.sh` (26 passed after #429); `gh workflow run ci.yml --ref <branch>` for Windows; `gh run rerun <id> --failed` for a macOS job cancelled with 0 steps.
+- Scratchpad (per session, may be cleared): `/private/tmp/claude-501/s/336519787901/scratchpad/p435`, `p435b` (probe logs), `pf1` (R1 fuzz).
+
+### Memory pass (this session, final)
+- Created: `aws-runner-slow-regex-utf8`, `bash-updatedtooloutput-object-shape`. Updated: `project-state-2026-12-07` (rewritten to 2026-12-17), `macos-runner-not-acquired`, `padded-path-guard-hang-facts`, `MEMORY.md` (verified the files exist).
+- Not saved: probe job ids and run numbers (CI keeps them), the R1 finding list (in KNOWN-ISSUES #10 and the carry file), the guard false positive on carry-file wording (already covered by [[probing-guards-blocks-the-prober]]).
+
+---
+
+## Earlier brief — 2026-12-15 (session ddc8d265, deep)
 
 > **Superseded 2026-12-17:** the "In Flight" section below is history. #426, #427 (mkfifo, no MUST open; 7 dropped detections restored in R5) and #428 (compactor Bash output object) merged; master is `1ae779f3`. The carry file `.claude/handoff.md` holds the verified current state, the deferred SHOULDs and the open items. Lessons from the tail of this session: a Windows dispatch run can fail on a test-harness artifact (CRLF from the python fallback inflated a 128k row past an emulated 131072-byte cap), so diagnose with a throwaway `probe/` branch before changing the hook; and a cancelled macOS job with 0 steps run is "runner not acquired", so rerun it.
 
