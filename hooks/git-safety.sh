@@ -182,7 +182,8 @@ while IFS= read -r seg; do
     # A padded literal still re-arms the regexes below (they run once the glob matches), so a large operand is collapsed first:
     # the patterns use whitespace only as [[:space:]], so one space per ASCII run (tr, never ${v//}: quadratic) judges the same.
     _gs_lc_rx=$seg_lc
-    if [ "${#seg_lc}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ]; then
+    # Only when a literal the regexes need is present (a long commit message with none of them skips the fork).
+    if [ "${#seg_lc}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ] && [[ "$seg_lc" == *hookspath* || "$seg_lc" == *.path=* ]]; then
       _gs_lc_rx=$(printf '%s' "$seg_lc" | tr -s ' \t\n\r\v\f' ' ')
     fi
     # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
@@ -196,7 +197,7 @@ while IFS= read -r seg; do
     fi
     # `git config core.hooksPath <dir>` re-points hooks for every later command;
     # reading it (--get, get) or unsetting it stays allowed.
-    if [[ "$seg" =~ ^git[[:space:]]+config[[:space:]] ]] && [[ "$_gs_lc_rx" =~ (^|[[:space:]])core\.hookspath[[:space:]]+[^[:space:]] ]] && \
+    if [[ "$seg" =~ ^git[[:space:]]+config[[:space:]] ]] && [[ "$seg_lc" == *hookspath* ]] && [[ "$_gs_lc_rx" =~ (^|[[:space:]])core\.hookspath[[:space:]]+[^[:space:]] ]] && \
        ! [[ "$_gs_lc_rx" =~ (^|[[:space:]])(--get|--get-all|--get-regexp|get|--unset|--unset-all|unset|-l|--list|list)([[:space:]]|$) ]]; then
       block "git config core.hooksPath <dir> re-points git hooks away from the repo's own — verification bypass"
     fi

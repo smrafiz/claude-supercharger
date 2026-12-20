@@ -151,6 +151,11 @@ _LIT = " hookspath .path= alias."
 _rxlen("G-RXLEN", "script -c " + " " * N + "\"" + GIT + "\" /dev/null" + _LIT)
 _rxlen("G-RXLEN-C", "git -C " + " " * N + "/r push --force origin main" + _LIT)
 _rxlen("G-RXLEN-T", "git -C" + "\t" * N + "/r push --force origin main" + _LIT)
+# G-NOFORK: a long git segment with none of the literals the regexes need must not fork the collapse (tr -s), and still passes.
+_nf_r, _nf = _xt("git commit -m " + "ab " * 1700, "e2enofork")
+_nf_tr = [l for l in _nf if "tr -s" in l]
+_nf_pass = _nf_r.returncode == 0 and "deny" not in _nf_r.stdout.decode("utf-8", "replace") and "\"ask\"" not in _nf_r.stdout.decode("utf-8", "replace")
+print("G-NOFORK", "ok" if not _nf_tr and _nf_pass else "bad:tr -s lines %d, pass=%s rc=%d" % (len(_nf_tr), _nf_pass, _nf_r.returncode))
 row("G-HP", "git-safety.sh", UTF, "git -c ", "core.hooksPath=/x commit", {"deny"})
 row("G-HP2", "git-safety.sh", UTF, "git ", "-c core.hooksPath=/x commit", {"deny"})
 row("G-IP", "git-safety.sh", UTF, "git -c ", "include.path=/x status", {"ask"})
@@ -202,6 +207,7 @@ _row G-PF-LIT 'git-safety: -c core.hooksPath denies, -c include.path asks, -c al
 _row G-RXLEN 'git-safety (UTF-8, xtrace): script -c + 128k pad + literals: every top-level =~ line <= 4096 chars, the three regexes ran, denies'
 _row G-RXLEN-C 'git-safety (UTF-8, xtrace): git -C + 128k pad + literals: every top-level =~ line <= 4096 chars, denies'
 _row G-RXLEN-T 'git-safety (UTF-8, xtrace): git -C + 128k tabs + literals: every top-level =~ line <= 4096 chars, denies'
+_row G-NOFORK 'git-safety (UTF-8, xtrace): git commit -m + 5000 unquoted chars, no hookspath/.path= literal: no tr -s collapse fork, passes'
 _row G-HP 'git-safety (UTF-8): git -c + 128k pad + core.hooksPath denies like the bare form'
 _row G-HP2 'git-safety (UTF-8): git + 128k pad + -c core.hooksPath denies'
 _row G-IP 'git-safety (UTF-8): git -c + 128k pad + include.path asks'
