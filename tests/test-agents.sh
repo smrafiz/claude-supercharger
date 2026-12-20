@@ -116,6 +116,18 @@ grep -q 'petergyang/no-ai-slop' "$REPO_DIR/NOTICE" && grep -q 'Copyright (c) 202
   && pass || fail "NOTICE lacks the no-ai-slop copyright + licence"
 
 echo ""
+echo "=== Agent Turn-Cap and Ambiguity Tests ==="
+
+for agent in "${EXPECTED_AGENTS[@]}"; do
+  begin_test "agents: $agent body tells the agent to report PARTIAL near its turn limit"
+  awk '/^---/{n++; if(n==2){found=1; next}} found{print}' "$AGENTS_DIR/$agent.md" | grep -q "PARTIAL" \
+    && pass || fail "$agent.md body lacks the PARTIAL near-turn-limit rule"
+done
+
+begin_test "agents: code-helper asks a targeted question when the request is ambiguous"
+grep -q "targeted question" "$AGENTS_DIR/code-helper.md" && pass || fail "code-helper.md lacks the ambiguity rule"
+
+echo ""
 echo "=== Command File Tests ==="
 
 COMMANDS_DIR="$REPO_DIR/configs/commands"

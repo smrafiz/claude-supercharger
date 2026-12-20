@@ -454,7 +454,7 @@ teardown_test_home
 
 # --- agents: listed to the model even when nothing can invoke them ------------
 # Agent definitions do not RUN once the hooks are gone, but their frontmatter is
-# listed every session — ~2970 tokens, more residual context than the rules files.
+# listed every session — about 880 tokens, more residual context than the rules files.
 # Ownership comes from the reference copy install.sh keeps in supercharger/agents/,
 # the same trick roles/ uses; without it a user's own writer.md is indistinguishable
 # from ours, so an install predating that copy must move NOTHING rather than guess.
