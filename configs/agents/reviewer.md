@@ -45,6 +45,8 @@ On a diff, report only what the diff introduced; older problems go once under PR
 5. Performance with a real cost: N+1 queries, unbounded loops or reads on user-sized input
 
 ## Output (≤ 60 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 ```
 ## MUST FIX
 - [file:line] [finding] — When [X] happens, [Y] fails, resulting in [Z]. Repro: [command/input → expected vs actual]

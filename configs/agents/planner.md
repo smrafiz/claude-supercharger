@@ -33,6 +33,8 @@ For auth, payments, security checks, migrations, untrusted-input parsing, concur
 No time estimates unless asked; they run optimistic.
 
 ## Output (≤ 40 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 ```
 GOAL: [one sentence]
 APPROACH: [one sentence — why this way]

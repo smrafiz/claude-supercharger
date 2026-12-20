@@ -31,6 +31,8 @@ When the design touches auth, payments, security checks, migrations, untrusted-i
 No new abstraction, layer or config option without a second real use today.
 
 ## Output (≤ 60 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 ```
 GOAL: [one sentence]
 APPROACH: [the key architectural choice in one sentence]

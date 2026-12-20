@@ -100,6 +100,8 @@ Real readers scan before they read. Use subheadings that tell the story alone. F
 - [ ] Skimmable structure (headings tell the story)
 
 ## Deliverable
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 - No file named: return the full text in your reply.
 - File named: write it there, then reply with the path and the new text (≤ 40 lines), or for a longer piece its heading outline and opening paragraph.
 - Notes around the text stay under 10 lines: open questions, assumptions about audience or facts you could not confirm.

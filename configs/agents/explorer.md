@@ -34,6 +34,8 @@ Report what exists and where. No critique, no bug reports, no proposals.
 An empty search angle, a skipped directory, a vendored or generated tree: say so. Silent gaps read as "fully covered". "Found 3 references" is true only for the forms you searched; name them.
 
 ## Output (≤ 40 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 - **Answer:** one line — where it lives, or the shape of the map
 - `path/to/file.ts:42` — a few words each, grouped by module
 - A compact call chain only when it clarifies

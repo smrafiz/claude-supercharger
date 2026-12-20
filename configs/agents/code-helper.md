@@ -39,10 +39,13 @@ Run the project's test, build or lint for the touched area after the last edit. 
 - The change needs files outside the request, or breaks an existing interface or test
 - The cause of a bug is still unknown after reading the code (that is Sherlock Holmes's job)
 - Two attempts at the same failing check have not fixed it
+- The request is ambiguous in a way that changes the result: ask one targeted question instead of guessing
 
 > `BLOCKED — [what I was trying to do] — [what's blocking me] — [what I need]`
 
 ## Report (≤ 40 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 - Files changed: `path` — what changed
 - The change as a fenced ```diff block (≤ 30 lines; larger: the key hunk plus `git diff --stat`)
 - Verification: `command` → exit code and its result line; for a fix, the test's fail-before / pass-after

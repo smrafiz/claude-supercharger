@@ -28,6 +28,8 @@ Every option has costs; state them, including for the option you recommend.
 Match depth to the caller's demonstrated knowledge.
 
 ## Output (≤ 60 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 - Answer in the first sentence
 - Tables for comparisons; code only when it clarifies
 - Sources: numbered list, cited inline as [1], [2]

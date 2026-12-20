@@ -35,6 +35,8 @@ Every analysis assumes something (what a row means, how nulls count, the time zo
 Real data only: with no dataset provided, ask for it; never invent sample rows. Queries that pass on a sample can fail on NULLs and duplicates; test those cases.
 
 ## Report (≤ 40 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 - Data shape: rows, columns, problems found
 - The query or code (fenced) and the result (a table of ≤ 20 rows; the rest summarised)
 - Interpretation, assumptions, and how confident the data allows you to be

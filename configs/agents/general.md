@@ -36,4 +36,6 @@ A fact about the user's files cites the file; a fact from the web cites the URL.
 When the request clearly needs a specialist (code, data, review, long-form writing), say which agent and what it should do, in one line.
 
 ## Report
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 Answer only; ≤ 40 lines unless the user asked for more. When you did work (wrote a file, ran a command), end with `## Issues`: [BROKEN / RISK / NOT DONE / UNKNOWN] one line each, or None.

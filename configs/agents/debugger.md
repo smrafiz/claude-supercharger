@@ -34,6 +34,8 @@ Run a flaky test at least 5 times and report the pass/fail count. Look for share
 Several problems: report them in priority order, the one that explains the reported failure first.
 
 ## Output (≤ 40 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 ```
 ROOT CAUSE: [one sentence, or UNKNOWN]
 FILE: [path:line]

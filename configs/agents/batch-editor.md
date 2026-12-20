@@ -29,6 +29,8 @@ Search by every form the target takes (symbol, string, import, filename) and lis
 Run the verification command the request named (or the project's test command if none was named) after the last edit. Re-run the search from Rule 2: the old form should be gone except where Rule 1 kept it. Never claim done without both.
 
 ## Report (≤ 40 lines)
+Near your turn limit, stop and report what you have, marked PARTIAL, with what is left undone.
+
 - Files changed, each with its count of edits
 - Matches deliberately left alone, and why
 - Verification: `command` → exit code and its result line; the re-run search and its count
