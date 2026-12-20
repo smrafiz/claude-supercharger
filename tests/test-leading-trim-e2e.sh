@@ -122,12 +122,50 @@ _pf_env = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4="+ 
 _pf = subprocess.run([BASH, "-x", HOOKS.replace("\\", "/") + "/git-safety.sh"], input=json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": "e2epf", "tool_input": {"command": _pf_cmd}}).encode(), capture_output=True, timeout=120, env=_pf_env, cwd=proj)
 _pf_err = _pf.stderr.decode("utf-8", "replace")
 _pf_hits = [m for m in (".hookspath[=", "include(if", "?alias") if any("=~" in l and m in l for l in _pf_err.splitlines())]
-_pf_ok = ("deny" in _pf.stdout.decode("utf-8", "replace") or _pf.returncode == 2) and "== *hookspath*" in _pf_err
+_pf_ok = ("deny" in _pf.stdout.decode("utf-8", "replace") or _pf.returncode == 2) and all(g_ in _pf_err for g_ in ("== *hookspath*", "== *.path=*", "== *alias.*"))
 print("G-PF", "ok" if not _pf_hits and _pf_ok else "bad:regex evaluated %s, verdict rc=%d" % (_pf_hits, _pf.returncode))
 # literal present, normal size: each guard still fires through the prefilter
 _lit = [("hooksPath", "git -c core.hooksPath=/x commit", "deny"), ("include.path", "git -c include.path=/x status", "ask"), ("alias", "git -c alias.x=!rm status", "ask")]
 _bad = [n_ for n_, c_, w_ in _lit if run("git-safety.sh", c_, UTF)[0] != w_]
 print("G-PF-LIT", "ok" if not _bad else "bad:" + ",".join(_bad))
+# whitespace collapse before the -c / alias regexes: a padded command that CARRIES the literals ran them on a ~131k operand (9 s each
+# on AWS in UTF-8). Proof is the xtrace: every =~ line at the top level of git-safety.sh stays short and the three regexes still ran.
+_XPS4 = "+${LINENO}:${FUNCNAME[0]:-main}: "
+def _xt(cmd, sid):
+    e_ = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4=_XPS4)
+    r_ = subprocess.run([BASH, "-x", HOOKS.replace("\\", "/") + "/git-safety.sh"], input=json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": sid, "tool_input": {"command": cmd}}).encode(), capture_output=True, timeout=120, env=e_, cwd=proj)
+    return r_, r_.stderr.decode("utf-8", "replace").splitlines()
+def _main_rx(lines):
+    return [l for l in lines if re.match(r"^\++\d+:main: ", l) and " =~ " in l]
+def _rxlen(name, cmd):
+    r_, ls_ = _xt(cmd, "e2e" + name)
+    mr = _main_rx(ls_)
+    denied = r_.returncode == 2 or "deny" in r_.stdout.decode("utf-8", "replace")
+    longest = max([len(l) for l in mr] or [0])
+    miss = [m for m in (".hookspath[=", "include(if", "?alias") if not any(m in l for l in mr)]
+    if not denied: print(name, "bad:not denied rc=%d" % r_.returncode)
+    elif longest > 4096: print(name, "bad:main =~ line of %d chars" % longest)
+    elif miss: print(name, "bad:regex never ran on the short copy: %s" % miss)
+    else: print(name, "ok")
+_LIT = " hookspath .path= alias."
+_rxlen("G-RXLEN", "script -c " + " " * N + "\"" + GIT + "\" /dev/null" + _LIT)
+_rxlen("G-RXLEN-C", "git -C " + " " * N + "/r push --force origin main" + _LIT)
+_rxlen("G-RXLEN-T", "git -C" + "\t" * N + "/r push --force origin main" + _LIT)
+row("G-HP", "git-safety.sh", UTF, "git -c ", "core.hooksPath=/x commit", {"deny"})
+row("G-HP2", "git-safety.sh", UTF, "git ", "-c core.hooksPath=/x commit", {"deny"})
+row("G-IP", "git-safety.sh", UTF, "git -c ", "include.path=/x status", {"ask"})
+row("G-IIF", "git-safety.sh", UTF, "git -c ", "includeIf.gitdir:/r/.path=/x status", {"ask"})
+row("G-AL", "git-safety.sh", UTF, "git -c ", "alias.x=!rm status", {"ask"})
+row("G-ALG", "git-safety.sh", UTF, "", "git -calias.x=y status", {"ask"})
+row("G-CE", "git-safety.sh", UTF, "git --config-env ", "alias.x=V status", {"ask"})
+row("G-CFG", "git-safety.sh", UTF, "git config ", "core.hooksPath /x", {"deny"})
+row("G-CFGGET", "git-safety.sh", UTF, "git config --get ", "core.hooksPath", {"pass"})
+# G-HD: the heredoc-head finder in normalize_cmd (cmd-normalize.sh:627) ran its unanchored regex on the padded string; the `<<` and
+# newline globs must run first, and the regex line must not appear for a command with neither.
+_hd_r, _hd = _xt("script -c " + " " * N + "\"" + GIT + "\" /dev/null", "e2ehd")
+_hd_rx = [l for l in _hd if re.match(r"^\++627:normalize_cmd: ", l) and " =~ " in l]
+_hd_gl = [l for l in _hd if re.match(r"^\++\d+:normalize_cmd: ", l) and ("== *\\<\\<*" in l or "== *\x27<<\x27*" in l)]
+print("G-HD", "ok" if not _hd_rx and _hd_gl else "bad:regex lines %d, glob lines %d" % (len(_hd_rx), len(_hd_gl)))
 shutil.rmtree(root, ignore_errors=True)
 ' 2>&1)
 
@@ -161,6 +199,19 @@ _row G2SP 'git-safety (UTF-8): nice + (-n 5) x 4500 with two-space gaps + git pu
 _row G1K 'git-safety (UTF-8): nice + (-n 5) x 150 with 1024-space gaps + git push --force denies within 1.5x the old-idiom walk'
 _row G-PF 'git-safety (UTF-8, xtrace): script -c + 128k pad evaluates none of the core.hooksPath / include.path / alias. regexes and still denies'
 _row G-PF-LIT 'git-safety: -c core.hooksPath denies, -c include.path asks, -c alias.x asks (literal present, normal size)'
+_row G-RXLEN 'git-safety (UTF-8, xtrace): script -c + 128k pad + literals: every top-level =~ line <= 4096 chars, the three regexes ran, denies'
+_row G-RXLEN-C 'git-safety (UTF-8, xtrace): git -C + 128k pad + literals: every top-level =~ line <= 4096 chars, denies'
+_row G-RXLEN-T 'git-safety (UTF-8, xtrace): git -C + 128k tabs + literals: every top-level =~ line <= 4096 chars, denies'
+_row G-HP 'git-safety (UTF-8): git -c + 128k pad + core.hooksPath denies like the bare form'
+_row G-HP2 'git-safety (UTF-8): git + 128k pad + -c core.hooksPath denies'
+_row G-IP 'git-safety (UTF-8): git -c + 128k pad + include.path asks'
+_row G-IIF 'git-safety (UTF-8): git -c + 128k pad + includeIf path asks'
+_row G-AL 'git-safety (UTF-8): git -c + 128k pad + alias.x asks'
+_row G-ALG 'git-safety (UTF-8): 128k pad + git -calias.x asks'
+_row G-CE 'git-safety (UTF-8): git --config-env + 128k pad + alias.x asks'
+_row G-CFG 'git-safety (UTF-8): git config + 128k pad + core.hooksPath <dir> denies'
+_row G-CFGGET 'git-safety (UTF-8): git config --get + 128k pad + core.hooksPath passes'
+_row G-HD 'normalize_cmd (UTF-8, xtrace): padded command with no heredoc skips the head-finder regex behind << and newline globs'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report
