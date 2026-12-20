@@ -172,7 +172,7 @@ row("G-CFGGET", "git-safety.sh", UTF, "git config --get ", "core.hooksPath", {"p
 # newline globs must run first, and the regex line must not appear for a command with neither.
 _hd_r, _hd = _xt("script -c " + " " * N + "\"" + GIT + "\" /dev/null", "e2ehd")
 _hd_rx = [l for l in _hd if re.match(r"^\++627:normalize_cmd: ", l) and " =~ " in l]
-_hd_gl = [l for l in _hd if re.match(r"^\++\d+:normalize_cmd: ", l) and ("== *\\<\\<*" in l or "== *\x27<<\x27*" in l)]
+_hd_gl = [l for l in _hd if re.match(r"^\++\d+:normalize_cmd: ", l) and ("== *\\<\\<*" in l or "== *\x27<<\x27*" in l or "== *<<*" in l)]
 print("G-HD", "ok" if not _hd_rx and _hd_gl else "bad:regex lines %d, glob lines %d" % (len(_hd_rx), len(_hd_gl)))
 shutil.rmtree(root, ignore_errors=True)
 ' 2>&1)
