@@ -394,7 +394,7 @@ PY
 
 # --- ~/.claude/agents/*.md ----------------------------------------------------
 # Agent definitions do not RUN while off — nothing invokes them once the hooks
-# are gone — but their frontmatter is listed to the model every session: ~2970
+# are gone — but their frontmatter is listed to the model every session: about 880
 # tokens of Supercharger agents in a session that is supposed to be stock Claude.
 # That is more residual context than the rules files, so it comes out too.
 #

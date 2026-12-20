@@ -508,7 +508,7 @@ if [ -d "$SCRIPT_DIR/configs/agents" ]; then
   mkdir -p "$HOME/.claude/agents"
   cp "$SCRIPT_DIR/configs/agents/"*.md "$HOME/.claude/agents/" 2>/dev/null || true
   # A reference copy alongside roles/, so tooling can tell OUR agents from the
-  # user's. `/sc off` moves agent definitions aside — they cost ~2970 tokens of
+  # user's. `/sc off` moves agent definitions aside — they cost about 880 tokens of
   # listing per session — and without this there is no way to know which of
   # ~/.claude/agents/*.md we installed: a user's own writer.md looks identical to
   # ours. Mirrors deploy_roles(), which keeps supercharger/roles/ for the same
