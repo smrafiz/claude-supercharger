@@ -1,3 +1,73 @@
+## Handoff — claude-supercharger — 2026-12-20 (session ddc8d265, deep)
+
+### Done
+- **#431** (`49fec70e`) deep brief + KNOWN-ISSUES #10 AWS finding.
+- **#432** (`091dea72`) git-safety whitespace collapse: one `tr -s ' \t\n\r\v\f' ' '` copy (`_gs_lc_rx`, `_gs_cmd_rx`) is the `=~` operand for the core.hookspath / include.path / `git config` hookspath / alias regexes, only when the segment is longer than `SUPERCHARGER_COLLAPSE_FORK_BYTES` (default 1024) AND carries `hookspath` or `.path=` (alias: `alias.`). `cmd-normalize.sh:627` gets `<<` + newline glob prefilters. New `tests/test-git-safety-collapse-fuzz.sh` (in `_HEAVY`); e2e rows G-RXLEN/-C/-T/-IP/-HP, G-NOFORK, G-HD, G-HP..G-CFGGET. Opus plan, R1 (MUST shallow-clone e2e + SHOULD fork cost), R2 (SHOULD gate-literal rows), R3 clean, R4 (user-waived, G-HD bash 5 needle) clean.
+- **#433** (`e672ad8c`) agents: `<example>` blocks dropped (descriptions 12088 -> 3574 bytes, files 39123 -> 31066), role-matched rules, report caps, `maxTurns` (80; 120 code-helper/batch-editor; 40 explorer) + "report PARTIAL near the turn limit", `effort: low` explorer, Context7 tools for researcher/code-helper, planner `magenta` -> `purple`, code-helper asks one targeted question on ambiguity; token figure "about 880 tokens". T1 R1 (2 SHOULD fixed `eb75fedb`), R2 clean. `configs/commands-shipped.txt` regenerated (`396591c7`).
+- Installed on this Mac (per-machine): `tools/update.sh --yes` rc 0 -> `091dea72`; `~/.claude/agents/*.md` byte-identical to repo; installed git-safety denies `git -c core.hooksPath=/x commit` (rc 2); `/sc-health` 100/100.
+- Probe branch `probe/collapse-aws` pushed, used, deleted (remote + local).
+
+### In Flight
+- none. Open PRs: none. Master `091dea72`. Release 4.5.3 HELD (user).
+
+### Decisions Made
+- Collapse via one `tr -s` copy, gated on length + literal: pure-bash halving is quadratic (36.4 s at 16k), capping the operand is a bypass, a tokenizer is a rewrite, `tr -s '[:space:]'` differs GNU vs BSD.
+- Agents PR merged on structural gates + routing check only; quality eval deferred (eval-agents.sh cannot score, see What Failed). User accepted.
+- G-HD bash 5 fix past the T2 cap: user waived one narrow round.
+
+### What Failed
+- `tests/eval-agents.sh` scores 0/18 on old AND new: `--max-budget-usd 0.20` on an Opus default model exceeds budget even on "Say OK" ("Error: Exceeded USD budget (0.2)"); stderr discarded at `tests/eval-agents.sh:311-317`.
+- First CI on #432/#433 red, both my misses: (1) G-HD needle only knew bash 3.2's xtrace `== *\<\<*`; bash 5 prints `== *<<*` (ubuntu + Windows); (2) edited `configs/commands/sc.md` without running `tools/gen-commands-shipped.sh` -> "stale manifest" (ubuntu `test-plugin-commands`, Windows `test-commands-migrate`).
+- `/sc-handoff` cannot be invoked by the model (disable-model-invocation); user must type it.
+
+### Blockers
+- none.
+
+### Worktrees
+- none (main checkout only).
+
+### Files Touched
+- `hooks/git-safety.sh`, `hooks/cmd-normalize.sh`, `tests/test-leading-trim-e2e.sh`, `tests/test-git-safety-collapse-fuzz.sh`, `tests/run.sh` (#432).
+- `configs/agents/*.md` (11), `tests/test-agents.sh`, `configs/commands/sc.md`, `configs/commands-shipped.txt`, `install.sh`, `tools/sc-toggle.sh`, `tests/test-sc-toggle.sh` (#433).
+- `.claude/handoff.md`, this file (uncommitted, docs).
+
+### Resume With
+Read `.claude/handoff.md`. Next chunk is T2: glob-prefilter the remaining unanchored regexes in `hooks/git-safety.sh` (alias regex ~:229 on uncollapsed `$seg`, `--no-verify` ~:234/:235) and make G-HD's regex check content-based instead of pinned to line 627; Opus plan first. Standing rules: Opus plans and reviews T2, Sonnet builds, never Fable, no worktrees, push and merge only on my word, merge only on green with tested sha == PR head, Windows proof via gh workflow run ci.yml --ref <branch>, 4.5.3 release HELD, one step at a time, wait for "go".
+
+### Start With
+- `/sc-health` — confirms the installed `091dea72` hooks load in the new session; then check the agent list shows the short descriptions (no `<example>` blocks).
+
+### Measurements
+- Probe run 50593868538 (20 jobs, `probe/collapse-aws` at `4deb72a2`, `probe/g435.py`, 131072-space pad, C.utf8): AWS (5 jobs, `m8id.xlarge`) G435 262-269 ms, G524 254-261 ms; Azure (15) G435 255-667 ms, G524 246-656 ms. Every e2e row passed on all 20 except G-HD (needle).
+- Probe run 50597361102 (bash 5, ubuntu): with `765a7a1c` G-HD PASS; xtrace of line 627 = `[[ <cmd> == *<<* ]]`, no `=~` line.
+- Opus R2 mutation: removing `|| "$seg_lc" == *.path=*` made the include regex run on a 131189-char operand while e2e stayed 40/40 -> rows G-RXLEN-IP/HP added; with each gate half removed they fail on 131203 / 131198 chars.
+- Opus R4: a copy with the 627 regex moved to line 628 (globs left on 627) passes G-HD vacuously (`_hd_rx` pinned to `^\++627:`).
+- Fuzz (builder, `tests/test-git-safety-collapse-fuzz.sh`): C 20007 strings 0 mismatches, UTF-8 16125 / 0; e2e 2000 commands per locale 0 diffs; about 10 min on macOS at default counts.
+- Agent routing check (`scratchpad/ag/delegation-check/`, 32 prompts, one `claude -p` on opus each): old 31/32 (MISS 28 writer->general, needed $1.50 cap), new 32/32 at $0.50.
+- CI flake: macOS G2SP "slow:12294 ms, limit 5664 (old walk 3776)" on dispatch 50597691482 attempt 1; attempt 2 green, same sha; PR run green.
+
+### Rejected — do not rebuild
+- Pure-bash `${v//  / }` halving: 1.17 s at 4k, 3.5 s at 8k, 36.4 s at 16k (C).
+- Capping the `=~` operand at 4096: bypass (`git` + pad + `-c core.hookspath=/dev/null commit` missed).
+- Fuzz e2e reading `1b52e5d4` from git history: fails on CI's shallow clone (rc 128); replaced by collapse forced (`=0`) vs disabled (`=999999999`).
+
+### Dead ends
+- Running eval-agents.sh old vs new: invalid at the $0.20 cap (both 0/18), money spent for nothing.
+- Local bash 5 for xtrace checks: none on this Mac (no brew bash, no docker); use a probe branch.
+
+### Open questions
+- Do agents actually emit PARTIAL at maxTurns? Unverified; needs a live run.
+- Reviewer agent pinned to Opus vs rules' T1-on-Sonnet; read-only Bash for reviewer/debugger; reviewer's 0.8 confidence cut drops 70% MUSTs. Undecided, settle with a working eval.
+- `normalize_cmd` collapses spaces only (`tr -s ' '`): TAB runs reach `$seg` rules at git-safety ~:226/:250/:271 on 131k operands; speed on glibc unverified.
+- 880-token figure: by-chars estimate about 955; no test.
+
+### Reproduce
+- `bash tests/test-leading-trim-e2e.sh` (42 rows), `bash tests/test-git-safety-collapse-fuzz.sh` (9, ~10 min), `bash tests/test-agents.sh` (120).
+- Mutation: copy `hooks/` to the scratchpad, edit, run with `SC_HOOKS_DIR=<copy>`.
+- Probe workflow template: `git show b3117280:.github/workflows/probe-g435.yml` + `probe/g435.py` (push-triggered, 20-job matrix, DMI sys_vendor).
+
+---
+
 ## Handoff — claude-supercharger — 2026-12-17 (session ddc8d265, deep, final)
 
 ### Done
