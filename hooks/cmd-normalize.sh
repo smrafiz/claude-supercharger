@@ -234,6 +234,9 @@ _SC_RD_RX='^([0-9]*|&)(>>|>[|&]?|<&?)[[:space:]]*('"'"'[^'"'"']*'"'"'|"[^"]*"|[^
 # `local LC_ALL=C` is restored on return. _sb_split: _sb_h = text before the first $2 in $1, _sb_t = after it.
 _sc_bytes_match() { local LC_ALL=C; [[ "$1" =~ $2 ]]; }
 _sb_split() { local LC_ALL=C; _sb_h="${1%%"$2"*}"; _sb_t="${1:${#_sb_h}+${#2}}"; }
+# The byte count above which a collapse forks one tool instead of looping in bash. A value that is not a plain number of at
+# most 18 digits falls back to 1024. `if`, not `&&`: a false test must not trip errexit in a caller. Result in _SC_CAP.
+_sc_fork_cap() { _SC_CAP=${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}; case $_SC_CAP in ''|*[!0-9]*) _SC_CAP=1024 ;; esac; if [ ${#_SC_CAP} -gt 18 ]; then _SC_CAP=1024; fi; }
 # Trailing-whitespace trim in O(n log n): the usual strip-by-longest-prefix-glob idiom is quadratic on a long run.
 # Glob-only on purpose: a regex [[:space:]] matches byte A0 on Windows where the glob does not. Result in _SC_RT.
 _sc_rtrim_into() {
@@ -515,7 +518,7 @@ _sc_wrapper_prelude_into() {
   # rules anchor on `git <subcommand>`. Drop them (with their values) so the rules
   # see the subcommand.
   case "$cmd" in
-    'git '*)
+    'git '*|git$'\t'*)
       local _g_rest="${cmd#git}" _g_tok _g_q="'"
       # 2026-11-15: a value is one shell WORD, not one whitespace token: `-C "a b"`
       # and `-C $(printf /tmp)` left `b"` / `/tmp)` behind as the subcommand.
@@ -537,17 +540,31 @@ _sc_wrapper_prelude_into() {
       # git accepts any unambiguous prefix of a long option, and `--force=<bool>`.
       # Spell the ones the rules key on out in full.
       case "$cmd" in
-        *' --'*)
-          local _g_pad=" $cmd " _g_p _g_full
-          for _g_p in ha:hard har:hard for:force forc:force del:delete dele:delete delet:delete \
-                      no-v:no-verify no-ve:no-verify no-ver:no-verify no-veri:no-verify no-verif:no-verify; do
-            _g_full="${_g_p#*:}"; _g_p="${_g_p%%:*}"
-            _g_pad="${_g_pad// --$_g_p / --$_g_full }"
-          done
-          while [[ "$_g_pad" =~ [[:space:]]--force=[^[:space:]]* ]]; do
-            _sb_split "$_g_pad" "${BASH_REMATCH[0]}"; _g_pad="$_sb_h --force$_sb_t"
-          done
-          _g_pad="${_g_pad# }"; cmd="${_g_pad% }"
+        *[$' \t']--*)
+          local _g_pad=" $cmd " _g_p _g_full _g_t0
+          _sc_fork_cap
+          # A tab separates words for git as a space does: expand the options after one too.
+          if [ ${#_g_pad} -le "$_SC_CAP" ]; then _g_pad="${_g_pad//$'\t'/ }"; else _g_pad=$(printf '%s' "$_g_pad" | LC_ALL=C tr '\t' ' '); fi
+          _g_t0="$_g_pad"
+          if [ ${#_g_pad} -le "$_SC_CAP" ]; then
+            for _g_p in ha:hard har:hard for:force forc:force del:delete dele:delete delet:delete \
+                        no-v:no-verify no-ve:no-verify no-ver:no-verify no-veri:no-verify no-verif:no-verify; do
+              _g_full="${_g_p#*:}"; _g_p="${_g_p%%:*}"
+              _g_pad="${_g_pad// --$_g_p / --$_g_full }"
+            done
+            while [[ "$_g_pad" =~ [[:space:]]--force=[^[:space:]]* ]]; do
+              _sb_split "$_g_pad" "${BASH_REMATCH[0]}"; _g_pad="$_sb_h --force$_sb_t"
+            done
+          else
+            # Above the cap: the same literal expansions in one fork instead of a bash loop per option.
+            _g_pad=$(printf '%s' "$_g_pad" | LC_ALL=C sed -e 's/ --ha / --hard /g' -e 's/ --har / --hard /g' \
+              -e 's/ --for / --force /g' -e 's/ --forc / --force /g' \
+              -e 's/ --del / --delete /g' -e 's/ --dele / --delete /g' -e 's/ --delet / --delete /g' \
+              -e 's/ --no-v / --no-verify /g' -e 's/ --no-ve / --no-verify /g' -e 's/ --no-ver / --no-verify /g' \
+              -e 's/ --no-veri / --no-verify /g' -e 's/ --no-verif / --no-verify /g' \
+              -e 's/\([[:space:]]\)--force=[^[:space:]]*/ --force/g')
+          fi
+          if [ "$_g_pad" != "$_g_t0" ]; then _g_pad="${_g_pad# }"; cmd="${_g_pad% }"; fi
           ;;
       esac
       ;;
@@ -694,7 +711,8 @@ normalize_cmd() {
   # cannot eat a newline the pure-bash arm would have kept.
   case "$cmd" in
     *"  "*)
-      if [ "${#cmd}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ]; then
+      _sc_fork_cap
+      if [ "${#cmd}" -gt "$_SC_CAP" ]; then
         cmd=$(printf '%s' "$cmd" | tr -s ' ')
       else
         while [[ "$cmd" == *"  "* ]]; do cmd="${cmd//  / }"; done

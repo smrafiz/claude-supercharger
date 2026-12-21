@@ -171,7 +171,8 @@ random.seed(4290)
 tmp = os.environ["TMPD"]
 T = ["-c", "core.hookspath=/x", "core.hooksPath", "include.path=/x", "includeIf.gitdir:/r/.path=/x", "alias.x=!rm", "alias.y=z", "--config-env", "alias.x=V",
      "config", "--get", "--unset", "list", "status", "commit", "push", "-C", "/r", "\"", "'", "$(git -c core.hookspath=/x status)", "\xe9", "\xa0", "\u3000",
-     "-calias.x=y", "-n", "--force", "origin", "main", "--no-verify", "-anm", "''", "alias.x", "'!sh'", "reset", "--hard", "clean", "-fd"]
+     "-calias.x=y", "-n", "--force", "origin", "main", "--no-verify", "-anm", "''", "alias.x", "'!sh'", "reset", "--hard", "clean", "-fd",
+     "--no-veri", "--no-ver", "--no-v", "--for", "--ha", "--del", "--force=true", "stash", "drop", "branch", "-D", "gh", "pr", "merge"]
 SP = [" ", "  ", "\t", " \t ", "\n", "     "]
 def gen():
     parts = ["git"]

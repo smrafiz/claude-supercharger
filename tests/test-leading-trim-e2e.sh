@@ -27,6 +27,18 @@ for d in (proj, home, st):
     os.makedirs(d)
 open(os.path.join(proj, "m.sql"), "w").write("DROP TABLE users;\n")
 n = [0]
+import signal
+def pgrun(args, data, env, to, cwd):
+    # subprocess.run(timeout=) kills only the direct child; a hook that outlives it holds the pipe and the harness hangs. Kill the whole group.
+    if os.name == "nt":
+        return subprocess.run(args, input=data, capture_output=True, timeout=to, env=env, cwd=cwd)
+    p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
+    try:
+        o, e = p.communicate(data, timeout=to)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL); p.communicate()
+        raise
+    return subprocess.CompletedProcess(args, p.returncode, o, e)
 def run(hook, cmd, lc, extra=None):
     n[0] += 1
     payload = json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": "e2e%d" % n[0], "tool_input": {"command": cmd}})
@@ -34,7 +46,7 @@ def run(hook, cmd, lc, extra=None):
     env.update(extra or {})
     t0 = time.perf_counter()
     try:
-        r = subprocess.run([BASH, HOOKS.replace("\\", "/") + "/" + hook], input=payload.encode(), capture_output=True, timeout=120, env=env, cwd=proj)
+        r = pgrun([BASH, HOOKS.replace("\\", "/") + "/" + hook], payload.encode(), env, 120, proj)
     except subprocess.TimeoutExpired:
         return "timeout", 120000.0
     so = r.stdout.decode("utf-8", "replace")
@@ -133,7 +145,8 @@ print("G-PF-LIT", "ok" if not _bad else "bad:" + ",".join(_bad))
 _XPS4 = "+${LINENO}:${FUNCNAME[0]:-main}: "
 def _xt(cmd, sid, **env):
     e_ = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4=_XPS4, **env)
-    r_ = subprocess.run([BASH, "-x", HOOKS.replace("\\", "/") + "/git-safety.sh"], input=json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": sid, "tool_input": {"command": cmd}}).encode(), capture_output=True, timeout=120, env=e_, cwd=proj)
+    hk_ = e_.pop("HOOK_", "git-safety.sh")
+    r_ = pgrun([BASH, "-x", HOOKS.replace("\\", "/") + "/" + hk_], json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": sid, "tool_input": {"command": cmd}}).encode(), e_, 120, proj)
     return r_, r_.stderr.decode("utf-8", "replace").splitlines()
 def _main_rx(lines):
     return [l for l in lines if re.match(r"^\++\d+:main: ", l) and " =~ " in l]
@@ -236,6 +249,32 @@ _short = [("git commit -m x --no-verify", "deny"), ("git commit -anm x", "deny")
     ("git config alias.p \x27push -f\x27", "ask"), ("git config alias.lg log", "pass")]
 _sbad = ["%r=%s" % (c_, run("git-safety.sh", c_, UTF)[0]) for c_, w_ in _short if run("git-safety.sh", c_, UTF)[0] != w_]
 print("G-SHORT", "ok" if not _sbad else "bad:" + "; ".join(_sbad))
+# Tab-separated and space-padded git option abbreviations (normalize_cmd): timing rows, then deterministic xtrace twins (a fast
+# machine can pass a timing row on the old code, the xtrace rows cannot). Above the fork cap the expansions must run as one
+# `sed` (not a bash loop per option) and a tab run must become spaces with one `tr`.
+row("G-ABT", "git-safety.sh", UTF, "git commit", "\t--no-veri -m x", {"deny"}, pad=T)
+row("G-ABS", "git-safety.sh", UTF, "git commit -m x", " --no-ver", {"deny"})
+row("G-CAPABC-E", "safety.sh", UTF, "git push a", "b", {"pass"}, dict(BIG, SUPERCHARGER_COLLAPSE_FORK_BYTES="abc"))
+def _abx(name, hook, cmd, want, need, forbid=(), **env):
+    r_, ls_ = _xt(cmd, "e2e" + name, HOOK_=hook, **env)
+    o_ = r_.stdout.decode("utf-8", "replace")
+    v_ = "deny" if (r_.returncode == 2 or "\"deny\"" in o_) else "ask" if "\"ask\"" in o_ else "pass"
+    miss = [m for m in need if not any(m in l for l in ls_)]
+    bad_ = [m for m in forbid if any(m in l for l in ls_)]
+    if v_ != want: print(name, "bad:verdict %s want %s" % (v_, want))
+    elif miss: print(name, "bad:xtrace never showed %s" % miss)
+    elif bad_: print(name, "bad:xtrace showed %s" % bad_)
+    else: print(name, "ok")
+_abx("G-ABT-X", "git-safety.sh", "git commit" + T * N + "--no-veri -m x", "deny", ("tr \x27\\t\x27 \x27 \x27",))
+_abx("G-ABS-X", "git-safety.sh", "git commit -m x" + " " * N + " --no-ver", "deny", ("sed -e",))
+# normalize_cmd sourced and called directly (the hooks run it in a substitution that discards its xtrace): a non-numeric cap
+# must fall back to 1024, so 2000 spaces take the tr -s arm and never the bash squeeze loop.
+_cx = subprocess.run([BASH, "-x", "-c", ". \"$1/cmd-normalize.sh\"; normalize_cmd \"$2\" >/dev/null", "_", HOOKS.replace("\\", "/"), "git push a" + " " * 2000 + "b"],
+    capture_output=True, timeout=120, env=dict(os.environ, LC_ALL=UTF, PS4=_XPS4, SUPERCHARGER_COLLAPSE_FORK_BYTES="abc"))
+_cxl = _cx.stderr.decode("utf-8", "replace").splitlines()
+_cx_tr = [l for l in _cxl if "tr -s" in l]
+_cx_lp = [l for l in _cxl if "== *\\ \\ *" in l]
+print("G-CAPABC-X", "ok" if _cx_tr and not _cx_lp else "bad:tr -s lines %d, squeeze-loop tests %d" % (len(_cx_tr), len(_cx_lp)))
 shutil.rmtree(root, ignore_errors=True)
 ' 2>&1)
 
@@ -311,6 +350,12 @@ _row G-WORDS 'git-safety (UTF-8): git push + 65536 words + origin feat passes, u
 _row G-SHORT 'git-safety (UTF-8): short --no-verify / -n / alias literals keep their verdicts'
 _row G-CAP-ABC 'git-safety (UTF-8, xtrace): SUPERCHARGER_COLLAPSE_FORK_BYTES=abc + 2000 tabs: tr -s arm runs, no bash squeeze loop, denies'
 _row G-CAP-OVF 'git-safety (UTF-8, xtrace): SUPERCHARGER_COLLAPSE_FORK_BYTES=20 digits + 2000 tabs: tr -s arm runs, no bash squeeze loop, denies'
+_row G-ABT 'git-safety (UTF-8): git commit + 128k tabs + <TAB>--no-veri denies, under bound'
+_row G-ABS 'git-safety (UTF-8): git commit -m x + 128k spaces + --no-ver denies, under bound'
+_row G-CAPABC-E 'safety (UTF-8, cap=abc): git push a + 128k spaces + b passes, under bound'
+_row G-ABT-X 'git-safety (UTF-8, xtrace): tab run before an abbreviation is converted with one tr, denies'
+_row G-ABS-X 'git-safety (UTF-8, xtrace): padded abbreviation above the cap is expanded by one sed, denies'
+_row G-CAPABC-X 'normalize_cmd (UTF-8, xtrace): cap=abc falls back to 1024: tr -s collapse runs, no bash squeeze loop'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report
