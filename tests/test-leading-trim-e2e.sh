@@ -131,8 +131,8 @@ print("G-PF-LIT", "ok" if not _bad else "bad:" + ",".join(_bad))
 # whitespace collapse before the -c / alias regexes: a padded command that CARRIES the literals ran them on a ~131k operand (9 s each
 # on AWS in UTF-8). Proof is the xtrace: every =~ line at the top level of git-safety.sh stays short and the three regexes still ran.
 _XPS4 = "+${LINENO}:${FUNCNAME[0]:-main}: "
-def _xt(cmd, sid):
-    e_ = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4=_XPS4)
+def _xt(cmd, sid, **env):
+    e_ = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4=_XPS4, **env)
     r_ = subprocess.run([BASH, "-x", HOOKS.replace("\\", "/") + "/git-safety.sh"], input=json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": sid, "tool_input": {"command": cmd}}).encode(), capture_output=True, timeout=120, env=e_, cwd=proj)
     return r_, r_.stderr.decode("utf-8", "replace").splitlines()
 def _main_rx(lines):
@@ -218,6 +218,15 @@ _rxu("G-TALM-X", "git config user.name" + T * N + " pushed", "pass", no_alias_rx
 _rxu("G-SQNV-X", "git commit " + "\x27\x27 " * 43690 + "--no-verify -m x", "deny")
 _rxu("G-SQPNV-X", "git push " + "\x27\x27 " * 43690 + "origin x --no-verify", "deny")
 _rxu("G-SQP-X", "git commit " + "\x27\x27 " * 43690 + "-m x", "pass", no_tr=True)
+def _badcap(name, cap):
+    r_, ls_ = _xt("git push" + T * 2000 + " --force origin main", "e2e" + name, SUPERCHARGER_COLLAPSE_FORK_BYTES=cap)
+    o_ = r_.stdout.decode("utf-8", "replace")
+    den = r_.returncode == 2 or "\"deny\"" in o_
+    trs = [l for l in ls_ if "tr -s" in l]
+    loops = [l for l in ls_ if re.match(r"^\++\d+:main: ", l) and "== *\\ \\ *" in l]
+    print(name, "ok" if den and trs and not loops else "bad:deny=%s tr-s=%d while-tests=%d" % (den, len(trs), len(loops)))
+_badcap("G-CAP-ABC", "abc")
+_badcap("G-CAP-OVF", "99999999999999999999")
 _rxu("G-NOFORK-T", "git commit\t-m x", "pass", no_tr=True)
 # short literal rows: the verdicts must not move with the squeeze
 _short = [("git commit -m x --no-verify", "deny"), ("git commit -anm x", "deny"), ("git commit -m x -n", "deny"),
@@ -300,6 +309,8 @@ _row G-TABGIT 'git-safety (UTF-8): git<TAB>push --force origin main denies'
 _row G-TABGIT-L 'git-safety (UTF-8): git<TAB>push --force origin main + 2000 tabs denies'
 _row G-WORDS 'git-safety (UTF-8): git push + 65536 words + origin feat passes, under bound'
 _row G-SHORT 'git-safety (UTF-8): short --no-verify / -n / alias literals keep their verdicts'
+_row G-CAP-ABC 'git-safety (UTF-8, xtrace): SUPERCHARGER_COLLAPSE_FORK_BYTES=abc + 2000 tabs: tr -s arm runs, no bash squeeze loop, denies'
+_row G-CAP-OVF 'git-safety (UTF-8, xtrace): SUPERCHARGER_COLLAPSE_FORK_BYTES=20 digits + 2000 tabs: tr -s arm runs, no bash squeeze loop, denies'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report

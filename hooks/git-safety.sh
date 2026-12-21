@@ -56,6 +56,10 @@ if [ -z "$COMMAND" ]; then
   exit 0
 fi
 
+# A non-numeric cap makes every `[ n -gt cap ]` below error to false, so each segment takes the
+# superlinear pure-bash squeeze. >18 digits overflows `-gt` on bash 3.2 too. Both fall back to 1024.
+case ${SUPERCHARGER_COLLAPSE_FORK_BYTES:-} in ''|*[!0-9]*) SUPERCHARGER_COLLAPSE_FORK_BYTES=1024 ;; esac
+[ "${#SUPERCHARGER_COLLAPSE_FORK_BYTES}" -gt 18 ] && SUPERCHARGER_COLLAPSE_FORK_BYTES=1024
 source "${BASH_SOURCE[0]%/*}/cmd-normalize.sh"
 CMD=$(normalize_cmd "$COMMAND")
 
