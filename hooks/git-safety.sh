@@ -56,6 +56,10 @@ if [ -z "$COMMAND" ]; then
   exit 0
 fi
 
+# A non-numeric cap makes every `[ n -gt cap ]` below error to false, so each segment takes the
+# superlinear pure-bash squeeze. >18 digits overflows `-gt` on bash 3.2 too. Both fall back to 1024.
+case ${SUPERCHARGER_COLLAPSE_FORK_BYTES:-} in ''|*[!0-9]*) SUPERCHARGER_COLLAPSE_FORK_BYTES=1024 ;; esac
+[ "${#SUPERCHARGER_COLLAPSE_FORK_BYTES}" -gt 18 ] && SUPERCHARGER_COLLAPSE_FORK_BYTES=1024
 source "${BASH_SOURCE[0]%/*}/cmd-normalize.sh"
 CMD=$(normalize_cmd "$COMMAND")
 
@@ -146,6 +150,19 @@ fi
 
 while IFS= read -r seg; do
   [ -z "$seg" ] && continue
+  # normalize_cmd squeezes runs of SPACES only, so tabs/CR/VT/FF and the space runs seg_flags builds
+  # from stripped quotes reach the ~50 regexes below as one huge run (AWS padded-literal slowdown).
+  # Squeeze once here; every pattern spells whitespace as [[:space:]], so no verdict can shrink.
+  # Short segs stay pure bash (no fork); long ones use one LC_ALL=C tr.
+  case "$seg" in
+    *[$'\t\r\v\f']*|*"  "*)
+      if [ "${#seg}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ]; then
+        seg=$(printf '%s' "$seg" | LC_ALL=C tr -s ' \t\n\r\v\f' ' ')
+      else
+        seg=${seg//[$'\t\r\v\f']/ }
+        while [[ "$seg" == *"  "* ]]; do seg=${seg//  / }; done
+      fi ;;
+  esac
   # 2026-10-28: send-pack is push's plumbing, with the same --force and +refspec;
   # judge it as push (randommonicle/claude-skills push-gate).
   case "$seg" in "git send-pack "*) seg="git push ${seg#git send-pack }" ;; esac
@@ -226,17 +243,23 @@ while IFS= read -r seg; do
     # 2026-10-28: a SAVED alias whose body pushes, resets, cleans, checks out or runs
     # a shell is checked by no rule when it is later run by its new name (claude-skills
     # push-gate). Read-only aliases (`alias.lg log`) stay allowed.
-    if [[ "$seg" =~ ^git\ config[[:space:]] ]] && [[ "$seg" =~ (^|[[:space:]])alias\.[^[:space:]]+[[:space:]]+[\"\']?(!|[^\"\']*(push|reset|clean|checkout|restore|branch[[:space:]]+-[dDf]|update-ref|filter-)) ]]; then
+    if [[ "$seg" =~ ^git\ config[[:space:]] ]] && [[ "$seg" == *alias.* ]] && [[ "$seg" =~ (^|[[:space:]])alias\.[^[:space:]]+[[:space:]]+[\"\']?(!|[^\"\']*(push|reset|clean|checkout|restore|branch[[:space:]]+-[dDf]|update-ref|filter-)) ]]; then
       ask "git config alias.<name> saves a command that later runs under a name no git rule recognises. Confirm what it does."
     fi
   fi
-  if [[ "$seg" =~ ^git\ commit([[:space:]]|$) ]] && \
-     { [[ "$seg_flags" =~ (^|[[:space:]])--no-verify([[:space:]]|$) ]] || \
-       [[ "$seg_flags" =~ (^|[[:space:]])-[a-zA-Z]*n[a-zA-Z]*([[:space:]]|$) ]]; }; then
+  # seg_flags can hold a long space run (stripped quotes): collapse it only when a flag regex
+  # could match (-*n* covers -[a-zA-Z]*n and --no-verify), fork-free otherwise.
+  _gs_fl_rx=$seg_flags
+  if [ "${#seg_flags}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ] && [[ "$seg_flags" == *-*n* ]] && [[ "$seg_flags" == *"  "* ]] && [[ "$seg" =~ ^git\ (commit|push)([[:space:]]|$) ]]; then
+    _gs_fl_rx=$(printf '%s' "$seg_flags" | LC_ALL=C tr -s ' \t\n\r\v\f' ' ')
+  fi
+  if [[ "$seg" =~ ^git\ commit([[:space:]]|$) ]] && [[ "$seg_flags" == *-*n* ]] && \
+     { { [[ "$seg_flags" == *--no-verify* ]] && [[ "$_gs_fl_rx" =~ (^|[[:space:]])--no-verify([[:space:]]|$) ]]; } || \
+       [[ "$_gs_fl_rx" =~ (^|[[:space:]])-[a-zA-Z]*n[a-zA-Z]*([[:space:]]|$) ]]; }; then
     block "git commit --no-verify/-n skips pre-commit hooks — verification bypass"
   fi
-  if [[ "$seg" =~ ^git\ push([[:space:]]|$) ]] && \
-     [[ "$seg_flags" =~ (^|[[:space:]])--no-verify([[:space:]]|$) ]]; then
+  if [[ "$seg" =~ ^git\ push([[:space:]]|$) ]] && [[ "$seg_flags" == *--no-verify* ]] && \
+     [[ "$_gs_fl_rx" =~ (^|[[:space:]])--no-verify([[:space:]]|$) ]]; then
     block "git push --no-verify skips pre-push hooks — verification bypass"
   fi
 

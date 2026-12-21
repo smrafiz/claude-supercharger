@@ -44,16 +44,16 @@ def run(hook, cmd, lc, extra=None):
     elif "\"allow\"" in so: v = "approve"
     else: v = "pass"
     return v, (time.perf_counter() - t0) * 1000
-def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N):
+def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N, pad=" "):
     # base_want: verdicts the unpadded baseline may have (a baseline that passes would test nothing)
     base_cmd = pre + post
     bv, _ = run(hook, base_cmd, lc, extra)
     if bv not in base_want:
         print(name, "bad:baseline verdict %s, want one of %s" % (bv, sorted(base_want))); return
     want = want or bv
-    sv, st_ms = run(hook, pre + " " * (n_pad // 10) + post, lc, extra)
+    sv, st_ms = run(hook, pre + pad * (n_pad // 10 // len(pad)) + post, lc, extra)
     limit = max(floor, 12 * st_ms)
-    v, ms = run(hook, pre + " " * n_pad + post, lc, extra)
+    v, ms = run(hook, pre + pad * (n_pad // len(pad)) + post, lc, extra)
     if v != want: print(name, "bad:verdict %s want %s (%.0f ms)" % (v, want, ms))
     elif ms > limit: print(name, "slow:%.0f ms, limit %.0f (small %.0f)" % (ms, limit, st_ms))
     else: print(name, "ok")
@@ -131,8 +131,8 @@ print("G-PF-LIT", "ok" if not _bad else "bad:" + ",".join(_bad))
 # whitespace collapse before the -c / alias regexes: a padded command that CARRIES the literals ran them on a ~131k operand (9 s each
 # on AWS in UTF-8). Proof is the xtrace: every =~ line at the top level of git-safety.sh stays short and the three regexes still ran.
 _XPS4 = "+${LINENO}:${FUNCNAME[0]:-main}: "
-def _xt(cmd, sid):
-    e_ = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4=_XPS4)
+def _xt(cmd, sid, **env):
+    e_ = dict(os.environ, HOME=home, SUPERCHARGER_STATE=st, LC_ALL=UTF, PS4=_XPS4, **env)
     r_ = subprocess.run([BASH, "-x", HOOKS.replace("\\", "/") + "/git-safety.sh"], input=json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": sid, "tool_input": {"command": cmd}}).encode(), capture_output=True, timeout=120, env=e_, cwd=proj)
     return r_, r_.stderr.decode("utf-8", "replace").splitlines()
 def _main_rx(lines):
@@ -171,9 +171,71 @@ row("G-CFGGET", "git-safety.sh", UTF, "git config --get ", "core.hooksPath", {"p
 # G-HD: the heredoc-head finder in normalize_cmd (cmd-normalize.sh:627) ran its unanchored regex on the padded string; the `<<` and
 # newline globs must run first, and the regex line must not appear for a command with neither.
 _hd_r, _hd = _xt("script -c " + " " * N + "\"" + GIT + "\" /dev/null", "e2ehd")
-_hd_rx = [l for l in _hd if re.match(r"^\++627:normalize_cmd: ", l) and " =~ " in l]
-_hd_gl = [l for l in _hd if re.match(r"^\++\d+:normalize_cmd: ", l) and ("== *\\<\\<*" in l or "== *\x27<<\x27*" in l or "== *<<*" in l)]
-print("G-HD", "ok" if not _hd_rx and _hd_gl else "bad:regex lines %d, glob lines %d" % (len(_hd_rx), len(_hd_gl)))
+# Line-independent: the regex is found by its text, not its line number. A command that really holds a heredoc must still reach it.
+_hd_txt = "\n".join(_hd).replace("\\", "")
+_hd_rx = "=~ (^|[^<])<<-?" in _hd_txt
+_hd_gl = any(re.match(r"^\++\d+:normalize_cmd: ", l) and "== *<<*" in l.replace("\\", "").replace("\x27", "") for l in _hd)
+_hi_r, _hi = _xt("git commit -F - <<EOF\nmsg\nEOF", "e2ehdi")
+_hd_inst = "=~ (^|[^<])<<-?" in "\n".join(_hi).replace("\\", "")
+print("G-HD", "ok" if not _hd_rx and _hd_gl and _hd_inst else "bad:rx=%s glob=%s inst=%s" % (_hd_rx, _hd_gl, _hd_inst))
+# Tabs and quote-stripped space runs (squeezed once per segment, git-safety.sh): timing rows (verdict + bound), then xtrace rows.
+T = "\t"
+row("G-TPF", "git-safety.sh", UTF, "git push", " --force origin main", {"deny"}, pad=T)
+row("G-TPP", "git-safety.sh", UTF, "git push", " origin feat", {"pass"}, pad=T)
+row("G-TCL", "git-safety.sh", UTF, "git clean", " -fd", {"deny", "ask"}, pad=T)
+row("G-TCO", "git-safety.sh", UTF, "git checkout", " -- .", {"deny", "ask"}, pad=T)
+row("G-TAL", "git-safety.sh", UTF, "git config alias.x", " \x27!sh\x27", {"ask"}, pad=T)
+row("G-TALM", "git-safety.sh", UTF, "git config user.name", " pushed", {"pass"}, pad=T)
+row("G-SQNV", "git-safety.sh", UTF, "git commit ", "--no-verify -m x", {"deny"}, pad="\x27\x27 ")
+row("G-SQN", "git-safety.sh", UTF, "git commit -m \x27\x27 ", "-n", {"deny"}, pad="\x27\x27 ")
+row("G-SQPNV", "git-safety.sh", UTF, "git push ", "origin x --no-verify", {"deny"}, pad="\x27\x27 ")
+row("G-SQP", "git-safety.sh", UTF, "git commit ", "-m x", {"pass"}, pad="\x27\x27 ")
+row("G-TABGIT", "git-safety.sh", UTF, "git\tpush --force origin main", "", {"deny"}, n_pad=0)
+row("G-TABGIT-L", "git-safety.sh", UTF, "git\tpush --force origin main", "", {"deny"}, n_pad=2000, pad=T)
+row("G-WORDS", "git-safety.sh", UTF, "git push ", "origin feat", {"pass"}, pad="a ")
+# xtrace rows: no main-level =~ line over 4096 chars except the anchored ^git / ^gh checks (line 532 runs on the whole $CMD).
+def _main_rx_u(lines):
+    return [l for l in lines if re.match(r"^\++\d+:main: ", l) and " =~ " in l and "=~ ^git" not in l and "=~ ^gh" not in l]
+def _rxu(name, cmd, want, no_tr=False, no_alias_rx=False):
+    r_, ls_ = _xt(cmd, "e2e" + name)
+    o_ = r_.stdout.decode("utf-8", "replace")
+    v_ = "deny" if (r_.returncode == 2 or "\"deny\"" in o_) else "ask" if "\"ask\"" in o_ else "pass"
+    mr = _main_rx_u(ls_)
+    longest = max([len(l) for l in mr] or [0])
+    trs = [l for l in ls_ if "tr -s" in l]
+    alr = [l for l in mr if "alias" in l]
+    if v_ != want: print(name, "bad:verdict %s want %s" % (v_, want))
+    elif longest > 4096: print(name, "bad:main =~ line of %d chars" % longest)
+    elif no_tr and trs: print(name, "bad:%d tr -s lines" % len(trs))
+    elif no_alias_rx and alr: print(name, "bad:alias regex evaluated %d" % len(alr))
+    else: print(name, "ok")
+_rxu("G-TPF-X", "git push" + T * N + " --force origin main", "deny")
+_rxu("G-TPP-X", "git push" + T * N + " origin feat", "pass")
+_rxu("G-TCL-X", "git clean" + T * N + " -fd", "deny")
+_rxu("G-TCO-X", "git checkout" + T * N + " -- .", run("git-safety.sh", "git checkout -- .", UTF)[0])
+_rxu("G-TAL-X", "git config alias.x" + T * N + "\x27!sh\x27", "ask")
+_rxu("G-TALM-X", "git config user.name" + T * N + " pushed", "pass", no_alias_rx=True)
+_rxu("G-SQNV-X", "git commit " + "\x27\x27 " * 43690 + "--no-verify -m x", "deny")
+_rxu("G-SQPNV-X", "git push " + "\x27\x27 " * 43690 + "origin x --no-verify", "deny")
+_rxu("G-SQP-X", "git commit " + "\x27\x27 " * 43690 + "-m x", "pass", no_tr=True)
+def _badcap(name, cap):
+    r_, ls_ = _xt("git push" + T * 2000 + " --force origin main", "e2e" + name, SUPERCHARGER_COLLAPSE_FORK_BYTES=cap)
+    o_ = r_.stdout.decode("utf-8", "replace")
+    den = r_.returncode == 2 or "\"deny\"" in o_
+    trs = [l for l in ls_ if "tr -s" in l]
+    loops = [l for l in ls_ if re.match(r"^\++\d+:main: ", l) and "== *\\ \\ *" in l]
+    print(name, "ok" if den and trs and not loops else "bad:deny=%s tr-s=%d while-tests=%d" % (den, len(trs), len(loops)))
+_badcap("G-CAP-ABC", "abc")
+_badcap("G-CAP-OVF", "99999999999999999999")
+_rxu("G-NOFORK-T", "git commit\t-m x", "pass", no_tr=True)
+# short literal rows: the verdicts must not move with the squeeze
+_short = [("git commit -m x --no-verify", "deny"), ("git commit -anm x", "deny"), ("git commit -m x -n", "deny"),
+    ("git commit -m x\t-n", "deny"), ("git commit -m x\r-n", "deny"), ("git commit -m x \x27--no-verify\x27", "deny"),
+    ("git push origin x --no-verify", "deny"), ("git commit -m x \\\n--no-verify", "deny"), ("git push --no-veri origin x", "deny"),
+    ("git commit -m \"doc --no-verify\"", "pass"), ("git commit -m \x27-n\x27", "pass"), ("git push -n origin x", "pass"),
+    ("git config alias.p \x27push -f\x27", "ask"), ("git config alias.lg log", "pass")]
+_sbad = ["%r=%s" % (c_, run("git-safety.sh", c_, UTF)[0]) for c_, w_ in _short if run("git-safety.sh", c_, UTF)[0] != w_]
+print("G-SHORT", "ok" if not _sbad else "bad:" + "; ".join(_sbad))
 shutil.rmtree(root, ignore_errors=True)
 ' 2>&1)
 
@@ -223,6 +285,32 @@ _row G-CE 'git-safety (UTF-8): git --config-env + 128k pad + alias.x asks'
 _row G-CFG 'git-safety (UTF-8): git config + 128k pad + core.hooksPath <dir> denies'
 _row G-CFGGET 'git-safety (UTF-8): git config --get + 128k pad + core.hooksPath passes'
 _row G-HD 'normalize_cmd (UTF-8, xtrace): padded command with no heredoc skips the head-finder regex behind << and newline globs'
+_row G-TPF 'git-safety (UTF-8): git push + 128k tabs + --force denies, under bound'
+_row G-TPF-X 'git-safety (UTF-8, xtrace): git push + 128k tabs + --force: no main =~ line over 4096 chars, denies'
+_row G-TPP 'git-safety (UTF-8): git push + 128k tabs + origin feat passes, under bound'
+_row G-TPP-X 'git-safety (UTF-8, xtrace): git push + 128k tabs + origin feat: no main =~ line over 4096 chars, passes'
+_row G-TCL 'git-safety (UTF-8): git clean + 128k tabs + -fd blocked, under bound'
+_row G-TCL-X 'git-safety (UTF-8, xtrace): git clean + 128k tabs + -fd: no main =~ line over 4096 chars, denies'
+_row G-TCO 'git-safety (UTF-8): git checkout + 128k tabs + -- . judged like the bare form, under bound'
+_row G-TCO-X 'git-safety (UTF-8, xtrace): git checkout + 128k tabs + -- .: no main =~ line over 4096 chars, bare-form verdict'
+_row G-TAL 'git-safety (UTF-8): git config alias.x + 128k tabs + !sh asks, under bound'
+_row G-TAL-X 'git-safety (UTF-8, xtrace): git config alias.x + 128k tabs + !sh: no main =~ line over 4096 chars, asks'
+_row G-TALM 'git-safety (UTF-8): git config user.name + 128k tabs + pushed passes, under bound'
+_row G-TALM-X 'git-safety (UTF-8, xtrace): git config user.name + 128k tabs: alias regex never evaluated, passes'
+_row G-SQNV 'git-safety (UTF-8): git commit + 43k empty-quote pairs + --no-verify denies, under bound'
+_row G-SQN 'git-safety (UTF-8): git commit -m + 43k empty-quote pairs + -n denies, under bound'
+_row G-SQPNV 'git-safety (UTF-8): git push + 43k empty-quote pairs + --no-verify denies, under bound'
+_row G-SQP 'git-safety (UTF-8): git commit + 43k empty-quote pairs + -m x passes, under bound'
+_row G-SQNV-X 'git-safety (UTF-8, xtrace): git commit + 43k empty-quote pairs + --no-verify: no main =~ line over 4096 chars, denies'
+_row G-SQPNV-X 'git-safety (UTF-8, xtrace): git push + 43k empty-quote pairs + --no-verify: no main =~ line over 4096 chars, denies'
+_row G-SQP-X 'git-safety (UTF-8, xtrace): git commit + 43k empty-quote pairs + -m x: no tr -s fork, no long =~ line, passes'
+_row G-NOFORK-T 'git-safety (UTF-8, xtrace): git commit<TAB>-m x passes with no tr -s fork'
+_row G-TABGIT 'git-safety (UTF-8): git<TAB>push --force origin main denies'
+_row G-TABGIT-L 'git-safety (UTF-8): git<TAB>push --force origin main + 2000 tabs denies'
+_row G-WORDS 'git-safety (UTF-8): git push + 65536 words + origin feat passes, under bound'
+_row G-SHORT 'git-safety (UTF-8): short --no-verify / -n / alias literals keep their verdicts'
+_row G-CAP-ABC 'git-safety (UTF-8, xtrace): SUPERCHARGER_COLLAPSE_FORK_BYTES=abc + 2000 tabs: tr -s arm runs, no bash squeeze loop, denies'
+_row G-CAP-OVF 'git-safety (UTF-8, xtrace): SUPERCHARGER_COLLAPSE_FORK_BYTES=20 digits + 2000 tabs: tr -s arm runs, no bash squeeze loop, denies'
 _row E-CAP 'safety (C, default cap): 128k pad + ls is a "too large" ask, under bound'
 
 report
