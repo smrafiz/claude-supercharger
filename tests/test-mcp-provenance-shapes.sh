@@ -70,7 +70,7 @@ mk r11 "$(python3 -c 'import json;print(json.dumps([{"type":"image","data":"A1b2
 begin_test "12 resource block with <function_calls> -> rc 2"
 mk r12 '[{"type":"resource","resource":{"uri":"x","text":"<function_calls>"}}]'; expect_block r12 "forged function-call block"
 
-begin_test "13 1000 clean ~1 KB blocks (~1.1 MB) -> rc 0 in <5 s; <function_calls> in LAST block -> rc 2"
+begin_test "13 1000 clean ~1 KB blocks (~1.1 MB) -> rc 0 in <5 s (<10 s macOS); <function_calls> in LAST block -> rc 2"
 # Windows runners: ~200 KB for the whole-hook run (stdin read has a 5 s budget); the
 # ~1.1 MB payloads still go straight to the detector below.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) N13=200 ;; *) N13=1000 ;; esac
@@ -82,8 +82,11 @@ for name, last in (("r13a", "clean"), ("r13b", "x <function_calls> y")):
     blocks.append({"type": "text", "text": last})
     json.dump({"session_id": "zz-shapes", "tool_name": "mcp__x__y", "tool_response": blocks}, open("%s/%s.json" % (t, name), "w"))
 PY
+# macOS runners took 5-6 s on the 1.1 MB run (4 reds 2026-12-21, 1 on 2026-12-23). The bound there is
+# 10 s: the hook's own timeout is 120 s, and rc 2 on the LAST block still proves the whole input was read.
+case "$(uname -s)" in Darwin) B13=10 ;; *) B13=5 ;; esac
 S0=$(date +%s); hook r13a; S1=$(date +%s); A_RC=$HOOK_RC; hook r13b
-[ "$A_RC" = 0 ] && [ $((S1 - S0)) -lt 5 ] && [ "$HOOK_RC" = 2 ] && pass || fail "clean rc=$A_RC secs=$((S1 - S0)) last-block rc=$HOOK_RC"
+[ "$A_RC" = 0 ] && [ $((S1 - S0)) -lt "$B13" ] && [ "$HOOK_RC" = 2 ] && pass || fail "clean rc=$A_RC secs=$((S1 - S0)) bound=$B13 last-block rc=$HOOK_RC"
 begin_test "13b detector on the same payloads (N=$N13 blocks): clean silent, last-block flag found"
 det r13a; A_OUT="$DET_OUT"; det r13b
 [ -z "$A_OUT" ] && [[ "$DET_OUT" == *"(pattern: forged function-call block)"* ]] && pass || fail "clean out=$A_OUT flagged=$DET_OUT"
