@@ -148,4 +148,35 @@ expect "git push --tags origin" allow
 expect "git reflog" allow
 expect "git reflog show HEAD" allow
 
+# --- tab and space-run spellings of the same verbs ---------------------------
+# The raw-stdin gate saw `stash<TAB>drop` as the escape \t and two-space runs unsqueezed, so the rules never ran.
+# verdict() builds JSON with printf, so these rows build theirs with jq: the tab is a real tab after decoding.
+verdict_jq() { # command -> BLOCK | ASK | allow
+  local j out rc
+  j=$(jq -cn --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}')
+  out=$(printf '%s' "$j" | bash "$GS" 2>/dev/null); rc=$?
+  if [ "$rc" -eq 2 ]; then echo BLOCK
+  elif printf '%s' "$out" | grep -q '"ask"'; then echo ASK
+  else echo allow; fi
+}
+expect_jq() { # command, expected
+  begin_test "$2: $1"
+  local got; got=$(verdict_jq "$1")
+  [ "$got" = "$2" ] && pass || fail "expected $2, got $got"
+}
+expect_jq $'git reset\t--ha' BLOCK
+expect_jq $'git\t-C /x reset --hard' BLOCK
+expect_jq $'git stash\tdrop' BLOCK
+expect_jq 'git stash  drop' BLOCK
+expect_jq $'git stash\tclear' BLOCK
+expect_jq $'git branch\t-D foo' ASK
+expect_jq 'git branch  -D foo' ASK
+expect_jq 'git branch  --delete --force foo' ASK
+expect_jq $'gh pr\tmerge 1' ASK
+expect_jq 'gh pr  merge 1' ASK
+expect_jq $'git status\t--short' allow
+expect_jq $'git log\t--oneline' allow
+expect_jq 'git branch' allow
+expect_jq 'git stash list' allow
+
 report

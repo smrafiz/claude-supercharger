@@ -37,6 +37,7 @@ case "$_INPUT" in
   *"stash drop"*|*"stash clear"*|*switch*|*reflog*|*prune*|*filter-branch*|\
   *filter-repo*|*worktree*|*rebase*|*"git replace"*|*update-ref*|*commit*|\
   *"branch -f"*|*"branch --force"*|*read-tree*|*alias.*|*send-pack*|*" -B "*|*"pr merge"*|*/merge*|*[hH]ooks[pP]ath*|\
+  *branch[\ \\]*-*|*stash[\ \\]*|*git[\ \\]*replace*|*pr[\ \\]*merge*|*[\ t]-B[\ \\]*|*$'\t'*|\
   *[iI][nN][cC][lL][uU][dD][eE][.iI]*|*GIT_CONFIG*) ;;  # include.path / includeIf, not grep --include=
   # A spliced or continued word (`com''mit`, `g\<newline>it`) hides every verb
   # above from this raw-text gate; normalize_cmd joins it, so let those through.
