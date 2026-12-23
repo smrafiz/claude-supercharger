@@ -4,18 +4,23 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-21 (session `ddc8d265`, after #435 and #436 merged).*
-- master `1a761a73`; last release **v4.5.2**; **4.5.3 HELD by the user** (recommended right after the next git-safety PR merges). New since 2026-12-20: #435 (eval-agents.sh passes each agent's model, budget knob), #436 (git-safety squeezes tab/space runs per segment, glob-gates its -n/--no-verify/alias regexes, non-numeric `SUPERCHARGER_COLLAPSE_FORK_BYTES` falls back to 1024; Opus plan, R1 one SHOULD fixed, R2 clean).
-- Open PRs: this docs PR only. Pending list in priority order: `docs/PENDING-2026-12-21.md`.
-- Next T2 chunk: item 3 (option-abbreviation and tab handling in `normalize_cmd`, plus the same fork-cap check inside `normalize_cmd`). Opus plan done (scratchpad, per-machine); split into PR1 (tabs/space runs + cap) and PR2 (quoting and segment splitting). Details stay out of the public repo until fixed.
-- Keyword eval 2026-12-21: old agents 16/1/1 ($2.99), new 17/1/0 ($3.33); no regression, not a quality measure. Judged eval planned (item 11).
-- CI: `tests/test-mcp-provenance-shapes.sh:86` (<5 s) failed twice on macOS CI for #436, passed on rerun. macOS runners are sometimes not acquired (job cancelled with no steps): rerun.
-- Per-machine (this Mac): installed Supercharger still `091dea72` (not updated to #435/#436). No bash 5 locally.
+*Verified 2026-12-23 (session `5645504d`).*
+- master `6b148519`: #439 `54f4a703` (macOS 10 s bound on the provenance timing row), #438 `0c74fb70` (PR1: TAB-separated git words + option abbreviations, `_sc_fork_cap`, linear sed path above the cap, widened git-safety gate), #437 `6b148519` (docs: `docs/PENDING-2026-12-21.md`). Last release **v4.5.2**; **4.5.3 HELD by the user**, decision due now that #438 is in.
+- #438 proof: local macOS e2e 74/0, test-hooks 697/0, workloss 80/0, collapse fuzz 12/0, shellcheck = master; Opus R1 no MUST/SHOULD (550-cmd fuzz 0 weaker, sed vs bash path 450 cmds 0 diff); CI ubuntu + macOS + Windows dispatch green on `f2b7d3fd`.
+- Open PRs: this docs PR only.
+- Next T2: PR2 of item 3 (remaining git-safety spelling gaps; details private, see the per-machine memory note). Opus plan first.
+- CI: macOS runners often not acquired (job cancelled after 15 min, 0 steps): rerun, took 3 attempts on #438.
+- E-HG1 (`test-leading-trim-e2e.sh:67`) one ubuntu pass-instead-of-deny on 2026-12-21: cause UNKNOWN, not investigated.
+- Per-machine (this Mac): installed Supercharger still `091dea72` (not updated to #435-#439). No bash 5 locally.
 
 ### Log
-#### 2026-12-21 — ddc8d265
-Reran the old-vs-new agent keyword eval (no regression). Merged #435 and #436 (git-safety per-segment squeeze; T2 Opus plan, R1, R2; macOS timing flake and an unacquired runner needed reruns). Opus planned the next git-safety chunk; wrote the prioritised pending list.
-Detail: `docs/PENDING-2026-12-21.md`
+#### 2026-12-23 — 5645504d
+Verified PR1 (gates, fuzz, Opus R1 clean; R2 not needed, no fixes), opened and merged #438. Fixed the macOS provenance timing red as #439. Merged #437. macOS runners failed to start 3 times.
+Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md` (2026-12-23 section)
+
+#### 2026-12-21 — ddc8d265 (deep, shutdown)
+Ran the agent eval (no regression), merged #435 and #436 (Opus R1 SHOULD: non-numeric cap → superlinear path, fixed with tests; R2 clean). Opened docs #437. Opus planned item 3 (7 root causes, 700-command differential, 0 weaker); Sonnet built PR1, uncommitted. macOS `:86` timing row red 4 times; E-HG1 flaked once.
+Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 #### 2026-12-20 — ddc8d265 (deep)
 Merged #431 (docs), #432 (git-safety whitespace collapse; Opus plan, R1-R3 + one user-waived R4; AWS re-probe 0.26 s) and #433 (agents upgrade; T1 R1-R2). First CI red on both from my misses: bash 5 xtrace spells the G-HD glob `== *<<*`, and `configs/commands-shipped.txt` was not regenerated. Installed `091dea72` locally.
@@ -27,10 +32,6 @@ Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 #### 2026-12-17 — ddc8d265 (continued)
 Merged #426 (T5 Windows cap), #427 (mkfifo reverse-shell, Opus R1-R5, 7 dropped detections restored after I measured master vs branch) and #428 (compactors emit the Bash output object; Opus R1 found an env-size MUST, R2 a timing-trap SHOULD). Windows dispatch caught two test-only issues, both fixed: T5 on a stale base, and a CRLF-inflated env-cap row (a diag probe branch showed the hook was fine). Closed stale #418; deleted `probe/diag-trace-win`.
-Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
-
-#### 2026-12-15 — ddc8d265 (deep)
-E3 (#422) and the Claude Docs provenance/truncator crash fix (#423) merged (Opus plan, Sonnet build, R1+R2 each); installed copy updated and replay-verified. Windows gate caught a CRLF byte-compare in the new test; ubuntu caught the 131072-byte env-string cap on a 128k pad. mkfifo rating fix built (`54f760fa`); Opus R1 found 2 MUST, fix round pending the user's window ruling. Memory pass: 7 entries updated, 1 created.
 Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 ### Per-machine / per-account facts
