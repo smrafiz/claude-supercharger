@@ -539,6 +539,49 @@ N=$(grep -c 'Claude Supercharger' "$HOME/.claude/CLAUDE.md")
 [ "$N" = "1" ] && pass || fail "managed block appears $N times"
 teardown_test_home
 
+# --- end marker: content after the block is not part of it -------------------
+_TO=$'<!-- TOKEN_OPTIMIZER:MODEL_ROUTING -->\n## Model routing\n<!-- /TOKEN_OPTIMIZER:MODEL_ROUTING -->\n'
+_BLK=$'# --- Claude Supercharger v4.5.2 ---\n# hdr\n\nbody\n| Git worktree | superpowers:using-git-worktrees |\n'
+_END=$'# --- End Claude Supercharger ---\n'
+
+begin_test "sc-toggle: off leaves content after the end marker, saves just the block (T1)"
+_setup
+printf '# My notes\nkeep\n\n%s%s\n%s' "$_BLK" "$_END" "$_TO" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+SD=$(find "$HOME/.claude" -name claude-md-block.txt | head -1)
+if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s' "$_TO")" ] \
+   && [ -n "$SD" ] && [ "$(cat "$SD")" = "$(printf '%s%s' "$_BLK" "$_END")" ]; then pass
+else fail "left: $(cat "$HOME/.claude/CLAUDE.md") / saved: $( [ -n "$SD" ] && cat "$SD")"; fi
+teardown_test_home
+
+begin_test "sc-toggle: off then on with foreign content is byte-identical (T2)"
+_setup
+printf '# My notes\nkeep\n\n%s%s\n%s' "$_BLK" "$_END" "$_TO" > "$HOME/.claude/CLAUDE.md"
+cp "$HOME/.claude/CLAUDE.md" "$HOME/orig"
+bash "$TOGGLE" off >/dev/null 2>&1; bash "$TOGGLE" on >/dev/null 2>&1
+cmp -s "$HOME/orig" "$HOME/.claude/CLAUDE.md" && pass || fail "round trip changed the file"
+teardown_test_home
+
+begin_test "sc-toggle: edit while off, then on, re-adds one block at the end (T3)"
+_setup
+printf '# My notes\nkeep\n\n%s%s\n%s' "$_BLK" "$_END" "$_TO" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf '\n# ADDED\n' >> "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s\n# ADDED\n\n%s%s' "$_TO" "$_BLK" "$_END")" ]; then pass
+else fail "got: $(cat "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
+begin_test "sc-toggle: off on an end-marker-less block stops at its last template line (T5)"
+_setup
+printf '# My notes\nkeep\n\n%s\n%s' "$_BLK" "$_TO" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+SD=$(find "$HOME/.claude" -name claude-md-block.txt | head -1)
+if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s' "$_TO")" ] \
+   && [ -n "$SD" ] && [ "$(tail -1 "$SD")" = '# --- End Claude Supercharger ---' ]; then pass
+else fail "left: $(cat "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
 begin_test "sc-toggle: off is safe when settings.json has no hooks at all"
 _setup
 printf '{"env":{"A":"B"}}' > "$HOME/.claude/settings.json"

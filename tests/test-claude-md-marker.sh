@@ -13,9 +13,10 @@
 #     one run earlier. That warning, seen on a real Windows desktop, is what
 #     surfaced this.
 #
-# NOT covered here, and open by decision rather than oversight: content a user
-# appends AFTER the managed block is still removed on re-install (the merge path
-# deletes to EOF), and uninstall restores a backup that may itself contain a block.
+# Since the end marker (`# --- End Claude Supercharger ---`) content a user or
+# another tool appends AFTER the managed block survives re-install; the rows at the
+# bottom pin that. Still not covered: uninstall restores a backup that may itself
+# contain a block.
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
@@ -123,6 +124,85 @@ bash "$REPO_DIR/install.sh" --mode full --roles developer \
   --config merge --settings merge --economy lean >/dev/null 2>&1
 _first=$(head -1 "$HOME/.claude/CLAUDE.md")
 case "$_first" in "# --- Claude Supercharger"*) pass ;; *) fail "first line is '$_first', not the block marker";; esac
+teardown_test_home
+
+# --- end marker (content after the block survives) --------------------------
+_TO=$'<!-- TOKEN_OPTIMIZER:MODEL_ROUTING -->\n## Model routing\nuse haiku\n<!-- /TOKEN_OPTIMIZER:MODEL_ROUTING -->\n'
+_merge() { bash "$REPO_DIR/install.sh" --mode full --roles developer \
+             --config merge --settings merge --economy lean 2>&1; }
+
+begin_test "a fresh deploy install closes the block with an end marker"
+setup_test_home
+bash "$REPO_DIR/install.sh" --mode full --roles developer \
+  --config deploy --settings deploy --economy lean >/dev/null 2>&1
+[ "$(tail -1 "$HOME/.claude/CLAUDE.md")" = '# --- End Claude Supercharger ---' ] && pass \
+  || fail "last line: $(tail -1 "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "merge on an absent CLAUDE.md writes the block, no leading blank"
+setup_test_home
+_merge >/dev/null
+[ "$(head -1 "$HOME/.claude/CLAUDE.md")" != "" ] && grep -q '^# --- End Claude Supercharger ---$' "$HOME/.claude/CLAUDE.md" \
+  && pass || fail "head: $(head -1 "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "merge keeps content another tool appended after the end marker"
+setup_test_home
+mkdir -p "$HOME/.claude"
+_merge >/dev/null
+printf '\n%s' "$_TO" >> "$HOME/.claude/CLAUDE.md"
+_merge >/dev/null
+if [ "$(tail -n 4 "$HOME/.claude/CLAUDE.md")" = "$(printf '%s' "$_TO")" ] \
+   && [ "$(grep -c "$MARKER" "$HOME/.claude/CLAUDE.md")" = 1 ]; then pass
+else fail "tail: $(tail -n 5 "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
+begin_test "merge over a pre-end-marker block keeps content appended after it (real bug)"
+# The v4.5.2 shape: start marker, template, NO end marker, foreign block after.
+setup_test_home
+mkdir -p "$HOME/.claude"
+{ printf '# My notes\nkeep\n\n'
+  printf '# --- Claude Supercharger v4.5.2 ---\n# Do not edit below this line. Managed by Supercharger.\n# To remove: run uninstall.sh or delete this block.\n\n'
+  cat "$REPO_DIR/configs/universal/CLAUDE.md"
+  printf '\n%s' "$_TO"; } > "$HOME/.claude/CLAUDE.md"
+OUT=$(_merge)
+if grep -q 'TOKEN_OPTIMIZER:MODEL_ROUTING' "$HOME/.claude/CLAUDE.md" \
+   && grep -q '^keep$' "$HOME/.claude/CLAUDE.md" \
+   && [ "$(grep -c "$MARKER" "$HOME/.claude/CLAUDE.md")" = 1 ] \
+   && ! printf '%s' "$OUT" | grep -q 'legacy unmarked'; then pass
+else fail "foreign block lost or block stacked: $(tail -n 6 "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
+begin_test "merge keeps a user line that starts like a legacy header, and raises no legacy warning"
+setup_test_home
+mkdir -p "$HOME/.claude"
+printf '# My rules\n# Claude Supercharger v4 tips: use /sc off\nkeep A\n\n# --- Claude Supercharger v4.5.3 ---\nx\n# --- End Claude Supercharger ---\n\nTOKEN OPT keep B\n' > "$HOME/.claude/CLAUDE.md"
+OUT=$(_merge)
+if grep -q 'tips: use /sc off' "$HOME/.claude/CLAUDE.md" && grep -q '^keep A$' "$HOME/.claude/CLAUDE.md" \
+   && grep -q '^TOKEN OPT keep B$' "$HOME/.claude/CLAUDE.md" \
+   && [ "$(grep -c "$MARKER" "$HOME/.claude/CLAUDE.md")" = 1 ] \
+   && ! printf '%s' "$OUT" | grep -q 'legacy unmarked' && [ ! -e "$HOME/.claude/CLAUDE.md.legacy-bak" ]; then pass
+else fail "lost user lines: $(cat "$HOME/.claude/CLAUDE.md" | head -n 8)"; fi
+teardown_test_home
+
+begin_test "merge backs up a file whose old block had to be dropped to EOF"
+setup_test_home
+mkdir -p "$HOME/.claude"
+printf 'u\n\n# --- Claude Supercharger v1 ---\nold\n\nmy appended notes\n' > "$HOME/.claude/CLAUDE.md"
+_merge >/dev/null
+if grep -q 'my appended notes' "$HOME/.claude/CLAUDE.md.pre-end-marker-bak" 2>/dev/null; then pass
+else fail "no backup holding the dropped text"; fi
+teardown_test_home
+
+begin_test "a second merge changes nothing (idempotent) with foreign content present"
+setup_test_home
+mkdir -p "$HOME/.claude"
+printf '# My notes\nkeep\n' > "$HOME/.claude/CLAUDE.md"
+_merge >/dev/null
+printf '\n%s' "$_TO" >> "$HOME/.claude/CLAUDE.md"
+_merge >/dev/null; cp "$HOME/.claude/CLAUDE.md" "$HOME/once"
+_merge >/dev/null
+cmp -s "$HOME/once" "$HOME/.claude/CLAUDE.md" && pass || fail "second merge altered the file"
 teardown_test_home
 
 report

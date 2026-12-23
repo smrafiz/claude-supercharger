@@ -77,10 +77,11 @@ EOF
   return 1
 }
 
-# First line of the Supercharger managed block, either marker form.
-_marker_line() {
-  [ -f "$CLAUDE_MD" ] || { echo ""; return; }
-  grep -nE '^# --- Claude Supercharger|^# Claude Supercharger v' "$CLAUDE_MD" 2>/dev/null | head -1 | cut -d: -f1
+# The managed block's start, end and shape are decided in ONE place, shipped next
+# to this script, so install, uninstall and this toggle agree where the block ends.
+_BLOCK_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/claude_md_block.py"
+_has_block() {
+  [ -f "$CLAUDE_MD" ] && [ -f "$_BLOCK_PY" ] && python3 "$_BLOCK_PY" has "$CLAUDE_MD" 2>/dev/null
 }
 
 # --- MCP servers -----------------------------------------------------------
@@ -473,22 +474,12 @@ case "${1:-status}" in
     #   claude-md-left.txt   what we left behind, the yardstick for "changed"
     if [ -f "$CLAUDE_MD" ]; then
       cp "$CLAUDE_MD" "$STATE_DIR/claude-md.txt" 2>/dev/null || true
-      ML=$(_marker_line)
-      if [ -n "$ML" ]; then
-        tail -n "+$ML" "$CLAUDE_MD" > "$STATE_DIR/claude-md-block.txt" 2>/dev/null || true
-      fi
-      if [ -n "$ML" ]; then
-        if [ "$ML" -le 1 ]; then
-          # Whole file is Supercharger (deploy mode) → default Claude has none.
-          : > "$CLAUDE_MD"
-        else
-          # Merge install → keep the user's own content above the marker.
-          head -n "$((ML - 1))" "$CLAUDE_MD" > "$CLAUDE_MD.sctmp" 2>/dev/null \
-            && mv "$CLAUDE_MD.sctmp" "$CLAUDE_MD"
-          # trim trailing blank lines
-          awk 'NF{p=NR} {L[NR]=$0} END{for(i=1;i<=p;i++) print L[i]}' "$CLAUDE_MD" > "$CLAUDE_MD.sctmp" 2>/dev/null \
-            && mv "$CLAUDE_MD.sctmp" "$CLAUDE_MD"
-        fi
+      if _has_block; then
+        # Only the block goes (start marker to end marker); the user's content
+        # above it and anything another tool appended below it stays. A file that
+        # is all block (deploy mode) ends up empty, as default Claude has none.
+        python3 "$_BLOCK_PY" extract "$CLAUDE_MD" > "$STATE_DIR/claude-md-block.txt" 2>/dev/null || true
+        python3 "$_BLOCK_PY" remove "$CLAUDE_MD" 2>/dev/null || true
       fi
       # Record exactly what off leaves behind, so `on` can tell whether the file
       # was touched since.
@@ -568,13 +559,9 @@ EOF
       if [ -f "$STATE_DIR/claude-md-left.txt" ] && [ -f "$STATE_DIR/claude-md-block.txt" ] \
          && ! cmp -s "$CLAUDE_MD" "$STATE_DIR/claude-md-left.txt"; then
         # Changed while off: keep what is there now and put the block back after
-        # it, rather than reinstating a stale copy of the whole file.
-        {
-          cat "$CLAUDE_MD" 2>/dev/null
-          printf '\n'
-          cat "$STATE_DIR/claude-md-block.txt"
-        } > "$CLAUDE_MD.sctmp" 2>/dev/null \
-          && mv "$CLAUDE_MD.sctmp" "$CLAUDE_MD" 2>/dev/null \
+        # it, rather than reinstating a stale copy of the whole file. The helper
+        # replaces a block the user re-added meanwhile instead of duplicating it.
+        python3 "$_BLOCK_PY" replace "$CLAUDE_MD" "$STATE_DIR/claude-md-block.txt" 2>/dev/null \
           && _CMD_MERGED=1
       else
         cp "$STATE_DIR/claude-md.txt" "$CLAUDE_MD" 2>/dev/null || true

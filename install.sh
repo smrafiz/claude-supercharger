@@ -416,6 +416,19 @@ create_backup
 ROLES_LIST=$(format_roles_list)
 MODE_LABEL=$(capitalize "$MODE")
 
+# The managed block, start marker to end marker. Deploy and merge both write it
+# from here so every reader (uninstall.sh, sc-toggle.sh, input-budget.sh) sees
+# one shape. The end marker follows the template's last line directly.
+sc_block_content() {
+  echo "# --- Claude Supercharger v${VERSION} ---"
+  echo "# Do not edit below this line. Managed by Supercharger."
+  echo "# To remove: run uninstall.sh or delete this block."
+  echo ""
+  sed -e "s/{{ROLES}}/$ROLES_LIST/g" -e "s/{{MODE}}/$MODE_LABEL/g" -e "s/{{VERSION}}/v${VERSION}/g" \
+    "$SCRIPT_DIR/configs/universal/CLAUDE.md"
+  echo "# --- End Claude Supercharger ---"
+}
+
 if [[ "$CLAUDE_MD_ACTION" == "deploy" || "$CLAUDE_MD_ACTION" == "replace" ]]; then
   # v2.26.72: write the SAME wrapper the merge path appends. This branch used to
   # write the bare template, so a fresh install produced a CLAUDE.md that nothing
@@ -428,50 +441,41 @@ if [[ "$CLAUDE_MD_ACTION" == "deploy" || "$CLAUDE_MD_ACTION" == "replace" ]]; th
   #   - that legacy rule deletes from the H1 to EOF, so anything a user appended
   #     after the block went with it (backed up, but gone from the live file).
   # One writer, one marker, so every reader agrees.
-  {
-    echo "# --- Claude Supercharger v${VERSION} ---"
-    echo "# Do not edit below this line. Managed by Supercharger."
-    echo "# To remove: run uninstall.sh or delete this block."
-    echo ""
-    sed -e "s/{{ROLES}}/$ROLES_LIST/g" -e "s/{{MODE}}/$MODE_LABEL/g" -e "s/{{VERSION}}/v${VERSION}/g" \
-      "$SCRIPT_DIR/configs/universal/CLAUDE.md"
-  } > "$HOME/.claude/CLAUDE.md"
+  sc_block_content > "$HOME/.claude/CLAUDE.md"
   success "Universal config installed"
 elif [[ "$CLAUDE_MD_ACTION" == "merge" ]]; then
-  # Remove existing Supercharger block if present
-  if grep -q "^# --- Claude Supercharger" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
-    sed -i.bak '/^# --- Claude Supercharger/,$d' "$HOME/.claude/CLAUDE.md"
-    rm -f "$HOME/.claude/CLAUDE.md.bak"
-  fi
-  # Strip legacy unmarked Supercharger block (pre-v2.3 installs merged content
-  # without wrapper markers — survives updates and duplicates ~70 lines / ~3KB
-  # into every session's context). Backup first, then delete from the H1 to EOF.
-  if grep -q "^# Claude Supercharger v" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
-    cp "$HOME/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md.legacy-bak"
-    sed -i.tmp '/^# Claude Supercharger v/,$d' "$HOME/.claude/CLAUDE.md"
-    rm -f "$HOME/.claude/CLAUDE.md.tmp"
+  # The block now carries an END marker, so only the block is replaced and
+  # whatever another tool appended after it (a Token Optimizer section, say)
+  # survives. All the finding/stripping/blank-line logic lives in one place,
+  # tools/claude_md_block.py, shared with uninstall.sh, sc-toggle.sh and
+  # input-budget.sh. It also migrates blocks written before the end marker
+  # existed, and stops them at their last template line instead of at EOF.
+  CM="$HOME/.claude/CLAUDE.md"
+  BLOCK_PY="$SCRIPT_DIR/tools/claude_md_block.py"
+  BLOCK_TMP=$(mktemp "$HOME/.claude/.sc-block.XXXXXX")
+  sc_block_content > "$BLOCK_TMP"
+  # Pre-v2.3 installs merged content without wrapper markers (~70 lines / ~3KB
+  # into every session's context). Back up first, then the helper drops the
+  # block from its H1 to EOF.
+  if [ -f "$CM" ] && [ "$(python3 "$BLOCK_PY" shape "$CM" 2>/dev/null)" = "legacy" ]; then
+    cp "$CM" "$CM.legacy-bak"
     warn "Stripped legacy unmarked Supercharger block from ~/.claude/CLAUDE.md (backup at .legacy-bak)"
   fi
-  # v4.1.19: drop the blank lines the stripped block left behind. The block is
-  # appended after one separator line, but only the block was ever deleted, so
-  # each update grew the file by that line: a real ~/.claude/CLAUDE.md reached
-  # 164 blank lines above the block with nothing else in it.
-  # Same trailing-blank trim uninstall.sh uses.
-  if [ -f "$HOME/.claude/CLAUDE.md" ]; then
-    sed -i.bak -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$HOME/.claude/CLAUDE.md"
-    rm -f "$HOME/.claude/CLAUDE.md.bak"
+  # An end-marker-less block with no known last line can only be dropped up to
+  # the next block or EOF, which may include text the user appended: keep a copy.
+  if [ -f "$CM" ] && python3 "$BLOCK_PY" lossy "$CM" 2>/dev/null; then
+    cp "$CM" "$CM.pre-end-marker-bak"
+    warn "Replaced an old Supercharger block that had no end marker; backup at ~/.claude/CLAUDE.md.pre-end-marker-bak"
   fi
-  # Append full Supercharger config below marker; separate it from user content
-  # only when there is user content to separate it from.
-  {
-    [ -s "$HOME/.claude/CLAUDE.md" ] && echo ""
-    echo "# --- Claude Supercharger v${VERSION} ---"
-    echo "# Do not edit below this line. Managed by Supercharger."
-    echo "# To remove: run uninstall.sh or delete this block."
-    echo ""
-    sed -e "s/{{ROLES}}/$ROLES_LIST/g" -e "s/{{MODE}}/$MODE_LABEL/g" -e "s/{{VERSION}}/v${VERSION}/g" \
-      "$SCRIPT_DIR/configs/universal/CLAUDE.md"
-  } >> "$HOME/.claude/CLAUDE.md"
+  # v4.1.19: the helper also drops the blank lines a stripped block leaves
+  # behind (each update used to grow the file by one: 164 blank lines in a real
+  # file) and separates the block from user content by exactly one blank line.
+  if ! python3 "$BLOCK_PY" replace "$CM" "$BLOCK_TMP"; then
+    rm -f "$BLOCK_TMP"
+    error "Could not update the Supercharger block in ~/.claude/CLAUDE.md (file left as it was)"
+    exit 1
+  fi
+  rm -f "$BLOCK_TMP"
   success "Universal config merged (your CLAUDE.md preserved)"
 elif [[ "$CLAUDE_MD_ACTION" == "skip" ]]; then
   info "Skipped CLAUDE.md"

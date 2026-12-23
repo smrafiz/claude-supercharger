@@ -181,4 +181,34 @@ printf 'y\nn\n' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
 [ "$(_sc_left)" = "0" ] && _user_kept && pass || fail "supercharger entries remain or user hook lost"
 teardown_test_home
 
+# --- content after the end marker survives uninstall ---
+_TO=$'<!-- TOKEN_OPTIMIZER:MODEL_ROUTING -->\n## Model routing\n<!-- /TOKEN_OPTIMIZER:MODEL_ROUTING -->\n'
+_uninstall_claude_md() {  # $1 = CLAUDE.md content (printf format), runs uninstall
+  setup_test_home
+  mkdir -p "$HOME/.claude"
+  echo '{}' > "$HOME/.claude/settings.json"
+  printf "$1" > "$HOME/.claude/CLAUDE.md"
+  printf 'yn' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
+}
+_BLK='# --- Claude Supercharger v4.5.2 ---\n# hdr\n\nbody\n| Git worktree | superpowers:using-git-worktrees |\n'
+_END='# --- End Claude Supercharger ---\n'
+
+begin_test "uninstall: content after the end marker survives (U3)"
+_uninstall_claude_md "${_BLK}${_END}\n$_TO"
+[ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '%s' "$_TO")" ] && pass \
+  || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "uninstall: user content on both sides of the block (U4)"
+_uninstall_claude_md "# Mine\nkeep\n${_BLK}${_END}\n$_TO"
+[ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# Mine\nkeep\n\n%s' "$_TO")" ] && pass \
+  || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "uninstall: end-marker-less block ends at its last template line (U5)"
+_uninstall_claude_md "# Mine\nkeep\n${_BLK}\n$_TO"
+[ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# Mine\nkeep\n\n%s' "$_TO")" ] && pass \
+  || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
 report

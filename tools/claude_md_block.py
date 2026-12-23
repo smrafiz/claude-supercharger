@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Find, replace and remove the Supercharger managed block in ~/.claude/CLAUDE.md.
+
+One implementation for install.sh, uninstall.sh, sc-toggle.sh and input-budget.sh,
+so every reader agrees where the block ends. The block is
+
+    # --- Claude Supercharger vX ---      (start marker)
+    ...
+    # --- End Claude Supercharger ---     (end marker)
+
+Blocks written before the end marker existed have no end, and every reader used
+to treat them as running to EOF, deleting whatever another tool appended after
+them. Those are migrated: the old block ends at the first rule that hits
+
+  1. the last line of the shipped template (ANCHORS), inclusive;
+  2. the line before a foreign `<!-- NAME -->` opener;
+  3. the next start marker, or EOF.
+
+Usage:
+  claude_md_block.py replace FILE BLOCKFILE   swap every block for BLOCKFILE
+  claude_md_block.py remove FILE              delete every block
+  claude_md_block.py extract FILE             print the first block
+  claude_md_block.py has FILE                 exit 0 if a block exists
+  claude_md_block.py shape FILE               print marked|anchor|opener|eof|legacy
+  claude_md_block.py lossy FILE               exit 0 if replace/remove would drop an
+                                              end-marker-less block to EOF (rule 3)
+
+Files are handled as bytes, so foreign CRLF content is never normalised.
+"""
+import os
+import re
+import sys
+import tempfile
+
+START_PREFIX = b'# --- Claude Supercharger'
+LEGACY_PREFIX = b'# Claude Supercharger v'
+END_MARKER = b'# --- End Claude Supercharger ---'
+# Last line of the shipped template, one entry per revision. Add the new last
+# line when the template changes; never remove an old one.
+ANCHORS = [b'| Git worktree | superpowers:using-git-worktrees |']
+OPENER = re.compile(rb'^<!--\s*[A-Z][A-Z0-9_]*(:[A-Z0-9_]+)*\s*-->$')
+MAX_BLOCKS = 10
+
+
+def _strip(line):
+    return line.rstrip(b'\r\n \t')
+
+
+def _blank(line):
+    return not line.strip()
+
+
+def _lines(data):
+    return data.splitlines(keepends=True)
+
+
+def _find_start(lines, begin=0, legacy=True):
+    for i in range(begin, len(lines)):
+        if lines[i].startswith(START_PREFIX):
+            return i, 'marked'
+    # A `# Claude Supercharger v` line is only a pre-v2.3 block when the file has
+    # no start marker at all: otherwise it is the user's own text.
+    if legacy and begin == 0:
+        for i, ln in enumerate(lines):
+            if ln.startswith(LEGACY_PREFIX):
+                return i, 'legacy'
+    return None
+
+
+def _next_start(lines, s):
+    for i in range(s + 1, len(lines)):
+        if lines[i].startswith(START_PREFIX):
+            return i
+    return len(lines)
+
+
+def _block_at(lines, s):
+    limit = _next_start(lines, s)
+    for i in range(s + 1, limit):
+        if _strip(lines[i]) == END_MARKER:
+            return s, i + 1, 'marked'
+    for i in range(s + 1, limit):
+        if _strip(lines[i]) in ANCHORS:
+            return s, i + 1, 'anchor'
+    for i in range(s + 1, limit):
+        if OPENER.match(_strip(lines[i])):
+            e = i
+            while e > s + 1 and _blank(lines[e - 1]):
+                e -= 1
+            return s, e, 'opener'
+    e = limit
+    while e > s + 1 and _blank(lines[e - 1]):
+        e -= 1
+    return s, e, 'eof'
+
+
+def _block(lines, begin=0, legacy=True):
+    """-> (start, end_exclusive, shape) over line indexes, or None."""
+    st = _find_start(lines, begin, legacy)
+    if st is None:
+        return None
+    s, kind = st
+    if kind == 'legacy':
+        return s, len(lines), 'legacy'
+    b = _block_at(lines, s)
+    # A start marker whose block would only end at a LATER start marker that has
+    # a proper end marker of its own is quoted text (a fenced example in the
+    # user's notes), not a block: skip it.
+    while b[2] == 'eof' and b[1] <= _next_start(lines, s) < len(lines):
+        n = _next_start(lines, s)
+        nb = _block_at(lines, n)
+        if nb[2] != 'marked':
+            break
+        s = n
+        b = nb
+    return b
+
+
+def bounds(data):
+    """-> (start_byte, end_byte_exclusive, shape) for the first block, or None."""
+    lines = _lines(data)
+    b = _block(lines)
+    if b is None:
+        return None
+    s, e, shape = b
+    return sum(map(len, lines[:s])), sum(map(len, lines[:e])), shape
+
+
+def _nl(line):
+    return line if line.endswith((b'\n', b'\r')) else line + b'\n'
+
+
+def _trim(lines, lead, trail=True):
+    lines = list(lines)
+    while trail and lines and _blank(lines[-1]):
+        lines.pop()
+    while lead and lines and _blank(lines[0]):
+        lines.pop(0)
+    return [_nl(x) for x in lines]
+
+
+def _note(msg):
+    sys.stderr.write('claude_md_block: note: ' + msg + '\n')
+
+
+def _strip_blocks(data, quiet=False):
+    """-> (lines before first block, lines after all blocks, shape of the first,
+    whether an end-marker-less block was dropped to its next start / EOF)."""
+    lines = _lines(data)
+    first = None
+    lossy = False
+    for _ in range(MAX_BLOCKS):
+        # Later passes look for marked starts at or after the first block only:
+        # the legacy `# Claude Supercharger v` search is for the first pass.
+        b = _block(lines, 0 if first is None else first[0], first is None)
+        if b is None:
+            break
+        s, e, shape = b
+        if shape == 'eof' and any(not _blank(x) for x in lines[s + 1:e]):
+            lossy = True
+            if not quiet:
+                _note('no end marker or known last line found; removed everything '
+                      'from the start marker to the next block or end of file')
+        if first is None:
+            first = (s, shape)
+        del lines[s:e]
+    if first is None:
+        return None
+    s, shape = first
+    return lines[:s], lines[s:], shape, lossy
+
+
+def replace(data, block):
+    block = _nl(block) if block and not block.endswith(b'\n') else block
+    r = _strip_blocks(data)
+    if r is None:
+        keep = _trim(_lines(data), lead=False)
+        return b''.join(keep) + (b'\n' if keep else b'') + block
+    before, after = r[0], r[1]
+    before = _trim(before, lead=False)
+    after = _trim(after, lead=True)
+    return (b''.join(before) + (b'\n' if before else b'') + block
+            + (b'\n' if after else b'') + b''.join(after))
+
+
+def remove(data):
+    r = _strip_blocks(data)
+    if r is None:
+        return data
+    before, after = r[0], r[1]
+    before = _trim(before, lead=False)
+    after = _trim(after, lead=True)
+    return b''.join(before) + (b'\n' if before and after else b'') + b''.join(after)
+
+
+def extract(data):
+    lines = _lines(data)
+    b = _block(lines)
+    if b is None:
+        return b''
+    s, e, shape = b
+    out = b''.join(_nl(x) for x in lines[s:e])
+    # A block that ended at its template's last line, or at a foreign opener, is
+    # closed here so what is saved always has an end marker. An EOF/next-start
+    # block has no known extent: left as found.
+    if shape in ('anchor', 'opener'):
+        out += END_MARKER + b'\n'
+    return out
+
+
+def _read(path):
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except FileNotFoundError:
+        return b''
+
+
+def _write(path, data):
+    path = os.path.realpath(path)
+    d = os.path.dirname(path) or '.'
+    fd, tmp = tempfile.mkstemp(dir=d, prefix='.claude_md_block.')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        if os.path.exists(path):
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv):
+    if len(argv) < 3:
+        sys.stderr.write(__doc__)
+        return 2
+    cmd, path = argv[1], argv[2]
+    data = _read(path)
+    if cmd == 'replace' and len(argv) == 4:
+        with open(argv[3], 'rb') as f:
+            _write(path, replace(data, f.read()))
+        return 0
+    if cmd == 'remove':
+        if bounds(data) is not None:
+            _write(path, remove(data))
+        return 0
+    if cmd == 'extract':
+        sys.stdout.buffer.write(extract(data))
+        return 0
+    if cmd == 'has':
+        return 0 if bounds(data) is not None else 1
+    if cmd == 'shape':
+        b = bounds(data)
+        if b is not None:
+            sys.stdout.write(b[2] + '\n')
+        return 0
+    if cmd == 'lossy':
+        # exit 0 when replace/remove would discard an end-marker-less block of
+        # unknown extent (rule 3), so the caller can back the file up first.
+        r = _strip_blocks(data, quiet=True)
+        return 0 if r is not None and r[3] else 1
+    sys.stderr.write(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

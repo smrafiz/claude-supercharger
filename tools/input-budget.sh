@@ -36,8 +36,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-IB_MODE="$MODE" IB_DIR="$DIR" python3 - <<'PY'
+IB_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IB_MODE="$MODE" IB_DIR="$DIR" IB_TOOLS="$IB_TOOLS" python3 - <<'PY'
 import json, os, re, sys
+sys.path.insert(0, os.environ['IB_TOOLS'])
+from claude_md_block import bounds
 home = os.environ.get('HOME') or os.path.expanduser('~')  # $HOME first: Windows expanduser reads %USERPROFILE%
 cwd = os.path.realpath(os.environ['IB_DIR'])
 FENCE = '`' * 3
@@ -129,9 +132,12 @@ def ours(group, p):
 
 def sc_block_bytes(p):
     """Only the managed block of ~/.claude/CLAUDE.md is Supercharger's."""
-    t = read(p) or ''
-    i = t.find('# --- Claude Supercharger')
-    return len(t[i:].encode()) if i >= 0 else 0
+    # Start marker to end marker, decided by the same helper install/uninstall use;
+    # content another tool appended after the block is not Supercharger's.
+    try:
+        with open(p, 'rb') as f: b = bounds(f.read())
+    except OSError: return 0
+    return b[1] - b[0] if b else 0
 
 budget = os.environ.get('SUPERCHARGER_INPUT_BUDGET_KB')
 if not budget:
