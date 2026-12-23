@@ -1,4 +1,68 @@
-## Handoff — claude-supercharger — 2026-12-20 (session ddc8d265, deep)
+## Handoff — claude-supercharger — 2026-12-23 (session 5645504d, continuing ddc8d265's brief)
+
+- PR1 verified on macOS: e2e 74/0, test-hooks 697/0, workloss 80/0, collapse fuzz 12/0 (all rc 0), shellcheck counts = master. Opus R1: no MUST/SHOULD; R2 skipped (no fix diff).
+- Merged #439 `54f4a703` (macOS bound 10 s on the provenance 1.1 MB timing row; security half unchanged), #438 `0c74fb70` (PR1), #437 `6b148519`.
+- R1 pre-existing finding: one more option-spelling gap passes git-safety on master and PR1 (reproduced). Details in the private memory note only.
+- What failed: macOS runners not acquired 3 times (0 steps, cancelled after 15 min); reruns fixed it.
+- Next: user decides 4.5.3; then PR2 (Opus plan first); E-HG1 read-only investigation; update this Mac's install.
+
+## Handoff — claude-supercharger — 2026-12-21 18:20 (session ddc8d265, shutdown update)
+
+### State at shutdown (verified 18:13–18:20)
+- Master `1a761a73` (#436 merged). Master push CI 50771291570 rerun: ubuntu GREEN (E-HG1 passed), Windows green, macOS RED only on `tests/test-mcp-provenance-shapes.sh:86` timing (`secs=6`, bound 5 s; 4th failure today).
+- E-HG1 (`tests/test-leading-trim-e2e.sh:67`) failed once on ubuntu (verdict pass, want deny), then passed. Root cause UNKNOWN. Investigate read-only (suspect shared state between parallel tests).
+- Branch `fix/normalize-tab-abbrev` (from `1a761a73`): PR1 (item 3, R1/R2/R3/R7 of the Opus plan) UNCOMMITTED in the working tree, 6 files, +131/-16: cmd-normalize.sh, git-safety.sh, test-git-safety-collapse-fuzz.sh, test-git-workloss-family.sh, test-hooks.sh, test-leading-trim-e2e.sh. Sonnet builder (af92335f0839dc41a) FINISHED, reported PARTIAL (claims UNVERIFIED by me): test-hooks 697/0, e2e 74/0, workloss 80/0, claude-skills 21/0, fail-closed 2/0; new rows fail on master (workloss 10, hooks 5, e2e 6); full suite (fuzz skipped) 10638/1, the 1 = G2SP timing under load avg 27-95; shellcheck counts equal master. NOT run: fuzz. Builder RISKs: new 131k rows sit near the 3000 ms floor; sed path is line-based (`\n--force=` not rewritten, segments split anyway, untested); bash 5/Windows not run. Full report: `~/.claude/supercharger/scope/subagent-reports/af92335f0839dc41a.md`.
+- Opus plan text: `/private/tmp/claude-501/s/336519787901/scratchpad/plan-abbr/PLAN.md` (scratchpad, may be lost on reboot; the plan summary is in the transcript ddc8d265 jsonl).
+- Docs PR #437 (`b1db13b0`) open: macOS red on the same `:86` timing row; everything else green. Not merged.
+- 4.5.3 release HELD. Autopilot expired 17:31.
+
+### Next, in order
+1. Read the builder report; `git diff` review by me; run gates unpiped (e2e, test-hooks, workloss-family, fuzz ~40 min, shellcheck).
+2. Opus R1 full diff → triage → R2 fix diff only. Then commit `--only`, show stat, push/PR on the user's word, Windows dispatch `gh workflow run ci.yml --ref fix/normalize-tab-abbrev`.
+3. Small PR: relax the `:86` macOS timing bound. Then #437 rerun/merge.
+4. E-HG1 read-only investigation (Sherlock).
+
+### Done 2026-12-21
+- Agent eval: old 49fec70e 16/1/1 $2.9865; new 952d284e 17/1/0 $3.3331. No regression.
+- #435 `952d284e`, #436 `1a761a73` merged (squash, `--match-head-commit`). #437 opened.
+- Opus T2 plan for item 3 → `.claude/PLAN-pr1-tab-abbrev.md`. PR1 built (uncommitted, see above).
+
+### Decisions Made 2026-12-21 (user "go")
+- Fuzz old-vs-new = space-normalised equality + never-weaker on raw input (raw equality was wrong: the fix changes verdicts by design).
+- Item 3 defaults: convert TAB only; accept widened git-safety gate; remaining spelling gaps = PR2 (details private, see memory); harnesses use `timeout -k` (builder used a process-group `pgrun` helper instead — check in review).
+- #436 merged with macOS `:86` failure judged a timing flake (local 3/3 pass; PR rerun green) and Windows proven on dispatch.
+
+### What Failed 2026-12-21
+- Opus planner in read-only mode could not write PLAN.md; saved from transcript.
+- Builder edited via python-through-Bash (d6be28a1) without a block; brief now requires Edit/Write. PR1 builder hit one classifier deny on a python patch, redid with Edit.
+- Local e2e on clean m1a76 tree under builder load: 62/6, 64/4, 65/3 (rows unidentified) — local timing results are worthless while a builder runs tests.
+
+### Measurements 2026-12-21
+- Cap `abc` on #436 pre-fix: 4096 tabs, default 0 s vs `abc` 10 s (git-safety). `cmd-normalize.sh:697` pre-PR1: `abc` echo 16k = 14 s, 131k > 40 s.
+- Abbrev loop `:542-549` on master: `git commit -m x<N spaces>--no-ver` 0 s @4k, 4 s @8k, 23 s @16k, >40 s @131k. PR1 prototype: 131072 TAB/SP ≈1 s (builder: ≈2 s on 131k).
+- Plan differential, 700 cmds: master→PR1 9 pass→deny, 1 ask→deny, 54 pass→ask, 0 weaker; PR1+PR2 14/2/54, 0 weaker. 900 cmds 0 weaker; sed vs bash path 450 cmds 0 diff.
+- Builder PR1 fail-on-master: workloss 70/10 of 80, hooks 692/5 of 697, e2e 68/6 of 74.
+- `:86` macOS: secs=5, 5, 6, 6 across 4 runs vs bound <5.
+
+### Rejected — do not rebuild (2026-12-21)
+- Raw old==new fuzz equality (see Decisions).
+- Reading `SUPERCHARGER_COLLAPSE_FORK_BYTES` raw: non-numeric/overflow makes `-gt` false → superlinear path (measured above).
+
+### Dead ends 2026-12-21
+- E-HG1 local repro: 3/3 PASS on clean tree; not reproducible on macOS bash 3.2.
+
+### Open questions 2026-12-21
+- E-HG1 one-off pass-instead-of-deny on ubuntu: UNVERIFIED cause (shared state between parallel test files? 377 ms, so not a timeout).
+- G-CAP xtrace needle `== *\ \ *` on bash 5: unverified it ever matches (row asserts absence → could pass vacuously).
+- `$.process.run` in a mod pane vs PreToolUse guards (GUI research): unknown.
+
+### Reproduce 2026-12-21
+- Verdict probe: `scratchpad/r1/v.sh <hooksdir> '<cmd>'` (ephemeral; spelling-gap table in memory `project-queue-git-safety-spelling-gaps.md`).
+- Gates: `bash tests/test-leading-trim-e2e.sh; bash tests/test-hooks.sh; bash tests/test-git-workloss-family.sh; bash tests/test-git-safety-collapse-fuzz.sh` (fuzz rc is 0 on failure — read the counts).
+- CI: `gh run view 50771291570 --json jobs`; Windows proof `gh workflow run ci.yml --ref fix/normalize-tab-abbrev`.
+
+---- Earlier brief (2026-12-20) below ----
+
 
 ### Done
 - **#431** (`49fec70e`) deep brief + KNOWN-ISSUES #10 AWS finding.
