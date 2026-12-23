@@ -4,19 +4,17 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-23 (session `5645504d`).*
-- master `6b148519`: #439 `54f4a703` (macOS 10 s bound on the provenance timing row), #438 `0c74fb70` (PR1: TAB-separated git words + option abbreviations, `_sc_fork_cap`, linear sed path above the cap, widened git-safety gate), #437 `6b148519` (docs: `docs/PENDING-2026-12-21.md`). Last release **v4.5.2**; **4.5.3 HELD by the user**, decision due now that #438 is in.
-- #438 proof: local macOS e2e 74/0, test-hooks 697/0, workloss 80/0, collapse fuzz 12/0, shellcheck = master; Opus R1 no MUST/SHOULD (550-cmd fuzz 0 weaker, sed vs bash path 450 cmds 0 diff); CI ubuntu + macOS + Windows dispatch green on `f2b7d3fd`.
-- Open PRs: this docs PR only.
-- Next T2: PR2 of item 3 (remaining git-safety spelling gaps; details private, see the per-machine memory note). Opus plan first.
-- CI: macOS runners often not acquired (job cancelled after 15 min, 0 steps): rerun, took 3 attempts on #438.
-- E-HG1 (`test-leading-trim-e2e.sh:67`) one ubuntu pass-instead-of-deny on 2026-12-21: cause UNKNOWN, not investigated.
-- Per-machine (this Mac): installed Supercharger still `091dea72` (not updated to #435-#439). No bash 5 locally.
+*Verified 2026-12-23 ~11:40 UTC (session `5645504d`).*
+- master `bf5e9a7c` = **v4.5.3 released** (tag + GitHub release). Includes #438 (PR1 tab/abbrev), #439, #437, #440.
+- Open PR #441 (`docs/readme-gaps`, README/FEATURES gaps + installer Safe count): CI green (ubuntu + macOS). Not merged; waiting on the user's word.
+- IN FLIGHT, UNCOMMITTED on `fix/claude-md-end-marker`: end marker for the CLAUDE.md block (`tools/claude_md_block.py` + install/uninstall/sc-toggle/input-budget). Opus R1 MUST fixed; R2 found a new MUST (2nd uninstall deletes user text after a user `# Claude Supercharger v…` line, regression) + 2 SHOULD, reproduced, NOT fixed; R3 is the last round under the cap. Targeted gates green on macOS.
+- Next T2 after that: PR2 (remaining git-safety spelling gaps; details private). E-HG1 cause still unknown.
+- Per-machine (this Mac): installed v4.5.3. Token Optimizer block in `~/.claude/CLAUDE.md` restored by hand after the update wiped it; the next update wipes it again until the end-marker fix ships. No bash 5 locally.
 
 ### Log
-#### 2026-12-23 — 5645504d
-Verified PR1 (gates, fuzz, Opus R1 clean; R2 not needed, no fixes), opened and merged #438. Fixed the macOS provenance timing red as #439. Merged #437. macOS runners failed to start 3 times.
-Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md` (2026-12-23 section)
+#### 2026-12-23 — 5645504d (deep)
+Merged #438/#439/#437/#440, released v4.5.3, installed it here. Found update.sh deleting content after our CLAUDE.md block; Opus plan, Sonnet build, R1 MUST fixed, R2 found a new MUST (open), uncommitted. Opened docs #441 from a README audit.
+Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
 
 #### 2026-12-21 — ddc8d265 (deep, shutdown)
 Ran the agent eval (no regression), merged #435 and #436 (Opus R1 SHOULD: non-numeric cap → superlinear path, fixed with tests; R2 clean). Opened docs #437. Opus planned item 3 (7 root causes, 700-command differential, 0 weaker); Sonnet built PR1, uncommitted. macOS `:86` timing row red 4 times; E-HG1 flaked once.
