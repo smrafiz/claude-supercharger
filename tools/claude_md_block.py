@@ -33,7 +33,7 @@ import sys
 import tempfile
 
 START_PREFIX = b'# --- Claude Supercharger'
-LEGACY_PREFIX = b'# Claude Supercharger v'
+LEGACY_H1 = re.compile(rb'^# Claude Supercharger v[0-9][0-9.]*$')
 END_MARKER = b'# --- End Claude Supercharger ---'
 # Last line of the shipped template, one entry per revision. Add the new last
 # line when the template changes; never remove an old one.
@@ -54,28 +54,48 @@ def _lines(data):
     return data.splitlines(keepends=True)
 
 
-def _find_start(lines, begin=0, legacy=True):
-    for i in range(begin, len(lines)):
-        if lines[i].startswith(START_PREFIX):
-            return i, 'marked'
-    # A `# Claude Supercharger v` line is only a pre-v2.3 block when the file has
-    # no start marker at all: otherwise it is the user's own text.
-    if legacy and begin == 0:
-        for i, ln in enumerate(lines):
-            if ln.startswith(LEGACY_PREFIX):
-                return i, 'legacy'
+def _fenced(lines):
+    """Indexes inside a CLOSED ``` / ~~~ fence. A start marker quoted in a code
+    fence is the user's text; an unclosed fence is ignored so it cannot hide ours."""
+    out, open_at, ch = set(), None, None
+    for i, ln in enumerate(lines):
+        t = ln.lstrip()[:3]
+        if t not in (b'```', b'~~~'):
+            continue
+        if open_at is None:
+            open_at, ch = i, t
+        elif t == ch:
+            out.update(range(open_at, i + 1))
+            open_at = None
+    return out
+
+
+def _starts(lines):
+    fenced = _fenced(lines)
+    return [i for i, ln in enumerate(lines) if ln.startswith(START_PREFIX) and i not in fenced]
+
+
+def _find_marked(lines, starts, begin=0):
+    for s in starts:
+        if s >= begin:
+            b = _block_at(lines, s, starts)
+            if b[2] == 'marked':
+                return b
     return None
 
 
-def _next_start(lines, s):
-    for i in range(s + 1, len(lines)):
-        if lines[i].startswith(START_PREFIX):
+def _legacy_start(lines):
+    # Only the exact header every pre-v2.3 template had (`# Claude Supercharger
+    # v1.0.0`): a user's own `# Claude Supercharger v4 tips...` heading is text.
+    fenced = _fenced(lines)
+    for i, ln in enumerate(lines):
+        if LEGACY_H1.match(_strip(ln)) and i not in fenced:
             return i
-    return len(lines)
+    return None
 
 
-def _block_at(lines, s):
-    limit = _next_start(lines, s)
+def _block_at(lines, s, starts):
+    limit = next((i for i in starts if i > s), len(lines))
     for i in range(s + 1, limit):
         if _strip(lines[i]) == END_MARKER:
             return s, i + 1, 'marked'
@@ -94,26 +114,31 @@ def _block_at(lines, s):
     return s, e, 'eof'
 
 
-def _block(lines, begin=0, legacy=True):
-    """-> (start, end_exclusive, shape) over line indexes, or None."""
-    st = _find_start(lines, begin, legacy)
-    if st is None:
-        return None
-    s, kind = st
-    if kind == 'legacy':
-        return s, len(lines), 'legacy'
-    b = _block_at(lines, s)
-    # A start marker whose block would only end at a LATER start marker that has
-    # a proper end marker of its own is quoted text (a fenced example in the
-    # user's notes), not a block: skip it.
-    while b[2] == 'eof' and b[1] <= _next_start(lines, s) < len(lines):
-        n = _next_start(lines, s)
-        nb = _block_at(lines, n)
-        if nb[2] != 'marked':
-            break
-        s = n
-        b = nb
-    return b
+def _has_marked(lines):
+    return _find_marked(lines, _starts(lines)) is not None
+
+
+def _block(lines, begin=0, legacy=True, marked=None):
+    """-> (start, end_exclusive, shape) over line indexes, or None.
+
+    If ANY start marker has a real end marker, the marked blocks are the only
+    blocks: an unmarked start is the user's text. Unmarked starts are old blocks
+    (migration) only when no marked block exists at all."""
+    starts = _starts(lines)
+    if marked is None:
+        marked = _find_marked(lines, starts) is not None
+    if marked:
+        return _find_marked(lines, starts, begin)
+    for s in starts:
+        if s >= begin:
+            return _block_at(lines, s, starts)
+    # A bare `# Claude Supercharger vX` header is a pre-v2.3 block only when the
+    # file has no start marker at all.
+    if legacy and begin == 0 and not starts:
+        s = _legacy_start(lines)
+        if s is not None:
+            return s, len(lines), 'legacy'
+    return None
 
 
 def bounds(data):
@@ -149,10 +174,11 @@ def _strip_blocks(data, quiet=False):
     lines = _lines(data)
     first = None
     lossy = False
+    marked = _has_marked(lines)
     for _ in range(MAX_BLOCKS):
-        # Later passes look for marked starts at or after the first block only:
-        # the legacy `# Claude Supercharger v` search is for the first pass.
-        b = _block(lines, 0 if first is None else first[0], first is None)
+        # Later passes look at or after the first block only, and never for the
+        # legacy header: that search is for the first pass.
+        b = _block(lines, 0 if first is None else first[0], first is None, marked)
         if b is None:
             break
         s, e, shape = b
@@ -225,6 +251,10 @@ def _write(path, data):
             f.write(data)
         if os.path.exists(path):
             os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        else:  # mkstemp makes 0600; a new CLAUDE.md gets what open() would give
+            um = os.umask(0)
+            os.umask(um)
+            os.chmod(tmp, 0o644 & ~um)
         os.replace(tmp, path)
     except BaseException:
         try:

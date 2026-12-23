@@ -205,6 +205,13 @@ _uninstall_claude_md "# Mine\nkeep\n${_BLK}${_END}\n$_TO"
   || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
 teardown_test_home
 
+begin_test "uninstall: a user line like '# Claude Supercharger v4 tips' survives, even on a second uninstall"
+_uninstall_claude_md '# My rules\n# Claude Supercharger v4 tips: use /sc off\nkeep A\n\n# --- Claude Supercharger v4.5.3 ---\nx\n# --- End Claude Supercharger ---\n\nkeep B\n'
+printf 'yn' | bash "$REPO_DIR/uninstall.sh" >/dev/null 2>&1 || true
+[ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My rules\n# Claude Supercharger v4 tips: use /sc off\nkeep A\n\nkeep B')" ] && pass \
+  || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
 begin_test "uninstall: end-marker-less block ends at its last template line (U5)"
 _uninstall_claude_md "# Mine\nkeep\n${_BLK}\n$_TO"
 [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# Mine\nkeep\n\n%s' "$_TO")" ] && pass \

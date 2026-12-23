@@ -453,6 +453,7 @@ elif [[ "$CLAUDE_MD_ACTION" == "merge" ]]; then
   CM="$HOME/.claude/CLAUDE.md"
   BLOCK_PY="$SCRIPT_DIR/tools/claude_md_block.py"
   BLOCK_TMP=$(mktemp "$HOME/.claude/.sc-block.XXXXXX")
+  trap 'rm -f "$BLOCK_TMP"' EXIT   # also covers an abort (set -e) before the rm below
   sc_block_content > "$BLOCK_TMP"
   # Pre-v2.3 installs merged content without wrapper markers (~70 lines / ~3KB
   # into every session's context). Back up first, then the helper drops the

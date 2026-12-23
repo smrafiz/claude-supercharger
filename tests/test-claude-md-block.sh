@@ -43,10 +43,7 @@ _case() {
   cp "$in" "$f"
   if [ "$op" = replace ]; then _run replace "$f" "$T/block" 2>/dev/null; else _run remove "$f" 2>/dev/null; fi
   if cmp -s "$f" "$exp"; then
-    # idempotent: a second run must not change a thing. Not for the two `remove`
-    # rows with user text that looks like a block header: once the real block is
-    # gone, that text IS the only header left (known limit, see report).
-    [ "${5:-}" = once ] && { pass; return; }
+    # idempotent: a second run must not change a thing
     cp "$f" "$T/once"
     if [ "$op" = replace ]; then _run replace "$f" "$T/block" 2>/dev/null; else _run remove "$f" 2>/dev/null; fi
     cmp -s "$f" "$T/once" && pass || fail "second run changed the file"
@@ -142,7 +139,7 @@ _case "U5: end-marker-less block removed up to its anchor, TO kept" "$T/in" "$T/
 TIPS=$'# My rules\n# Claude Supercharger v4 tips: use /sc off\nkeep A\n'
 { printf '%s\n' "$TIPS"; printf '# --- Claude Supercharger v4.5.3 ---\nx\n%s\n\nTOKEN OPT keep B\n' "$END"; } > "$T/in"
 printf '%s\nTOKEN OPT keep B\n' "$TIPS" > "$T/exp"
-_case "legacy-looking user line above a marked block survives remove" "$T/in" "$T/exp" remove once
+_case "legacy-looking user line above a marked block survives remove" "$T/in" "$T/exp" remove
 { printf '%s\n' "$TIPS"; printf '# --- Claude Supercharger v4.5.3 ---\nx\n%s\n\nTOKEN OPT keep B\n' "$END"; } > "$T/in"
 { printf '%s\n' "$TIPS"; _n; printf '\nTOKEN OPT keep B\n'; } > "$T/exp"
 _case "legacy-looking user line above a marked block survives replace" "$T/in" "$T/exp"
@@ -151,10 +148,43 @@ _case "legacy-looking user line above a marked block survives replace" "$T/in" "
 QUOTE=$'notes\n```\n# --- Claude Supercharger v1 ---\n```\nmore notes\n'
 { printf '%s\n' "$QUOTE"; printf '# --- Claude Supercharger v2 ---\nx\n%s\ntail\n' "$END"; } > "$T/in"
 printf '%s\ntail\n' "$QUOTE" > "$T/exp"
-_case "a quoted start marker above the real block survives remove" "$T/in" "$T/exp" remove once
+_case "a quoted start marker above the real block survives remove" "$T/in" "$T/exp" remove
 { printf '%s\n' "$QUOTE"; printf '# --- Claude Supercharger v2 ---\nx\n%s\ntail\n' "$END"; } > "$T/in"
 { printf '%s\n' "$QUOTE"; _n; printf '\ntail\n'; } > "$T/exp"
 _case "a quoted start marker above the real block survives replace" "$T/in" "$T/exp"
+
+# (a) quoted start marker BELOW the real block
+FENCE_Q=$'notes\n```\n# --- Claude Supercharger v1 ---\n```\nkeep1\nkeep2\n'
+{ printf 'mine\n# --- Claude Supercharger v4 ---\nbody\n%s\n\n%s' "$END" "$FENCE_Q"; } > "$T/in"
+printf 'mine\n\n%s' "$FENCE_Q" > "$T/exp"
+_case "(a) a quoted start marker below the real block survives remove" "$T/in" "$T/exp" remove
+{ printf 'mine\n# --- Claude Supercharger v4 ---\nbody\n%s\n\n%s' "$END" "$FENCE_Q"; } > "$T/in"
+{ printf 'mine\n\n'; _n; printf '\n%s' "$FENCE_Q"; } > "$T/exp"
+_case "(a) a quoted start marker below the real block survives replace" "$T/in" "$T/exp"
+# (b) two quoted start markers above the real block
+FENCE_C=$'mine\n```\n# --- Claude Supercharger v1 ---\n```\nu1\n```\n# --- Claude Supercharger v2 ---\n```\nu2\n'
+{ printf '%s# --- Claude Supercharger v4 ---\nbody\n%s\ntail\n' "$FENCE_C" "$END"; } > "$T/in"
+printf '%s\ntail\n' "$FENCE_C" > "$T/exp"
+_case "(b) two quoted start markers above the real block survive remove" "$T/in" "$T/exp" remove
+{ printf '%s# --- Claude Supercharger v4 ---\nbody\n%s\ntail\n' "$FENCE_C" "$END"; } > "$T/in"
+{ printf '%s\n' "$FENCE_C"; _n; printf '\ntail\n'; } > "$T/exp"
+_case "(b) two quoted start markers above the real block survive replace" "$T/in" "$T/exp"
+begin_test "(b) extract returns the real block, not a quoted fragment"
+{ printf '%s# --- Claude Supercharger v4 ---\nbody\n%s\ntail\n' "$FENCE_C" "$END"; } > "$T/in"
+_run extract "$T/in" > "$T/out" 2>/dev/null
+printf '# --- Claude Supercharger v4 ---\nbody\n%s\n' "$END" > "$T/exp"
+cmp -s "$T/out" "$T/exp" && pass || fail "got: $(cat "$T/out")"
+
+# UNFENCED unmarked start next to a marked block: still user text (marked-only rule)
+begin_test "an unfenced unmarked start below a closed block is not an old block"
+{ printf 'mine\n# --- Claude Supercharger v4 ---\nbody\n%s\n\nnote\n# --- Claude Supercharger v1 ---\nkeepme\n' "$END"; } > "$T/f"
+_run remove "$T/f" 2>/dev/null
+[ "$(cat "$T/f")" = "$(printf 'mine\n\nnote\n# --- Claude Supercharger v1 ---\nkeepme')" ] && pass || fail "got: $(cat "$T/f")"
+
+begin_test "a new file written by the helper is 0644 & ~umask, not mkstemp's 0600"
+rm -f "$T/newf"; ( umask 022; python3 "$H" replace "$T/newf" "$T/block" 2>/dev/null )
+_m=$(python3 -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T/newf")
+[ "$_m" = 0o644 ] && pass || fail "mode $_m"
 
 begin_test "lossy: only an end-marker-less block with no known last line"
 printf 'u\n\n# --- Claude Supercharger v1 ---\nold\n\nmy appended notes\n' > "$T/lo1"
