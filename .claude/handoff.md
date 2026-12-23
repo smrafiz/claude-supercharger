@@ -4,16 +4,19 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-20 (session `ddc8d265`, after #431-#433 merged).*
-- master `091dea72`; last release **v4.5.2**; **4.5.3 HELD by the user**. Unreleased on master: #408, #409, #412, #414-#417, #419, #420, #422, #423, #425-#433. New this stretch: #432 (git-safety collapses whitespace runs into one `tr -s` copy before its -c/alias regexes when a long segment carries `hookspath`/`.path=`/`alias.`; `cmd-normalize.sh:627` glob prefilter), #433 (agents: no `<example>` blocks, report caps, maxTurns + PARTIAL, Context7 for researcher/code-helper).
-- Open PRs: none. No MUST open. AWS re-probe after #432: G435/G524 262-269 / 254-261 ms on AWS hosts.
-- Next T2 chunk (not started): `git-safety.sh` alias regex ~:229 runs unprefiltered on uncollapsed `$seg`; `--no-verify` regexes ~:234/:235 same shape; G-HD's regex check is pinned to line 627 (moved regex passes vacuously, Opus R4 repro). Also: `normalize_cmd` collapses spaces only, TAB runs reach `$seg` rules (~:226/:250/:271).
-- Agents: quality unmeasured. `tests/eval-agents.sh` cannot score at `--max-budget-usd 0.20` (0/18 old and new); fix = pass each agent's model, cap about $1, probe one scenario first; full old-vs-new run about $36 worst case is the user's call. Open design calls: reviewer on Opus vs Sonnet, read-only Bash for reviewer/debugger, reviewer's 0.8 confidence cut.
-- Still deferred from earlier: reverse-shell R5 SHOULDs (`| sudo /bin/sh`, `| exec /bin/sh`, gawk `/inet[46]?/`), `scan_text` quadratic, compactor PowerShell shape. macOS `G2SP` timing flakes occasionally (12294 ms vs 5664 limit once, rerun green).
-- Branches: local `docs/handoff-2026-12-10`, `fix/guard-work-cap` (unmerged), plus merged `docs/handoff-2026-12-17c`, `feat/agents-upgrade`, `fix/git-safety-collapse`; about 30 remote branches of merged PRs remain (deletion not authorized).
-- Per-machine (this Mac): installed Supercharger `091dea72` (update.sh --yes 2026-12-20, `/sc-health` 100/100); `~/.claude/agents` matches the repo. The claude CLI warned its sign-in ends by 2026-12-21: run `claude auth login` before long jobs. No bash 5 locally: verify xtrace/glibc behaviour via a probe branch.
+*Verified 2026-12-21 (session `ddc8d265`, after #435 and #436 merged).*
+- master `1a761a73`; last release **v4.5.2**; **4.5.3 HELD by the user** (recommended right after the next git-safety PR merges). New since 2026-12-20: #435 (eval-agents.sh passes each agent's model, budget knob), #436 (git-safety squeezes tab/space runs per segment, glob-gates its -n/--no-verify/alias regexes, non-numeric `SUPERCHARGER_COLLAPSE_FORK_BYTES` falls back to 1024; Opus plan, R1 one SHOULD fixed, R2 clean).
+- Open PRs: this docs PR only. Pending list in priority order: `docs/PENDING-2026-12-21.md`.
+- Next T2 chunk: item 3 (option-abbreviation and tab handling in `normalize_cmd`, plus the same fork-cap check inside `normalize_cmd`). Opus plan done (scratchpad, per-machine); split into PR1 (tabs/space runs + cap) and PR2 (quoting and segment splitting). Details stay out of the public repo until fixed.
+- Keyword eval 2026-12-21: old agents 16/1/1 ($2.99), new 17/1/0 ($3.33); no regression, not a quality measure. Judged eval planned (item 11).
+- CI: `tests/test-mcp-provenance-shapes.sh:86` (<5 s) failed twice on macOS CI for #436, passed on rerun. macOS runners are sometimes not acquired (job cancelled with no steps): rerun.
+- Per-machine (this Mac): installed Supercharger still `091dea72` (not updated to #435/#436). No bash 5 locally.
 
 ### Log
+#### 2026-12-21 — ddc8d265
+Reran the old-vs-new agent keyword eval (no regression). Merged #435 and #436 (git-safety per-segment squeeze; T2 Opus plan, R1, R2; macOS timing flake and an unacquired runner needed reruns). Opus planned the next git-safety chunk; wrote the prioritised pending list.
+Detail: `docs/PENDING-2026-12-21.md`
+
 #### 2026-12-20 — ddc8d265 (deep)
 Merged #431 (docs), #432 (git-safety whitespace collapse; Opus plan, R1-R3 + one user-waived R4; AWS re-probe 0.26 s) and #433 (agents upgrade; T1 R1-R2). First CI red on both from my misses: bash 5 xtrace spells the G-HD glob `== *<<*`, and `configs/commands-shipped.txt` was not regenerated. Installed `091dea72` locally.
 Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
@@ -29,10 +32,6 @@ Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 #### 2026-12-15 — ddc8d265 (deep)
 E3 (#422) and the Claude Docs provenance/truncator crash fix (#423) merged (Opus plan, Sonnet build, R1+R2 each); installed copy updated and replay-verified. Windows gate caught a CRLF byte-compare in the new test; ubuntu caught the 131072-byte env-string cap on a 128k pad. mkfifo rating fix built (`54f760fa`); Opus R1 found 2 MUST, fix round pending the user's window ruling. Memory pass: 7 entries updated, 1 created.
 Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
-
-#### 2026-12-14 — 9c8cc57a
-E2 finished and merged (#420): R1 M1 -> one-char arm; R2 MUST (2+ char gaps) -> 1024-char probe; R3 MUST (1024+ gaps, user waived one round beyond the cap) -> second 8192 probe; R4 review clean. Dispatch CI green on all OSes, PR CI green on the same sha. Two load-only timing flakes in the local full suite.
-Detail: `.claude/handoff-9c8cc57a-8988-4a33-b53c-22623e83c57e.md`
 
 ### Per-machine / per-account facts
 - **Worktrees are per-machine.** `.claude/worktrees/` is not in git. On 2026-11-03 this machine had
