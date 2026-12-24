@@ -261,7 +261,7 @@ _w in "${S1}old\n${F}\n<!-- TO -->\n${F}\nmine\n"
 _out "F4: fenced opener, shape is fence" shape 'fence\n'
 _w exp "${F}\n<!-- TO -->\n${F}\nmine\n"
 _case "F4b: remove keeps the fence" "$T/in" "$T/exp" remove
-_out "F4c: extract closes the block before the fence" extract "${S1}old\n${E}"
+_out "F4c: extract adds no end marker to a fence-ended block" extract "${S1}old\n"
 
 _w in "${F}js${F} inline\n\n${S453}x\n${E}\n${F}\ncode\n${F}\n"
 _w exp "${F}js${F} inline\n\n${F}\ncode\n${F}\n"
@@ -292,6 +292,8 @@ _w in "${F}\n${S1}q\n${E}\`\`${F}\n\n${S4}x\n${E}"; _w exp "${F}\n${S1}q\n${E}\`
 _case "F12: a longer closer closes" "$T/in" "$T/exp" remove
 _w in "${F}\n${S1}q\n${E}${F}md\n${F}\n\n${S4}x\n${E}"; _w exp "${F}\n${S1}q\n${E}${F}md\n${F}\n"
 _case "F13: a line with an info string does not close" "$T/in" "$T/exp" remove
+_w in "${F}\ncode\n${F}md\n${S1}q\n${E}${F}\n\n${S4}x\n${E}"; _w exp "${F}\ncode\n${F}md\n${S1}q\n${E}${F}\n"
+_case "F13b: an info-string line does not close, sample after it kept" "$T/in" "$T/exp" remove
 _w in "notes\n${F}\nunfinished\n\n${S4}x\n${E}"; _w exp "notes\n${F}\nunfinished\n"
 _case "F14: unclosed fence above does not hide the block, remove" "$T/in" "$T/exp" remove
 _wn exp "notes\n${F}\nunfinished\n\n" ''
@@ -343,10 +345,34 @@ _wn exp 'u\n\n' '\ntail\n'
 _case "M1b: same, replace" "$T/in" "$T/exp"
 _out "M1c: extract returns the current block" extract "${S453}x\n${E}"
 _out "M1d: shape is marked" shape 'marked\n'
-_w in "${S453}x\n${E}\n${S400}old\n\n${TOX}"; _w exp "$TOX"
-_case "M2: stale opener block after a marked one, remove" "$T/in" "$T/exp" remove
-_wn exp '' "\n${TOX}"
+# One run only: what a first run leaves as text, a second may read as an old
+# block (no marked block left, or no later start to end it).
+_once() {  # _once NAME [remove|replace]
+  begin_test "$1"
+  cp "$T/in" "$T/work"
+  if [ "${2:-remove}" = replace ]; then _run replace "$T/work" "$T/block" 2>/dev/null; else _run remove "$T/work" 2>/dev/null; fi
+  cmp -s "$T/work" "$T/exp" && pass || fail "got: $(head -c 400 "$T/work")"
+}
+_w in "${S453}x\n${E}\n${S400}old\n\n${TOX}"; _w exp "${S400}old\n\n${TOX}"
+_once "M2: opener-ended block beside a marked one is text, remove"
+_wn exp '' "\n${S400}old\n\n${TOX}"
 _case "M2b: same, replace" "$T/in" "$T/exp"
+S350='# --- Claude Supercharger v3.5.0 ---\n'
+_w in "${S5}y\n${E}\n${S350}old\n\nMY NOTES\n\n${TOX}"; _w exp "${S350}old\n\nMY NOTES\n\n${TOX}"
+_once "M2c: everything after the marked block stays"
+
+# Extents come from the original lines: removing a later block must not let an
+# old one run on over the user's text to an anchor or opener.
+N() { # N ID FIRST_END TAIL
+  _w in "${S4}x\n$2${S2}old\n${S5}y\n${E}MY NOTES\n$3"; _w exp "${S2}old\nMY NOTES\n$3"
+  _once "$1: old block is not extended over user text, remove"
+  _wn exp '' "\n${S2}old\nMY NOTES\n$3"
+  if [ "$3" = "$A" ]; then _once "$1b: same, replace" replace
+  else _case "$1b: same, replace" "$T/in" "$T/exp"; fi
+}
+N N1 "$E" "$TOX"
+N N2 "$A" "$TOX"
+N N3 "$E" "$A"
 
 # loose bound: slow Windows / shared runners
 begin_test "P1: a 1 MB backtick line is handled quickly"

@@ -96,15 +96,6 @@ def _starts(lines, fenced=None):
     return [i for i, ln in enumerate(lines) if ln.startswith(START_PREFIX) and i not in fenced]
 
 
-def _find_marked(lines, starts, begin=0, fenced=frozenset(), shapes=('marked',)):
-    for s in starts:
-        if s >= begin:
-            b = _block_at(lines, s, starts, fenced)
-            if b[2] in shapes:
-                return b
-    return None
-
-
 def _legacy_start(lines):
     # Only the exact header every pre-v2.3 template had (`# Claude Supercharger
     # v1.0.0`): a user's own `# Claude Supercharger v4 tips...` heading is text.
@@ -139,36 +130,21 @@ def _block_at(lines, s, starts, fenced=frozenset()):
     return s, e, 'eof'
 
 
-def _has_marked(lines):
-    fenced = _fenced(lines)
-    return _find_marked(lines, _starts(lines, fenced), 0, fenced) is not None
-
-
-def _block(lines, begin=0, legacy=True, marked=None, stale=False):
-    """-> (start, end_exclusive, shape) over line indexes, or None.
-
-    If ANY start marker has a real end marker, the marked blocks are the only
-    blocks: an unmarked start is the user's text. Unmarked starts are old blocks
-    (migration) only when no marked block exists at all."""
+def _block(lines):
+    """-> (start, end_exclusive, shape) over line indexes of the first block, or
+    None. A block with a real end marker wins over any unmarked start."""
     fenced = _fenced(lines)
     starts = _starts(lines, fenced)
-    if marked is None:
-        marked = _find_marked(lines, starts, 0, fenced) is not None
-    if marked:
-        # Stripping (stale=True) also takes an old unmarked block that ends at a
-        # known last line or opener; one that would run to EOF stays user text.
-        shapes = ('marked', 'anchor', 'opener') if stale else ('marked',)
-        return _find_marked(lines, starts, begin, fenced, shapes)
-    for s in starts:
-        if s >= begin:
-            return _block_at(lines, s, starts, fenced)
+    for st in starts:
+        b = _block_at(lines, st, starts, fenced)
+        if b[2] == 'marked':
+            return b
+    if starts:
+        return _block_at(lines, starts[0], starts, fenced)
     # A bare `# Claude Supercharger vX` header is a pre-v2.3 block only when the
     # file has no start marker at all.
-    if legacy and begin == 0 and not starts:
-        s = _legacy_start(lines)
-        if s is not None:
-            return s, len(lines), 'legacy'
-    return None
+    s = _legacy_start(lines)
+    return None if s is None else (s, len(lines), 'legacy')
 
 
 def bounds(data):
@@ -202,16 +178,23 @@ def _strip_blocks(data, quiet=False):
     """-> (lines before first block, lines after all blocks, shape of the first,
     whether an end-marker-less block was dropped to its next start / EOF)."""
     lines = _lines(data)
-    first = None
+    # Every extent is decided on the ORIGINAL lines: deciding again after a
+    # removal would let an old block run on past where the next start used to be.
+    fenced = _fenced(lines)
+    starts = _starts(lines, fenced)
+    blocks = [_block_at(lines, s, starts, fenced) for s in starts]
+    if any(b[2] == 'marked' for b in blocks):
+        # Beside a marked block, only an old block ending at a known last line
+        # is ours; any other unmarked start stays user text.
+        blocks = [b for b in blocks if b[2] in ('marked', 'anchor')]
+    elif not starts:
+        b = _block(lines)  # the pre-v2.3 header, if any
+        blocks = [b] if b else []
+    blocks = blocks[:MAX_BLOCKS]
+    if not blocks:
+        return None
     lossy = False
-    marked = _has_marked(lines)
-    for _ in range(MAX_BLOCKS):
-        # Later passes look at or after the first block only, and never for the
-        # legacy header: that search is for the first pass.
-        b = _block(lines, 0 if first is None else first[0], first is None, marked, True)
-        if b is None:
-            break
-        s, e, shape = b
+    for s, e, shape in blocks:
         if shape in ('eof', 'fence') and any(not _blank(x) for x in lines[s + 1:e]):
             lossy = True
             if not quiet:
@@ -219,13 +202,10 @@ def _strip_blocks(data, quiet=False):
                       else 'the next block or end of file')
                 _note('no end marker or known last line found; removed everything '
                       'from the start marker to ' + to)
-        if first is None:
-            first = (s, shape)
+    first, shape = blocks[0][0], blocks[0][2]
+    for s, e, _ in reversed(blocks):
         del lines[s:e]
-    if first is None:
-        return None
-    s, shape = first
-    return lines[:s], lines[s:], shape, lossy
+    return lines[:first], lines[first:], shape, lossy
 
 
 def replace(data, block):
@@ -259,9 +239,9 @@ def extract(data):
     s, e, shape = b
     out = b''.join(_nl(x) for x in lines[s:e])
     # A block that ended at its template's last line, or at a foreign opener, is
-    # closed here so what is saved always has an end marker. An EOF/next-start
-    # block has no known extent: left as found.
-    if shape in ('anchor', 'opener', 'fence'):
+    # closed here so what is saved has an end marker. A block ended by a code
+    # fence, EOF or the next start has no known extent: left as found.
+    if shape in ('anchor', 'opener'):
         out += END_MARKER + b'\n'
     return out
 

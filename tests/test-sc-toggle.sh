@@ -605,6 +605,18 @@ printf 'top\n\n%sadded\n\n%s%s' "$_SAMPLE" "$_OLD" "$_END" > "$HOME/exp"
 cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
 teardown_test_home
 
+begin_test "sc-toggle: a fence-ended old block gets no end marker across off/on (F4d)"
+_setup
+printf '# --- Claude Supercharger v3.5.0 ---\nold body\n\nMY NOTES\n\n%ssh\nmake\n%s\n' "$_F" "$_F" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf 'added\n' >> "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+python3 "$REPO_DIR/tools/claude_md_block.py" lossy "$HOME/.claude/CLAUDE.md" 2>/dev/null; _rc=$?
+if grep -q 'MY NOTES' "$HOME/.claude/CLAUDE.md" && grep -q 'added' "$HOME/.claude/CLAUDE.md" \
+   && ! grep -q 'End Claude Supercharger' "$HOME/.claude/CLAUDE.md" && [ "$_rc" = 0 ]; then pass
+else fail "lossy rc=$_rc got: $(cat "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
 begin_test "sc-toggle: off is safe when settings.json has no hooks at all"
 _setup
 printf '{"env":{"A":"B"}}' > "$HOME/.claude/settings.json"
