@@ -10,7 +10,7 @@ Safety hooks for Claude Code that run **outside Claude's process** — before co
 ## Highlights
 
 - **Dangerous commands are stopped before they run.** `rm -rf`, force-push to main, `DROP TABLE`, `curl | bash`, a secret about to be committed or echoed: blocked before execution, by a process Claude can't argue with (pattern-based, best effort: see [what this does and doesn't guarantee](#what-this-does-and-doesnt-guarantee)).
-- **Fewer prompts, not more.** Read-only tools auto-approve. `/sc-autopilot 2h` drops the yes/no prompts entirely while every guard keeps running.
+- **Fewer prompts, not more.** Read-only tools auto-approve. `/sc-autopilot 2h` drops the yes/no permission prompts while every guard keeps running; add `full` to also approve the confirms Supercharger's own guards raise.
 - **Long output stops eating your context.** Verbose test, build, install and log output is compacted before Claude reads it; every failing test is kept.
 - **You know what a session costs.** Live cost on the statusline, a per-session budget cap, and warnings before you hit the 5-hour or weekly limit.
 - **Claims get checked.** A turn that says "tests pass" right after a failing run is stopped, not handed to you.
@@ -133,6 +133,9 @@ The threat model this is built for is a capable agent making mistakes, plus oppo
 - **Cloud, persistence and exfiltration** — metadata SSRF, container escape, `sudoers`/cron persistence, reverse tunnels, DNS exfil
 - **Supply chain and injection** — exec-capable git config, install-script exec, MCP and web prompt injection, rules and memory poisoning, elicitation phishing
 - **Test integrity and confidence gate** — asks on skips, `.only` and weakened assertions; blocks edits when confidence is low
+- **Fails closed** — a guard that crashes or times out blocks the call instead of letting it through; a command too large to scan in time asks and says it was not checked
+- **Models and downloads** — denies a subagent on a Fable model, asks before a subagent or command uses a listed model, asks before running a file downloaded in an earlier call, denies reads of Discord and Telegram desktop tokens
+- **Receipts and MCP audit** — `/sc-receipts` lists what left the machine (pushes, publishes, sends, uploads); `/sc-mcp-audit` checks MCP tool descriptions for hidden instructions and tools changed since you accepted them
 
 ### Cost & context control
 
@@ -271,7 +274,7 @@ Supercharger maps to the [**OWASP Top 10 for Agentic Applications 2026**](https:
 - **Least-Agency** — every guardrail category is opt-out per project
 - **Strong Observability** — blocks and decisions are logged to `scope/.blocked-commands` and `audit/`
 - **Self-modification defense** — the `selfmod` category covers the Bash and Write/Edit channels
-- **Sandbox-bypass detection** — `config-scan.sh` covers three documented CVEs at session start
+- **Sandbox-bypass detection** — `config-scan.sh` covers four documented CVEs at session start
 
 Detail: [docs/FEATURES.md](docs/FEATURES.md#standards-alignment).
 
@@ -279,7 +282,7 @@ Detail: [docs/FEATURES.md](docs/FEATURES.md#standards-alignment).
 
 ## Works with readback
 
-Pairs with [readback](https://github.com/smrafiz/readback), a tiered plan/test/review loop for Claude Code. readback's overlapping hooks stand down while Supercharger runs the matching guard (Supercharger 4.5.0+).
+Pairs with [readback](https://github.com/smrafiz/readback), a tiered plan/test/review loop for Claude Code. readback's overlapping hooks stand down while Supercharger runs the matching guard (Supercharger 4.5.0+). Supercharger also honours readback's covers file and hook-asks registry, and denies Bash writes and deletes in `~/.claude/readback-covers/` and `~/.claude/hook-asks/` (best effort).
 
 ---
 
