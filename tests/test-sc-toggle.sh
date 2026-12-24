@@ -539,6 +539,116 @@ N=$(grep -c 'Claude Supercharger' "$HOME/.claude/CLAUDE.md")
 [ "$N" = "1" ] && pass || fail "managed block appears $N times"
 teardown_test_home
 
+# --- end marker: content after the block is not part of it -------------------
+_TO=$'<!-- TOKEN_OPTIMIZER:MODEL_ROUTING -->\n## Model routing\n<!-- /TOKEN_OPTIMIZER:MODEL_ROUTING -->\n'
+_BLK=$'# --- Claude Supercharger v4.5.2 ---\n# hdr\n\nbody\n| Git worktree | superpowers:using-git-worktrees |\n'
+_END=$'# --- End Claude Supercharger ---\n'
+
+begin_test "sc-toggle: off leaves content after the end marker, saves just the block (T1)"
+_setup
+printf '# My notes\nkeep\n\n%s%s\n%s' "$_BLK" "$_END" "$_TO" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+SD=$(find "$HOME/.claude" -name claude-md-block.txt | head -1)
+if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s' "$_TO")" ] \
+   && [ -n "$SD" ] && [ "$(cat "$SD")" = "$(printf '%s%s' "$_BLK" "$_END")" ]; then pass
+else fail "left: $(cat "$HOME/.claude/CLAUDE.md") / saved: $( [ -n "$SD" ] && cat "$SD")"; fi
+teardown_test_home
+
+begin_test "sc-toggle: off then on with foreign content is byte-identical (T2)"
+_setup
+printf '# My notes\nkeep\n\n%s%s\n%s' "$_BLK" "$_END" "$_TO" > "$HOME/.claude/CLAUDE.md"
+cp "$HOME/.claude/CLAUDE.md" "$HOME/orig"
+bash "$TOGGLE" off >/dev/null 2>&1; bash "$TOGGLE" on >/dev/null 2>&1
+cmp -s "$HOME/orig" "$HOME/.claude/CLAUDE.md" && pass || fail "round trip changed the file"
+teardown_test_home
+
+begin_test "sc-toggle: edit while off, then on, re-adds one block at the end (T3)"
+_setup
+printf '# My notes\nkeep\n\n%s%s\n%s' "$_BLK" "$_END" "$_TO" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf '\n# ADDED\n' >> "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s\n# ADDED\n\n%s%s' "$_TO" "$_BLK" "$_END")" ]; then pass
+else fail "got: $(cat "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
+begin_test "sc-toggle: off on an end-marker-less block stops at its last template line (T5)"
+_setup
+printf '# My notes\nkeep\n\n%s\n%s' "$_BLK" "$_TO" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+SD=$(find "$HOME/.claude" -name claude-md-block.txt | head -1)
+if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s' "$_TO")" ] \
+   && [ -n "$SD" ] && [ "$(tail -1 "$SD")" = '# --- End Claude Supercharger ---' ]; then pass
+else fail "left: $(cat "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
+# --- a fenced marked sample below an old block is the user's text -------------
+_F='```'
+_OLD=$'# --- Claude Supercharger v4.4.0 ---\nold body\n| Git worktree | superpowers:using-git-worktrees |\n'
+_SAMPLE="$_F"$'md\n# --- Claude Supercharger v4.5.3 ---\nx\n# --- End Claude Supercharger ---\n'"$_F"$'\ntail\n'
+
+begin_test "sc-toggle: off then on keeps a fenced sample byte-exact (F1h)"
+_setup
+printf 'top\n\n%s\n%s' "$_OLD" "$_SAMPLE" > "$HOME/.claude/CLAUDE.md"
+cp "$HOME/.claude/CLAUDE.md" "$HOME/orig"
+bash "$TOGGLE" off >/dev/null 2>&1; bash "$TOGGLE" on >/dev/null 2>&1
+cmp -s "$HOME/orig" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "sc-toggle: edit while off keeps a fenced sample whole on on (F1i)"
+_setup
+printf 'top\n\n%s\n%s' "$_OLD" "$_SAMPLE" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf 'added\n' >> "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+printf 'top\n\n%sadded\n\n%s%s' "$_SAMPLE" "$_OLD" "$_END" > "$HOME/exp"
+cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "sc-toggle: a fence-ended old block gets no end marker across off/on (F4d)"
+_setup
+printf '# --- Claude Supercharger v3.5.0 ---\nold body\n\nMY NOTES\n\n%ssh\nmake\n%s\n' "$_F" "$_F" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf 'added\n' >> "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+python3 "$REPO_DIR/tools/claude_md_block.py" lossy "$HOME/.claude/CLAUDE.md" 2>/dev/null; _rc=$?
+if grep -q 'MY NOTES' "$HOME/.claude/CLAUDE.md" && grep -q 'added' "$HOME/.claude/CLAUDE.md" \
+   && ! grep -q 'End Claude Supercharger' "$HOME/.claude/CLAUDE.md" && [ "$_rc" = 0 ]; then pass
+else fail "lossy rc=$_rc got: $(cat "$HOME/.claude/CLAUDE.md")"; fi
+teardown_test_home
+
+# --- on must not strip what off left as the user's text ----------------------
+_B453=$'# --- Claude Supercharger v4.5.3 ---\nbody\n# --- End Claude Supercharger ---\n'
+_TIP=$'# --- Claude Supercharger tips (mine) ---\nMY TIP\n'
+_merge_case() {  # NAME BEFORE EXPECT : off, append 'added', on
+  begin_test "$1"
+  _setup
+  printf '%s' "$2" > "$HOME/.claude/CLAUDE.md"
+  bash "$TOGGLE" off >/dev/null 2>&1
+  printf 'added\n' >> "$HOME/.claude/CLAUDE.md"
+  bash "$TOGGLE" on >/dev/null 2>&1
+  printf '%s' "$3" > "$HOME/exp"
+  cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+  teardown_test_home
+}
+_merge_case "sc-toggle: own heading above the block survives edit while off" \
+  "$_TIP"$'\n'"$_B453" "$_TIP"$'added\n\n'"$_B453"
+_merge_case "sc-toggle: own heading below the block survives edit while off" \
+  "$_B453"$'\n'"$_TIP" "$_TIP"$'added\n\n'"$_B453"
+_STALE=$'# --- Claude Supercharger v3.5.0 ---\nold\nMY NOTES\n'
+_merge_case "sc-toggle: a stale old block beside a marked one is not stripped on on" \
+  "$_STALE"$'\n'"$_B453" "$_STALE"$'added\n\n'"$_B453"
+
+begin_test "sc-toggle: reinstalled while off leaves one block, text around it kept"
+_setup
+printf '%s' "$_B453" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf 'top\n\n# --- Claude Supercharger v4.6.0 ---\nnew body\n# --- End Claude Supercharger ---\n\nbottom\n' > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+printf 'top\n\n%s\nbottom\n' "$_B453" > "$HOME/exp"
+cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
 begin_test "sc-toggle: off is safe when settings.json has no hooks at all"
 _setup
 printf '{"env":{"A":"B"}}' > "$HOME/.claude/settings.json"

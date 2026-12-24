@@ -56,5 +56,12 @@ if printf '%s' "$OUT" | grep -q 'user skills (1)' && printf '%s' "$OUT" | grep -
    && printf '%s' "$L" | grep -q 'skills list up to'; then pass
 else fail "skills not listed, or counted in the total: $OUT"; fi
 
+begin_test "input-budget: content after the end marker is not Supercharger's (B1)"
+printf 'user notes\n@extra.md\n# --- Claude Supercharger v9 ---\nblock\n# --- End Claude Supercharger ---\n%0300d\n' 0 > "$H/.claude/CLAUDE.md"
+OUT=$(run)
+SC=$(( $(printf '# --- Claude Supercharger v9 ---\nblock\n# --- End Claude Supercharger ---\n' | wc -c) + 400 ))
+printf '%s' "$OUT" | grep -q "Supercharger-managed .*(~$(( SC / 4 )) tok)" \
+  && pass || fail "expected Supercharger $SC B: $OUT"
+
 rm -rf "$T"
 report

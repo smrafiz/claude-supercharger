@@ -61,13 +61,23 @@ fi
 remove_supercharger_mcp 2>/dev/null && echo -e "  ${GREEN}✓${NC} MCP servers removed"
 
 # Remove Supercharger block from CLAUDE.md
-if [ -f "$HOME/.claude/CLAUDE.md" ] && grep -q "^# --- Claude Supercharger" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
-  sed -i.bak '/^# --- Claude Supercharger/,$d' "$HOME/.claude/CLAUDE.md"
-  rm -f "$HOME/.claude/CLAUDE.md.bak"
-  # Remove trailing blank lines
-  sed -i.bak -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$HOME/.claude/CLAUDE.md"
-  rm -f "$HOME/.claude/CLAUDE.md.bak"
-  echo -e "  ${GREEN}✓${NC} Supercharger block removed from CLAUDE.md"
+# The block ends at its end marker (or, for blocks written before there was one,
+# at its last template line), so content another tool appended after it stays.
+# tools/claude_md_block.py does the work. No python: leave the file alone rather
+# than fall back to "delete to EOF", which is the bug the end marker fixes.
+if [ -f "$HOME/.claude/CLAUDE.md" ] && grep -qE "^# --- Claude Supercharger|^# Claude Supercharger v" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+  detect_platform || true
+  if command -v python3 >/dev/null 2>&1 \
+     && python3 "$SCRIPT_DIR/tools/claude_md_block.py" remove "$HOME/.claude/CLAUDE.md"; then
+    # A block under an unclosed code fence is not found, so check what is left.
+    if grep -q "^# --- Claude Supercharger" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+      echo -e "  ${YELLOW}⚠${NC} A Supercharger section, or a line that looks like one, is still in ~/.claude/CLAUDE.md; delete it by hand if it isn't your own text"
+    else
+      echo -e "  ${GREEN}✓${NC} Supercharger block removed from CLAUDE.md"
+    fi
+  else
+    echo -e "  ${YELLOW}⚠${NC} Could not remove the Supercharger block from CLAUDE.md (needs python3); delete it by hand"
+  fi
 fi
 
 # Remove Supercharger rule files

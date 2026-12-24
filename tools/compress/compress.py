@@ -43,11 +43,18 @@ def call_claude(prompt: str) -> str:
             import anthropic
             client = anthropic.Anthropic(api_key=api_key)
             msg = client.messages.create(
-                model=os.environ.get("SUPERCHARGER_MODEL", "claude-sonnet-5-5"),
-                max_tokens=8192,
+                model=os.environ.get("SUPERCHARGER_MODEL", "claude-sonnet-5-6"),
+                max_tokens=16000,
                 messages=[{"role": "user", "content": prompt}],
             )
-            return strip_llm_wrapper(msg.content[0].text.strip())
+            # The caller overwrites the user's file: a cut-off or empty reply must raise.
+            if msg.stop_reason in ("refusal", "max_tokens", "model_context_window_exceeded"):
+                raise RuntimeError(f"Claude response unusable: stop_reason={msg.stop_reason}")
+            text = "".join(b.text for b in msg.content if b.type == "text")
+            text = strip_llm_wrapper(text.strip())
+            if not text.strip():
+                raise RuntimeError("Claude response unusable: no text")
+            return text
         except ImportError:
             pass
 
@@ -60,7 +67,10 @@ def call_claude(prompt: str) -> str:
             capture_output=True,
             check=True,
         )
-        return strip_llm_wrapper(result.stdout.strip())
+        text = strip_llm_wrapper(result.stdout.strip())
+        if not text.strip():
+            raise RuntimeError("Claude response unusable: no text")
+        return text
     except subprocess.CalledProcessError as e:
         raise RuntimeError(f"Claude call failed:\n{e.stderr}")
 
@@ -136,6 +146,7 @@ def compress_file(filepath: Path) -> bool:
         print("Skipping (not natural language)")
         return False
 
+    original_bytes = filepath.read_bytes()  # a restore puts back the exact bytes
     original_text = filepath.read_text(errors="ignore")
     backup_path = filepath.with_name(filepath.stem + ".original.md")
 
@@ -174,15 +185,21 @@ def compress_file(filepath: Path) -> bool:
 
         if attempt == MAX_RETRIES - 1:
             # Restore original
-            filepath.write_text(original_text)
+            filepath.write_bytes(original_bytes)
             backup_path.unlink(missing_ok=True)
             print("Failed after retries — original restored")
             return False
 
         print("Attempting targeted fix...")
-        compressed = call_claude(
-            build_fix_prompt(original_text, compressed, result.errors)
-        )
+        try:
+            compressed = call_claude(
+                build_fix_prompt(original_text, compressed, result.errors)
+            )
+        except Exception:
+            # The invalid first pass is already on disk: put the original back.
+            filepath.write_bytes(original_bytes)
+            backup_path.unlink(missing_ok=True)
+            raise
         filepath.write_text(compressed)
 
     return False

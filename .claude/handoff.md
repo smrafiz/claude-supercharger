@@ -4,19 +4,21 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-23 (session `5645504d`).*
-- master `6b148519`: #439 `54f4a703` (macOS 10 s bound on the provenance timing row), #438 `0c74fb70` (PR1: TAB-separated git words + option abbreviations, `_sc_fork_cap`, linear sed path above the cap, widened git-safety gate), #437 `6b148519` (docs: `docs/PENDING-2026-12-21.md`). Last release **v4.5.2**; **4.5.3 HELD by the user**, decision due now that #438 is in.
-- #438 proof: local macOS e2e 74/0, test-hooks 697/0, workloss 80/0, collapse fuzz 12/0, shellcheck = master; Opus R1 no MUST/SHOULD (550-cmd fuzz 0 weaker, sed vs bash path 450 cmds 0 diff); CI ubuntu + macOS + Windows dispatch green on `f2b7d3fd`.
-- Open PRs: this docs PR only.
-- Next T2: PR2 of item 3 (remaining git-safety spelling gaps; details private, see the per-machine memory note). Opus plan first.
-- CI: macOS runners often not acquired (job cancelled after 15 min, 0 steps): rerun, took 3 attempts on #438.
-- E-HG1 (`test-leading-trim-e2e.sh:67`) one ubuntu pass-instead-of-deny on 2026-12-21: cause UNKNOWN, not investigated.
-- Per-machine (this Mac): installed Supercharger still `091dea72` (not updated to #435-#439). No bash 5 locally.
+*Verified 2026-12-24 ~08:35 UTC (session `5645504d`).*
+- Released: **v4.5.3** (`bf5e9a7c`). On master since: #441 (docs), #442 `cb0706a3` (Opus/Sonnet 5.6 and Fable 5.2 prices, `compress.py` fixes), and #443 (this change: end marker for the CLAUDE.md block, so update/uninstall/`/sc off` keep text after it).
+- Branch `fix/session-memory-large-brief`: a large handoff brief no longer kills the session-start hook (cause of the flaky `test-malformed-input` row). Reviewed; PR next.
+- Before 4.5.4: guard hardening chunks, each T2 (details private, not in this repo), then PR2 (remaining git-safety spelling gaps, private too).
+- Merge and release only on the user's word.
+- Per-machine (this Mac): installed v4.5.3. Do NOT update it before 4.5.4 ships: the update deletes the Token Optimizer block in `~/.claude/CLAUDE.md`. No bash 5 locally.
 
 ### Log
-#### 2026-12-23 — 5645504d
-Verified PR1 (gates, fuzz, Opus R1 clean; R2 not needed, no fixes), opened and merged #438. Fixed the macOS provenance timing red as #439. Merged #437. macOS runners failed to start 3 times.
-Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md` (2026-12-23 section)
+#### 2026-12-24 — 5645504d (continued)
+Re-planned the fence handling with Opus and took #443 through three Opus rounds; merged #442 (model 5.6 prices). Found the cause of the flaky session-memory row (SIGPIPE under pipefail). macOS runners were not acquired several times; full dispatch runs were green on all three systems.
+Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
+
+#### 2026-12-23 — 5645504d (deep)
+Merged #438/#439/#437/#440, released v4.5.3, installed it here. Found update.sh deleting content after our CLAUDE.md block; Opus plan, Sonnet build, R1 MUST fixed, R2 found a new MUST (open), uncommitted. Opened docs #441 from a README audit.
+Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
 
 #### 2026-12-21 — ddc8d265 (deep, shutdown)
 Ran the agent eval (no regression), merged #435 and #436 (Opus R1 SHOULD: non-numeric cap → superlinear path, fixed with tests; R2 clean). Opened docs #437. Opus planned item 3 (7 root causes, 700-command differential, 0 weaker); Sonnet built PR1, uncommitted. macOS `:86` timing row red 4 times; E-HG1 flaked once.
@@ -28,10 +30,6 @@ Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 #### 2026-12-17 — ddc8d265 (AWS root cause)
 Ran a 20-job throwaway probe workflow (`probe/g435-aws`, never merged): all 5 AWS-hosted jobs reproduced G435 at 27 s and G524 at 18 s in C.utf8, 0 of 15 Azure jobs; a timestamped xtrace pinned about 9 s on each of three unanchored regexes in `git-safety.sh`. Fix #429 (Sonnet build, Opus R1: no MUST, 20000-string superset fuzz 0 mismatches); re-probe 0.26 s on AWS. Merged #425 and #429; macOS needed 2 reruns (runner not acquired).
-Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
-
-#### 2026-12-17 — ddc8d265 (continued)
-Merged #426 (T5 Windows cap), #427 (mkfifo reverse-shell, Opus R1-R5, 7 dropped detections restored after I measured master vs branch) and #428 (compactors emit the Bash output object; Opus R1 found an env-size MUST, R2 a timing-trap SHOULD). Windows dispatch caught two test-only issues, both fixed: T5 on a stale base, and a CRLF-inflated env-cap row (a diag probe branch showed the hook was fine). Closed stale #418; deleted `probe/diag-trace-win`.
 Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 ### Per-machine / per-account facts
