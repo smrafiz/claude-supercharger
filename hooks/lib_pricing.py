@@ -6,6 +6,8 @@ read instead of $4 / $0.20, and every 1-hour cache write at the 5-minute rate. W
 cache reads the bulk of a long session, the shown cost ran about 2x high.
 
 Rates: platform.claude.com/docs/en/build-with-claude/prompt-caching, read 2026-10-18.
+Opus 5.6, Sonnet 5.6, Fable/Mythos 5.2: input, output and cache read from Anthropic's
+bundled API reference (cached 2026-12-10); cache writes at the API's 1.25x / 2x input.
 Per million tokens: input, 5m cache write, 1h cache write, cache read, output.
 """
 import os
@@ -13,10 +15,13 @@ import re
 
 # Most specific first; the first pattern found in the model id wins.
 _TABLE = [
+    (r'(?:fable|mythos)-5-2(?!\d)',    (8.00,  10.00, 16.00, 0.20, 40.00)),
     (r'fable|mythos',                  (10.00, 12.50, 20.00, 0.25, 50.00)),
+    (r'opus-5-6',                      (4.00,  5.00,  8.00,  0.20, 20.00)),
     (r'opus-5-5',                      (4.00,  5.00,  8.00,  0.20, 20.00)),
     (r'opus-4(?:-1)?(?:-\d{8}|$)',     (15.00, 18.75, 30.00, 1.50, 75.00)),  # Opus 4 / 4.1
     (r'opus',                          (5.00,  6.25,  10.00, 0.50, 25.00)),  # Opus 4.5-4.8, 5
+    (r'sonnet-5-6',                    (2.00,  2.50,  4.00,  0.10, 10.00)),
     (r'sonnet-5-5',                    (2.00,  2.50,  4.00,  0.10, 10.00)),
     (r'sonnet-5',                      (2.00,  2.50,  4.00,  0.20, 10.00)),
     (r'sonnet',                        (3.00,  3.75,  6.00,  0.30, 15.00)),  # Sonnet 4.x
@@ -113,4 +118,10 @@ if __name__ == '__main__':
     assert near(usage_cost('claude-haiku-5-5', {'input_tokens': 200_000}), 0.1)
     assert near(usage_cost('', {'output_tokens': M}), 15.0)
     assert near(usage_cost('claude-opus-5-5', {'output_tokens': M}, force_family='sonnet'), 15.0)
+    assert rates('claude-opus-5-6') == (4.00, 5.00, 8.00, 0.20, 20.00)
+    assert rates('us.anthropic.claude-opus-5-6') == (4.00, 5.00, 8.00, 0.20, 20.00)
+    assert rates('claude-sonnet-5-6') == (2.00, 2.50, 4.00, 0.10, 10.00)
+    assert rates('claude-fable-5-2') == (8.00, 10.00, 16.00, 0.20, 40.00)
+    assert rates('claude-mythos-5-2') == (8.00, 10.00, 16.00, 0.20, 40.00)
+    assert rates('claude-fable-5-20260609') == (10.00, 12.50, 20.00, 0.25, 50.00)  # a date, not 5.2
     print('lib_pricing: ok')

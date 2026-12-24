@@ -150,6 +150,10 @@ _ck_setting() { # $1=json fragment for settings.json -> full doctor output
   rm -rf "$h"
 }
 
+begin_test "doctor: the fallbackModel tip names Sonnet 5.6"
+_ck_setting '{"hooks":{}}' | grep -q '"fallbackModel": \["claude-sonnet-5-6", "claude-haiku-5-5"\]' && pass \
+  || fail "fallbackModel tip does not name claude-sonnet-5-6"
+
 begin_test "doctor: advises maxEffortLevel when it is absent"
 _ck_setting '{"hooks":{}}' | grep -q 'maxEffortLevel not set' && pass \
   || fail "no advisory for a missing effort cap"

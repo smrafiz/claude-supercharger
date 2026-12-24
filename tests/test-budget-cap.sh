@@ -502,4 +502,24 @@ print('ok' if d.get('v')==3 and abs(d['total_usd']-0.063)<1e-6 and b['total_usd'
 [ "$RES" = "ok" ] && pass || fail "reset/backup wrong: $RES"
 teardown_test_home
 
+begin_test "lib_pricing: the module self-check passes"
+GOT=$(python3 "$REPO_DIR/hooks/lib_pricing.py" 2>&1)
+[ "$GOT" = "lib_pricing: ok" ] && pass || fail "$GOT"
+
+begin_test "lib_pricing: Opus 5.6, Sonnet 5.6 and Fable/Mythos 5.2 have their own rates"
+GOT=$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from lib_pricing import rates
+for m in ("claude-opus-5-6", "us.anthropic.claude-opus-5-6", "claude-sonnet-5-6",
+          "claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1"):
+    print(m, *rates(m))' "$REPO_DIR/hooks" 2>&1 | tr -d '\r')
+WANT='claude-opus-5-6 4.0 5.0 8.0 0.2 20.0
+us.anthropic.claude-opus-5-6 4.0 5.0 8.0 0.2 20.0
+claude-sonnet-5-6 2.0 2.5 4.0 0.1 10.0
+claude-fable-5-2 8.0 10.0 16.0 0.2 40.0
+claude-mythos-5-2 8.0 10.0 16.0 0.2 40.0
+claude-fable-5-1 10.0 12.5 20.0 0.25 50.0'
+[ "$GOT" = "$WANT" ] && pass || fail "$GOT"
+
 report
