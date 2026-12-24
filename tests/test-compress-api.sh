@@ -50,7 +50,7 @@ echo "=== compress API reply handling ==="
 
 begin_test "compress-api: a thinking block then text writes the text"
 compress '[["end_turn", [["thinking", "hmm"], ["text", "# Notes\n\nDeploy script in tools folder."]]]]'
-[ "$RC" -eq 0 ] && [ "$(cat "$D/notes.md")" = $'# Notes\n\nDeploy script in tools folder.' ] \
+[ "$RC" -eq 0 ] && [ "$(tr -d '\r' < "$D/notes.md")" = $'# Notes\n\nDeploy script in tools folder.' ] \
   && pass || fail "rc=$RC out=$(printf '%s' "$OUT" | tail -1)"
 
 begin_test "compress-api: default model is claude-sonnet-5-6 with max_tokens 16000"
@@ -75,13 +75,22 @@ refused 'RuntimeError: Claude response unusable: stop_reason=max_tokens'
 
 begin_test "compress-api: empty output from the claude CLI is an error, file unchanged"
 # No heading in the file: nothing for the validator to miss, so empty output used to pass.
-printf '#!/bin/sh\ncat >/dev/null\n' > "$D/bin/claude"
+# subprocess.run is stubbed: Windows Python cannot start a shell script named claude.
 rm -f "$D/notes.md" "$D/notes.original.md"
 ORIG='The deploy script is in the tools folder of the repository.'
 printf '%s\n' "$ORIG" > "$D/notes.md"
-OUT=$(cd "$REPO_DIR" && env -u ANTHROPIC_API_KEY PATH="$D/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 \
-  python3 -m tools.compress "$D/notes.md" 2>&1); RC=$?
+OUT=$(cd "$REPO_DIR" && env -u ANTHROPIC_API_KEY PYTHONDONTWRITEBYTECODE=1 python3 -c '
+import runpy, subprocess, sys
+subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "")
+runpy.run_module("tools.compress", run_name="__main__", alter_sys=True)' "$D/notes.md" 2>&1); RC=$?
 refused 'RuntimeError: Claude response unusable: no text'
+
+begin_test "compress-api: a restore puts back the exact bytes (CRLF, non-UTF-8)"
+ORIG=$'# Notes\r\n\r\nThe deploy script is in the caf\351 folder of the repository.\r'
+compress '[["end_turn", [["text", "Deploy script."]]], ["max_tokens", [["text", "# No"]]]]'
+printf '%s\n' "$ORIG" > "$D/want"
+[ "$RC" -ne 0 ] && grep -q '^claude' "$D/log" && cmp -s "$D/want" "$D/notes.md" && pass \
+  || fail "rc=$RC $(od -c "$D/notes.md" | head -4)"
 
 rm -rf "$D"
 report

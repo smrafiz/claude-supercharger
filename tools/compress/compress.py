@@ -146,6 +146,7 @@ def compress_file(filepath: Path) -> bool:
         print("Skipping (not natural language)")
         return False
 
+    original_bytes = filepath.read_bytes()  # a restore puts back the exact bytes
     original_text = filepath.read_text(errors="ignore")
     backup_path = filepath.with_name(filepath.stem + ".original.md")
 
@@ -184,7 +185,7 @@ def compress_file(filepath: Path) -> bool:
 
         if attempt == MAX_RETRIES - 1:
             # Restore original
-            filepath.write_text(original_text)
+            filepath.write_bytes(original_bytes)
             backup_path.unlink(missing_ok=True)
             print("Failed after retries — original restored")
             return False
@@ -196,7 +197,7 @@ def compress_file(filepath: Path) -> bool:
             )
         except Exception:
             # The invalid first pass is already on disk: put the original back.
-            filepath.write_text(original_text)
+            filepath.write_bytes(original_bytes)
             backup_path.unlink(missing_ok=True)
             raise
         filepath.write_text(compressed)
