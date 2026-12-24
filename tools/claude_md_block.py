@@ -308,7 +308,7 @@ def main(argv):
     if cmd == 'shape':
         b = bounds(data)
         if b is not None:
-            sys.stdout.write(b[2] + '\n')
+            sys.stdout.buffer.write(b[2].encode() + b'\n')  # no CR on Windows: install.sh compares it
         return 0
     if cmd == 'lossy':
         # exit 0 when replace/remove would discard an end-marker-less block of

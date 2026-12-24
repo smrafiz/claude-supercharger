@@ -213,8 +213,10 @@ _run remove "$T/f" 2>/dev/null
 
 begin_test "a new file written by the helper is 0644 & ~umask, not mkstemp's 0600"
 rm -f "$T/newf"; ( umask 022; python3 "$H" replace "$T/newf" "$T/block" 2>/dev/null )
-_m=$(python3 -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T/newf")
-[ "$_m" = 0o644 ] && pass || fail "mode $_m"
+_m=$(python3 -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T/newf" | tr -d '\r')
+# Windows has only a read-only bit: any writable file reads as 0666 there.
+case "$(uname -s)" in MINGW*|MSYS*) _want=0o666 ;; *) _want=0o644 ;; esac
+[ "$_m" = "$_want" ] && pass || fail "mode $_m"
 
 begin_test "lossy: only an end-marker-less block with no known last line"
 printf 'u\n\n# --- Claude Supercharger v1 ---\nold\n\nmy appended notes\n' > "$T/lo1"
@@ -275,7 +277,7 @@ _out "F1c: shape is anchor" shape 'anchor\n'
 _rcis "F1d: not lossy" lossy 1
 _out "F1e: extract takes the old block only" extract "${S440}old body\n${A}${E}"
 begin_test "F1f: bounds ignores the fenced end marker"
-_b=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_md_block import bounds; print(bounds(open(sys.argv[2], "rb").read()))' "$REPO_DIR/tools" "$T/in" 2>&1)
+_b=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_md_block import bounds; print(bounds(open(sys.argv[2], "rb").read()))' "$REPO_DIR/tools" "$T/in" 2>&1 | tr -d '\r')
 [ "$_b" = "(5, 102, 'anchor')" ] && pass || fail "got: $_b"
 
 _w in "${S1}old\n\n${F}\n${E}${F}\nmine\n"
