@@ -513,7 +513,7 @@ sys.path.insert(0, sys.argv[1])
 from lib_pricing import rates
 for m in ("claude-opus-5-6", "us.anthropic.claude-opus-5-6", "claude-sonnet-5-6",
           "claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1"):
-    print(m, *rates(m))' "$REPO_DIR/hooks" 2>&1)
+    print(m, *rates(m))' "$REPO_DIR/hooks" 2>&1 | tr -d '\r')
 WANT='claude-opus-5-6 4.0 5.0 8.0 0.2 20.0
 us.anthropic.claude-opus-5-6 4.0 5.0 8.0 0.2 20.0
 claude-sonnet-5-6 2.0 2.5 4.0 0.1 10.0
