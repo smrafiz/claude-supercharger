@@ -205,6 +205,163 @@ _run has "$T/in" 2>/dev/null; _h1=$?
 printf 'nothing\n' > "$T/none"; _run has "$T/none" 2>/dev/null; _h2=$?
 [ "$_h1" = 0 ] && [ "$_h2" != 0 ] && pass || fail "has rc=$_h1/$_h2"
 
+# --- fence handling --------------------------------------------------------
+# Literal bytes, expanded by printf '%b'.
+F='```'
+A='| Git worktree | superpowers:using-git-worktrees |\n'
+E='# --- End Claude Supercharger ---\n'
+S1='# --- Claude Supercharger v1 ---\n'
+S2='# --- Claude Supercharger v2 ---\n'
+S4='# --- Claude Supercharger v4 ---\n'
+S5='# --- Claude Supercharger v5 ---\n'
+S400='# --- Claude Supercharger v4.0.0 ---\n'
+S440='# --- Claude Supercharger v4.4.0 ---\n'
+S453='# --- Claude Supercharger v4.5.3 ---\n'
+CE='# --- End Claude Supercharger ---\r\n'
+CS1='# --- Claude Supercharger v1 ---\r\n'
+CS4='# --- Claude Supercharger v4 ---\r\n'
+TOX='<!-- TO:X -->\nt\n<!-- /TO:X -->\n'
+
+_w() { printf '%b' "$2" > "$T/$1"; }                       # _w NAME BYTES
+_wn() { { printf '%b' "$2"; _n; printf '%b' "$3"; } > "$T/$1"; }  # NAME BEFORE AFTER, new block between
+_out() {  # _out NAME CMD EXPECT_BYTES : literal stdout of CMD on $T/in
+  begin_test "$1"
+  _run "$2" "$T/in" > "$T/out" 2>/dev/null; _rc=$?
+  printf '%b' "$3" > "$T/exp"
+  [ "$_rc" = 0 ] && cmp -s "$T/out" "$T/exp" && pass || fail "rc=$_rc got: $(head -c 400 "$T/out")"
+}
+_rcis() {  # _rcis NAME CMD RC
+  begin_test "$1"
+  _run "$2" "$T/in" >/dev/null 2>&1; _rc=$?
+  [ "$_rc" = "$3" ] && pass || fail "rc=$_rc, want $3"
+}
+
+R3="top\n\n${S440}old body\n${A}\n${F}md\n${S453}x\n${E}${F}\ntail\n"
+_w in "$R3"; _w exp "top\n\n${F}md\n${S453}x\n${E}${F}\ntail\n"
+_case "F1: fenced marked sample survives remove beside an old block" "$T/in" "$T/exp" remove
+_wn exp 'top\n\n' "\n${F}md\n${S453}x\n${E}${F}\ntail\n"
+_case "F1b: same, replace" "$T/in" "$T/exp"
+_out "F1c: shape is anchor" shape 'anchor\n'
+_rcis "F1d: not lossy" lossy 1
+_out "F1e: extract takes the old block only" extract "${S440}old body\n${A}${E}"
+begin_test "F1f: bounds ignores the fenced end marker"
+_b=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_md_block import bounds; print(bounds(open(sys.argv[2], "rb").read()))' "$REPO_DIR/tools" "$T/in" 2>&1)
+[ "$_b" = "(5, 102, 'anchor')" ] && pass || fail "got: $_b"
+
+_w in "${S1}old\n\n${F}\n${E}${F}\nmine\n"
+_rcis "F2: fenced end marker after an old block is lossy" lossy 0
+_out "F2b: shape is fence" shape 'fence\n'
+_w exp "${F}\n${E}${F}\nmine\n"
+_case "F2c: remove keeps the whole fence" "$T/in" "$T/exp" remove
+_wn exp '' "\n${F}\n${E}${F}\nmine\n"
+_case "F2d: replace keeps the whole fence" "$T/in" "$T/exp"
+_w in "${S1}old\n<!-- TO -->\nt\n${F}\n${A}${F}\n"; _w exp "<!-- TO -->\nt\n${F}\n${A}${F}\n"
+_case "F3: a fenced anchor does not end the block" "$T/in" "$T/exp" remove
+_w in "${S1}old\n${F}\n<!-- TO -->\n${F}\nmine\n"
+_out "F4: fenced opener, shape is fence" shape 'fence\n'
+_w exp "${F}\n<!-- TO -->\n${F}\nmine\n"
+_case "F4b: remove keeps the fence" "$T/in" "$T/exp" remove
+_out "F4c: extract closes the block before the fence" extract "${S1}old\n${E}"
+
+_w in "${F}js${F} inline\n\n${S453}x\n${E}\n${F}\ncode\n${F}\n"
+_w exp "${F}js${F} inline\n\n${F}\ncode\n${F}\n"
+_case "F5: inline triple backticks do not open a fence, remove" "$T/in" "$T/exp" remove
+_wn exp "${F}js${F} inline\n\n" "\n${F}\ncode\n${F}\n"
+_case "F5b: same, replace" "$T/in" "$T/exp"
+_rcis "F5c: same, has" has 0
+_out "F5d: same, extract" extract "${S453}x\n${E}"
+_w in "    ${F}\n\n${S453}x\n${E}\n${F}\ncode\n${F}\n"
+_w exp "    ${F}\n\n${F}\ncode\n${F}\n"
+_case "F6: 4-space indented backticks are not a fence, remove" "$T/in" "$T/exp" remove
+_wn exp "    ${F}\n\n" "\n${F}\ncode\n${F}\n"
+_case "F6b: same, replace" "$T/in" "$T/exp"
+_w in "\t${F}\n\n${S453}x\n${E}\n${F}\ncode\n${F}\n"
+_w exp "\t${F}\n\n${F}\ncode\n${F}\n"
+_case "F7: tab-indented backticks are not a fence" "$T/in" "$T/exp" remove
+_w in "n\n   ${F}\n${S1}q\n${E}   ${F}\n\n${S4}x\n${E}tail\n"
+_w exp "n\n   ${F}\n${S1}q\n${E}   ${F}\n\ntail\n"
+_case "F8: a 3-space fence quoting a marker is kept" "$T/in" "$T/exp" remove
+_w in "${S4}x\n${E}\n~~~\n${S1}q\n${E}~~~\nk\n"; _w exp "~~~\n${S1}q\n${E}~~~\nk\n"
+_case "F9: a tilde-fenced sample below is kept" "$T/in" "$T/exp" remove
+_w in "~~~\n${F}\n${S1}q\n${E}~~~\n\n${S4}x\n${E}"; _w exp "~~~\n${F}\n${S1}q\n${E}~~~\n"
+_case "F10: backticks do not close a tilde fence" "$T/in" "$T/exp" remove
+_w in "\`${F}\n${F}\n${S1}q\n${E}${F}\n\`${F}\n\n${S4}x\n${E}"
+_w exp "\`${F}\n${F}\n${S1}q\n${E}${F}\n\`${F}\n"
+_case "F11: a 4-tick fence holding a 3-tick sample" "$T/in" "$T/exp" remove
+_w in "${F}\n${S1}q\n${E}\`\`${F}\n\n${S4}x\n${E}"; _w exp "${F}\n${S1}q\n${E}\`\`${F}\n"
+_case "F12: a longer closer closes" "$T/in" "$T/exp" remove
+_w in "${F}\n${S1}q\n${E}${F}md\n${F}\n\n${S4}x\n${E}"; _w exp "${F}\n${S1}q\n${E}${F}md\n${F}\n"
+_case "F13: a line with an info string does not close" "$T/in" "$T/exp" remove
+_w in "notes\n${F}\nunfinished\n\n${S4}x\n${E}"; _w exp "notes\n${F}\nunfinished\n"
+_case "F14: unclosed fence above does not hide the block, remove" "$T/in" "$T/exp" remove
+_wn exp "notes\n${F}\nunfinished\n\n" ''
+_case "F14b: same, replace" "$T/in" "$T/exp"
+_w in "${S4}x\n${E}\n${F}\nunfinished\n"; _w exp "${F}\nunfinished\n"
+_case "F15: unclosed fence below" "$T/in" "$T/exp" remove
+: > "$T/in"; : > "$T/exp"
+_case "F16: empty file, remove" "$T/in" "$T/exp" remove
+_rcis "F16b: empty file, has" has 1
+_w in "${F}\n${F}\n~~~\n"; cp "$T/in" "$T/exp"
+_case "F17: only fences, remove" "$T/in" "$T/exp" remove
+_rcis "F17b: only fences, has" has 1
+_w in "${S4}x\n${E}\r\n${F}md\r\n${CS1}q\r\n${CE}${F}\r\nk\r\n"
+_w exp "${F}md\r\n${CS1}q\r\n${CE}${F}\r\nk\r\n"
+_case "F18: CRLF fenced sample kept byte for byte" "$T/in" "$T/exp" remove
+_w in "${F}\n${S1}a\n${E}${F}\n\n${S4}x\n${E}\n${F}\n${S2}b\n${E}${F}\n"
+_w exp "${F}\n${S1}a\n${E}${F}\n\n${F}\n${S2}b\n${E}${F}\n"
+_case "F19: fenced samples above and below are kept" "$T/in" "$T/exp" remove
+_out "F19b: same, extract" extract "${S4}x\n${E}"
+_w in "${S4}x\n${E}\nmid\n\n${S5}y\n${E}end\n"; _wn exp '' '\nmid\n\nend\n'
+_case "F20: two marked blocks collapse" "$T/in" "$T/exp"
+
+# Known limit (accepted, not a goal): an UNCLOSED fence below our block is ignored,
+# so a full marked sample quoted inside it is removed with no backup.
+_w in "${S4}x\n${E}\n${F}\n${S1}sample\n${E}more\n"; _w exp "${F}\nmore\n"
+_case "U2: known limit, unclosed fence below quoting a marked sample" "$T/in" "$T/exp" remove
+_rcis "U2b: known limit, not reported lossy" lossy 1
+_w in "a\n${F}\nunfinished\n\n${S4}x\n${E}\n${F}md\ncode\n${F}\n"
+_wn exp "a\n${F}\nunfinished\n\n${S4}x\n${E}\n${F}md\ncode\n${F}\n\n" ''
+_case "MP: mis-paired fences append one block, once" "$T/in" "$T/exp"
+
+_w in "n\r\n${F}\r\n${CS1}${CE}${F}\r\n\r\n${CS4}x\r\n${CE}tail\r\n"
+_w exp "n\r\n${F}\r\n${CS1}${CE}${F}\r\n\ntail\r\n"
+_case "CR: whole-CRLF file, fenced sample kept" "$T/in" "$T/exp" remove
+_w in "${F}x${F}\r\n\r\n${CS4}x\r\n${CE}\r\n${F}\r\nc\r\n${F}\r\n"
+_w exp "${F}x${F}\r\n\n${F}\r\nc\r\n${F}\r\n"
+_case "CR2: CRLF inline backticks do not open a fence" "$T/in" "$T/exp" remove
+_w in "    ${F}\n    ${S1}\n${S4}x\n${E}    ${F}\nk\n"; _w exp "    ${F}\n    ${S1}\n    ${F}\nk\n"
+_case "IN: indented backticks and marker" "$T/in" "$T/exp" remove
+_w in "a\n${F}\n# Claude Supercharger v2.2.0\nold\n${F}\nb\n"
+_rcis "LG: a fenced legacy header is text" has 1
+_w in "${F}x${F}\n# Claude Supercharger v2.2.0\nold\n${F}\nz\n"
+_out "LG2: inline backticks do not hide a legacy header" shape 'legacy\n'
+_w in "~~~ a\`b\n${S1}${E}~~~\n\n${S4}x\n${E}"; _w exp "~~~ a\`b\n${S1}${E}~~~\n"
+_case "TI: a tilde info string may hold a backtick" "$T/in" "$T/exp" remove
+_w in "u\n\n${S440}old\n${A}\n${S453}x\n${E}\ntail\n"; _w exp 'u\n\ntail\n'
+_case "M1: stale anchored block beside a marked one, remove" "$T/in" "$T/exp" remove
+_wn exp 'u\n\n' '\ntail\n'
+_case "M1b: same, replace" "$T/in" "$T/exp"
+_out "M1c: extract returns the current block" extract "${S453}x\n${E}"
+_out "M1d: shape is marked" shape 'marked\n'
+_w in "${S453}x\n${E}\n${S400}old\n\n${TOX}"; _w exp "$TOX"
+_case "M2: stale opener block after a marked one, remove" "$T/in" "$T/exp" remove
+_wn exp '' "\n${TOX}"
+_case "M2b: same, replace" "$T/in" "$T/exp"
+
+# loose bound: slow Windows / shared runners
+begin_test "P1: a 1 MB backtick line is handled quickly"
+python3 -c 'import sys; open(sys.argv[1], "wb").write(b"`" * 1048576 + b"x`\n")' "$T/exp"
+{ cat "$T/exp"; printf '%b' "${S4}x\n${E}"; } > "$T/in"
+_t0=$SECONDS; _run remove "$T/in" 2>/dev/null; _rc=$?; _dt=$(( SECONDS - _t0 ))
+[ "$_rc" = 0 ] && [ "$_dt" -lt 10 ] && cmp -s "$T/in" "$T/exp" && pass || fail "rc=$_rc took ${_dt}s"
+
+begin_test "F1g: input-budget counts the old block only, not the fenced sample"
+_gh="$T/home-g"; _gp="$T/proj-g"; mkdir -p "$_gh/.claude" "$_gp"
+printf '%b' "$R3" > "$_gh/.claude/CLAUDE.md"
+_out_g=$(HOME="$_gh" bash "$REPO_DIR/tools/input-budget.sh" --dir "$_gp" 2>&1)
+printf '%s' "$_out_g" | grep -q "Supercharger-managed .*(~24 tok)" \
+  && pass || fail "expected ~24 tok: $_out_g"
+
 # B1: input-budget counts only start..end
 begin_test "B1: input-budget does not count content after the end marker"
 _bh="$T/home"; _bp="$T/proj"; mkdir -p "$_bh/.claude" "$_bp"

@@ -582,6 +582,29 @@ if [ "$(cat "$HOME/.claude/CLAUDE.md")" = "$(printf '# My notes\nkeep\n\n%s' "$_
 else fail "left: $(cat "$HOME/.claude/CLAUDE.md")"; fi
 teardown_test_home
 
+# --- a fenced marked sample below an old block is the user's text -------------
+_F='```'
+_OLD=$'# --- Claude Supercharger v4.4.0 ---\nold body\n| Git worktree | superpowers:using-git-worktrees |\n'
+_SAMPLE="$_F"$'md\n# --- Claude Supercharger v4.5.3 ---\nx\n# --- End Claude Supercharger ---\n'"$_F"$'\ntail\n'
+
+begin_test "sc-toggle: off then on keeps a fenced sample byte-exact (F1h)"
+_setup
+printf 'top\n\n%s\n%s' "$_OLD" "$_SAMPLE" > "$HOME/.claude/CLAUDE.md"
+cp "$HOME/.claude/CLAUDE.md" "$HOME/orig"
+bash "$TOGGLE" off >/dev/null 2>&1; bash "$TOGGLE" on >/dev/null 2>&1
+cmp -s "$HOME/orig" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
+begin_test "sc-toggle: edit while off keeps a fenced sample whole on on (F1i)"
+_setup
+printf 'top\n\n%s\n%s' "$_OLD" "$_SAMPLE" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf 'added\n' >> "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+printf 'top\n\n%sadded\n\n%s%s' "$_SAMPLE" "$_OLD" "$_END" > "$HOME/exp"
+cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
 begin_test "sc-toggle: off is safe when settings.json has no hooks at all"
 _setup
 printf '{"env":{"A":"B"}}' > "$HOME/.claude/settings.json"

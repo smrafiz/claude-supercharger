@@ -14,6 +14,7 @@ them. Those are migrated: the old block ends at the first rule that hits
 
   1. the last line of the shipped template (ANCHORS), inclusive;
   2. the line before a foreign `<!-- NAME -->` opener;
+  2b. the line before a code fence;
   3. the next start marker, or EOF.
 
 Usage:
@@ -21,7 +22,7 @@ Usage:
   claude_md_block.py remove FILE              delete every block
   claude_md_block.py extract FILE             print the first block
   claude_md_block.py has FILE                 exit 0 if a block exists
-  claude_md_block.py shape FILE               print marked|anchor|opener|eof|legacy
+  claude_md_block.py shape FILE               print marked|anchor|opener|fence|eof|legacy
   claude_md_block.py lossy FILE               exit 0 if replace/remove would drop an
                                               end-marker-less block to EOF (rule 3)
 
@@ -54,32 +55,52 @@ def _lines(data):
     return data.splitlines(keepends=True)
 
 
+def _fence(ln):
+    """-> (char, run length, rest) when the line starts like a CommonMark fence
+    (0-3 spaces, then 3+ backticks or tildes), else None. No regex: a 1 MB line
+    of backticks costs one pass."""
+    ln = ln.rstrip(b'\r\n')
+    t = ln.lstrip(b' ')
+    if len(ln) - len(t) > 3 or t[:3] not in (b'```', b'~~~'):
+        return None
+    rest = t.lstrip(t[:1])
+    return t[:1], len(t) - len(rest), rest
+
+
+def _opens(ln):
+    f = _fence(ln)
+    # a backtick opener's info string has no backtick: ```x``` is inline code
+    return f if f and not (f[0] == b'`' and b'`' in f[2]) else None
+
+
 def _fenced(lines):
-    """Indexes inside a CLOSED ``` / ~~~ fence. A start marker quoted in a code
-    fence is the user's text; an unclosed fence is ignored so it cannot hide ours."""
-    out, open_at, ch = set(), None, None
+    """Indexes inside a CLOSED fence. A start marker quoted in a code fence is
+    the user's text; an unclosed fence is ignored so it cannot hide ours."""
+    out, open_at, fence = set(), None, None
     for i, ln in enumerate(lines):
-        t = ln.lstrip()[:3]
-        if t not in (b'```', b'~~~'):
-            continue
         if open_at is None:
-            open_at, ch = i, t
-        elif t == ch:
+            fence = _opens(ln)
+            if fence:
+                open_at = i
+            continue
+        f = _fence(ln)
+        # closer: same character, at least as long, nothing after it
+        if f and f[0] == fence[0] and f[1] >= fence[1] and not f[2].strip(b' \t'):
             out.update(range(open_at, i + 1))
             open_at = None
     return out
 
 
-def _starts(lines):
-    fenced = _fenced(lines)
+def _starts(lines, fenced=None):
+    fenced = _fenced(lines) if fenced is None else fenced
     return [i for i, ln in enumerate(lines) if ln.startswith(START_PREFIX) and i not in fenced]
 
 
-def _find_marked(lines, starts, begin=0):
+def _find_marked(lines, starts, begin=0, fenced=frozenset(), shapes=('marked',)):
     for s in starts:
         if s >= begin:
-            b = _block_at(lines, s, starts)
-            if b[2] == 'marked':
+            b = _block_at(lines, s, starts, fenced)
+            if b[2] in shapes:
                 return b
     return None
 
@@ -94,20 +115,24 @@ def _legacy_start(lines):
     return None
 
 
-def _block_at(lines, s, starts):
+def _block_at(lines, s, starts, fenced=frozenset()):
+    # A marker, anchor or opener inside a closed fence is the user's quoted text.
     limit = next((i for i in starts if i > s), len(lines))
     for i in range(s + 1, limit):
-        if _strip(lines[i]) == END_MARKER:
+        if _strip(lines[i]) == END_MARKER and i not in fenced:
             return s, i + 1, 'marked'
     for i in range(s + 1, limit):
-        if _strip(lines[i]) in ANCHORS:
+        if _strip(lines[i]) in ANCHORS and i not in fenced:
             return s, i + 1, 'anchor'
     for i in range(s + 1, limit):
-        if OPENER.match(_strip(lines[i])):
+        # No template ever had a code fence: a fence line after an unmarked
+        # start is the user's, so the old block ends before it.
+        op = OPENER.match(_strip(lines[i])) and i not in fenced
+        if op or _opens(lines[i]):
             e = i
             while e > s + 1 and _blank(lines[e - 1]):
                 e -= 1
-            return s, e, 'opener'
+            return s, e, 'opener' if op else 'fence'
     e = limit
     while e > s + 1 and _blank(lines[e - 1]):
         e -= 1
@@ -115,23 +140,28 @@ def _block_at(lines, s, starts):
 
 
 def _has_marked(lines):
-    return _find_marked(lines, _starts(lines)) is not None
+    fenced = _fenced(lines)
+    return _find_marked(lines, _starts(lines, fenced), 0, fenced) is not None
 
 
-def _block(lines, begin=0, legacy=True, marked=None):
+def _block(lines, begin=0, legacy=True, marked=None, stale=False):
     """-> (start, end_exclusive, shape) over line indexes, or None.
 
     If ANY start marker has a real end marker, the marked blocks are the only
     blocks: an unmarked start is the user's text. Unmarked starts are old blocks
     (migration) only when no marked block exists at all."""
-    starts = _starts(lines)
+    fenced = _fenced(lines)
+    starts = _starts(lines, fenced)
     if marked is None:
-        marked = _find_marked(lines, starts) is not None
+        marked = _find_marked(lines, starts, 0, fenced) is not None
     if marked:
-        return _find_marked(lines, starts, begin)
+        # Stripping (stale=True) also takes an old unmarked block that ends at a
+        # known last line or opener; one that would run to EOF stays user text.
+        shapes = ('marked', 'anchor', 'opener') if stale else ('marked',)
+        return _find_marked(lines, starts, begin, fenced, shapes)
     for s in starts:
         if s >= begin:
-            return _block_at(lines, s, starts)
+            return _block_at(lines, s, starts, fenced)
     # A bare `# Claude Supercharger vX` header is a pre-v2.3 block only when the
     # file has no start marker at all.
     if legacy and begin == 0 and not starts:
@@ -178,15 +208,17 @@ def _strip_blocks(data, quiet=False):
     for _ in range(MAX_BLOCKS):
         # Later passes look at or after the first block only, and never for the
         # legacy header: that search is for the first pass.
-        b = _block(lines, 0 if first is None else first[0], first is None, marked)
+        b = _block(lines, 0 if first is None else first[0], first is None, marked, True)
         if b is None:
             break
         s, e, shape = b
-        if shape == 'eof' and any(not _blank(x) for x in lines[s + 1:e]):
+        if shape in ('eof', 'fence') and any(not _blank(x) for x in lines[s + 1:e]):
             lossy = True
             if not quiet:
+                to = ("the user's code fence" if shape == 'fence'
+                      else 'the next block or end of file')
                 _note('no end marker or known last line found; removed everything '
-                      'from the start marker to the next block or end of file')
+                      'from the start marker to ' + to)
         if first is None:
             first = (s, shape)
         del lines[s:e]
@@ -229,7 +261,7 @@ def extract(data):
     # A block that ended at its template's last line, or at a foreign opener, is
     # closed here so what is saved always has an end marker. An EOF/next-start
     # block has no known extent: left as found.
-    if shape in ('anchor', 'opener'):
+    if shape in ('anchor', 'opener', 'fence'):
         out += END_MARKER + b'\n'
     return out
 
