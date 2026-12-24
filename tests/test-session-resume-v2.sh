@@ -194,6 +194,49 @@ else
 fi
 rm -rf "$PROJ" "$FAKE_HOME"
 
+# A brief whose outline is larger than the pipe buffer: `head -c 2500` exits first,
+# the writer gets SIGPIPE, and under pipefail the hook died 141 with no output.
+PROJ=$(mktemp -d)
+FAKE_HOME=$(mktemp -d)
+mkdir -p "$PROJ/.claude"
+(cd "$PROJ" && git init -q && git commit --allow-empty -m init -q)
+awk -v d="$(date +%Y-%m-%d)" 'BEGIN {
+  printf "## Handoff — p — %s\n", d
+  for (i = 1; i <= 1500; i++) printf "### Section %d\nfirst line of section %d body text\nsecond line of section %d body text\n", i, i, i
+}' > "$PROJ/.claude/handoff-x.md"
+INPUT="{\"hook_event_name\":\"SessionStart\",\"session_id\":\"x\",\"cwd\":\"$PROJ\"}"
+
+begin_test "session-memory-inject: large brief is injected, capped at 2500 bytes"
+RC=0; OUTPUT=$(export HOME="$FAKE_HOME"; printf '%s' "$INPUT" | bash "$HOOK" 2>/dev/null) || RC=$?
+CTX=$(printf '%s' "$OUTPUT" | jq -r '.hookSpecificOutput.additionalContext' 2>/dev/null | tr -d '\r')
+LEN=$(printf '%s\n' "$CTX" | awk 'f { print } index($0, "[HANDOFF] Resume brief from last session:") { f = 1 }')
+LEN=$(printf '%s' "$LEN" | wc -c | tr -d ' ')
+if [ "$RC" -eq 0 ] && [[ "$CTX" == *"[HANDOFF]"* ]] && [[ "$CTX" == *"Outline of "* ]] \
+   && [ "$LEN" -gt 0 ] && [ "$LEN" -le 2500 ]; then
+  pass
+else
+  fail "rc=$RC brief_bytes=$LEN output=${OUTPUT:0:200}"
+fi
+
+begin_test "session-memory-inject: large brief survives malformed stdin"
+RC=0; OUTPUT=$(cd "$PROJ" && export HOME="$FAKE_HOME"; printf '%s' '{not valid json' | bash "$HOOK" 2>/dev/null) || RC=$?
+if [ "$RC" -eq 0 ] && [ -n "$OUTPUT" ]; then
+  pass
+else
+  fail "rc=$RC output=${OUTPUT:0:200}"
+fi
+
+begin_test "session-memory-inject: large brief coexists with memory file"
+BRANCH=$(git -C "$PROJ" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)
+echo "mem:2026-04-22T10:00Z branch:${BRANCH} open:none commits:abc1234:init corrections:none" > "$PROJ/.claude/supercharger-memory.md"
+RC=0; OUTPUT=$(export HOME="$FAKE_HOME"; printf '%s' "$INPUT" | bash "$HOOK" 2>/dev/null) || RC=$?
+if [ "$RC" -eq 0 ] && [[ "$OUTPUT" == *"[MEM]"* ]] && [[ "$OUTPUT" == *"[HANDOFF]"* ]]; then
+  pass
+else
+  fail "rc=$RC output=${OUTPUT:0:200}"
+fi
+rm -rf "$PROJ" "$FAKE_HOME"
+
 # Test: post-compact-inject injects the handoff across the compaction boundary
 begin_test "post-compact-inject: injects handoff brief on compaction"
 PROJ=$(mktemp -d)
