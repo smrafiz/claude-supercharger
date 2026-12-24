@@ -4,14 +4,18 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-23 ~11:40 UTC (session `5645504d`).*
-- master `bf5e9a7c` = **v4.5.3 released** (tag + GitHub release). Includes #438 (PR1 tab/abbrev), #439, #437, #440.
-- Open PR #441 (`docs/readme-gaps`, README/FEATURES gaps + installer Safe count): CI green (ubuntu + macOS). Not merged; waiting on the user's word.
-- IN FLIGHT, UNCOMMITTED on `fix/claude-md-end-marker`: end marker for the CLAUDE.md block (`tools/claude_md_block.py` + install/uninstall/sc-toggle/input-budget). Opus R1 MUST fixed; R2 MUST + SHOULDs fixed in R3 (commit on branch, gates green, repros keep user text); Opus R3 DONE: 1 MUST (reproduced: end-marker search not fence-aware; old anchor-ended block + user's fenced full-block sample ⇒ sample deleted, no backup) + 2 SHOULD (inline/indented ``` mis-pairs and hides our block ⇒ duplicate block; stacked old+marked blocks no longer stripped in one pass). T2 cap reached ⇒ USER DECIDES: re-plan/split, waive one narrow round, or accept risk. Details: brief R3 section. Then rebase on master (#441 touched install.sh), PR, Windows dispatch. Targeted gates green on macOS.
-- Next T2 after that: PR2 (remaining git-safety spelling gaps; details private). E-HG1 cause still unknown.
-- Per-machine (this Mac): installed v4.5.3. Token Optimizer block in `~/.claude/CLAUDE.md` restored by hand after the update wiped it; the next update wipes it again until the end-marker fix ships. No bash 5 locally.
+*Verified 2026-12-24 ~08:35 UTC (session `5645504d`).*
+- Released: **v4.5.3** (`bf5e9a7c`). On master since: #441 (docs), #442 `cb0706a3` (Opus/Sonnet 5.6 and Fable 5.2 prices, `compress.py` fixes), and #443 (this change: end marker for the CLAUDE.md block, so update/uninstall/`/sc off` keep text after it).
+- Branch `fix/session-memory-large-brief`: a large handoff brief no longer kills the session-start hook (cause of the flaky `test-malformed-input` row). Reviewed; PR next.
+- Before 4.5.4: guard hardening chunks, each T2 (details private, not in this repo), then PR2 (remaining git-safety spelling gaps, private too).
+- Merge and release only on the user's word.
+- Per-machine (this Mac): installed v4.5.3. Do NOT update it before 4.5.4 ships: the update deletes the Token Optimizer block in `~/.claude/CLAUDE.md`. No bash 5 locally.
 
 ### Log
+#### 2026-12-24 — 5645504d (continued)
+Re-planned the fence handling with Opus and took #443 through three Opus rounds; merged #442 (model 5.6 prices). Found the cause of the flaky session-memory row (SIGPIPE under pipefail). macOS runners were not acquired several times; full dispatch runs were green on all three systems.
+Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
+
 #### 2026-12-23 — 5645504d (deep)
 Merged #438/#439/#437/#440, released v4.5.3, installed it here. Found update.sh deleting content after our CLAUDE.md block; Opus plan, Sonnet build, R1 MUST fixed, R2 found a new MUST (open), uncommitted. Opened docs #441 from a README audit.
 Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
@@ -26,10 +30,6 @@ Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 #### 2026-12-17 — ddc8d265 (AWS root cause)
 Ran a 20-job throwaway probe workflow (`probe/g435-aws`, never merged): all 5 AWS-hosted jobs reproduced G435 at 27 s and G524 at 18 s in C.utf8, 0 of 15 Azure jobs; a timestamped xtrace pinned about 9 s on each of three unanchored regexes in `git-safety.sh`. Fix #429 (Sonnet build, Opus R1: no MUST, 20000-string superset fuzz 0 mismatches); re-probe 0.26 s on AWS. Merged #425 and #429; macOS needed 2 reruns (runner not acquired).
-Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
-
-#### 2026-12-17 — ddc8d265 (continued)
-Merged #426 (T5 Windows cap), #427 (mkfifo reverse-shell, Opus R1-R5, 7 dropped detections restored after I measured master vs branch) and #428 (compactors emit the Bash output object; Opus R1 found an env-size MUST, R2 a timing-trap SHOULD). Windows dispatch caught two test-only issues, both fixed: T5 on a stale base, and a CRLF-inflated env-cap row (a diag probe branch showed the hook was fine). Closed stale #418; deleted `probe/diag-trace-win`.
 Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 ### Per-machine / per-account facts
