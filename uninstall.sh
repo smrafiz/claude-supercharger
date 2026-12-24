@@ -69,7 +69,12 @@ if [ -f "$HOME/.claude/CLAUDE.md" ] && grep -qE "^# --- Claude Supercharger|^# C
   detect_platform || true
   if command -v python3 >/dev/null 2>&1 \
      && python3 "$SCRIPT_DIR/tools/claude_md_block.py" remove "$HOME/.claude/CLAUDE.md"; then
-    echo -e "  ${GREEN}✓${NC} Supercharger block removed from CLAUDE.md"
+    # A block under an unclosed code fence is not found, so check what is left.
+    if grep -q "^# --- Claude Supercharger" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+      echo -e "  ${YELLOW}⚠${NC} A Supercharger section, or a line that looks like one, is still in ~/.claude/CLAUDE.md; delete it by hand if it isn't your own text"
+    else
+      echo -e "  ${GREEN}✓${NC} Supercharger block removed from CLAUDE.md"
+    fi
   else
     echo -e "  ${YELLOW}⚠${NC} Could not remove the Supercharger block from CLAUDE.md (needs python3); delete it by hand"
   fi

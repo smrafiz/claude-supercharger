@@ -111,6 +111,36 @@ begin_test "row2b: no block, user content -> content, blank, block"
 printf '%s' "$U" > "$T/f"; _run replace "$T/f" "$T/block" 2>/dev/null
 { printf '%s\n' "$U"; cat "$T/block"; } > "$T/exp"; cmp -s "$T/f" "$T/exp" && pass || fail "got: $(head -c 200 "$T/f")"
 
+# append: add at the end and strip nothing, whatever the file looks like
+_app() {  # _app NAME : append block to $T/work, compare with $T/exp
+  begin_test "$1"
+  _run append "$T/work" "$T/block" 2>/dev/null; _rc=$?
+  [ "$_rc" = 0 ] && cmp -s "$T/work" "$T/exp" && pass || fail "rc=$_rc got: $(head -c 400 "$T/work" 2>/dev/null)"
+}
+printf 'mine\n# --- Claude Supercharger tips ---\nMY TIP\n' > "$T/work"
+{ printf 'mine\n# --- Claude Supercharger tips ---\nMY TIP\n\n'; _n; } > "$T/exp"
+_app "append: user text, start-like line kept"
+: > "$T/work"; _n > "$T/exp"
+_app "append: empty file -> block only"
+rm -f "$T/work"; _n > "$T/exp"
+_app "append: missing file -> block only"
+printf 'no newline' > "$T/work"; { printf 'no newline\n\n'; _n; } > "$T/exp"
+_app "append: last line without newline"
+
+# two older template last lines
+AN1='as your first action. Do not reason about it \xe2\x80\x94 just dispatch.'
+AN2='When [SUPERCHARGER CONTEXT] appears, use the classification to calibrate your response approach. Use sub-agents when the task complexity warrants it, not on every prompt.'
+_old_anchor() {  # _old_anchor NAME LASTLINE(%b)
+  printf '# --- Claude Supercharger v3.0.0 ---\nold\n%b\n\nMY NOTES\n\n<!-- TO:X -->\nt\n<!-- /TO:X -->\n' "$2" > "$T/in"
+  printf 'MY NOTES\n\n<!-- TO:X -->\nt\n<!-- /TO:X -->\n' > "$T/exp"
+  _case "$1: remove keeps notes and opener block" "$T/in" "$T/exp" remove
+  begin_test "$1: shape is anchor"
+  _s=$(_run shape "$T/in" 2>/dev/null)
+  case "$_s" in anchor*) pass ;; *) fail "got: $_s" ;; esac
+}
+_old_anchor "anchor v2.0.10" "$AN1"
+_old_anchor "anchor v3.0.0" "$AN2"
+
 # rows 19/20: static guards on the template
 begin_test "row19: template has no HTML comment and ends with the migration anchor"
 _c=$(grep -c '<!--' "$TPL"); _c=${_c:-0}

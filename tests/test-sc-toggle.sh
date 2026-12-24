@@ -617,6 +617,38 @@ if grep -q 'MY NOTES' "$HOME/.claude/CLAUDE.md" && grep -q 'added' "$HOME/.claud
 else fail "lossy rc=$_rc got: $(cat "$HOME/.claude/CLAUDE.md")"; fi
 teardown_test_home
 
+# --- on must not strip what off left as the user's text ----------------------
+_B453=$'# --- Claude Supercharger v4.5.3 ---\nbody\n# --- End Claude Supercharger ---\n'
+_TIP=$'# --- Claude Supercharger tips (mine) ---\nMY TIP\n'
+_merge_case() {  # NAME BEFORE EXPECT : off, append 'added', on
+  begin_test "$1"
+  _setup
+  printf '%s' "$2" > "$HOME/.claude/CLAUDE.md"
+  bash "$TOGGLE" off >/dev/null 2>&1
+  printf 'added\n' >> "$HOME/.claude/CLAUDE.md"
+  bash "$TOGGLE" on >/dev/null 2>&1
+  printf '%s' "$3" > "$HOME/exp"
+  cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+  teardown_test_home
+}
+_merge_case "sc-toggle: own heading above the block survives edit while off" \
+  "$_TIP"$'\n'"$_B453" "$_TIP"$'added\n\n'"$_B453"
+_merge_case "sc-toggle: own heading below the block survives edit while off" \
+  "$_B453"$'\n'"$_TIP" "$_TIP"$'added\n\n'"$_B453"
+_STALE=$'# --- Claude Supercharger v3.5.0 ---\nold\nMY NOTES\n'
+_merge_case "sc-toggle: a stale old block beside a marked one is not stripped on on" \
+  "$_STALE"$'\n'"$_B453" "$_STALE"$'added\n\n'"$_B453"
+
+begin_test "sc-toggle: reinstalled while off leaves one block, text around it kept"
+_setup
+printf '%s' "$_B453" > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" off >/dev/null 2>&1
+printf 'top\n\n# --- Claude Supercharger v4.6.0 ---\nnew body\n# --- End Claude Supercharger ---\n\nbottom\n' > "$HOME/.claude/CLAUDE.md"
+bash "$TOGGLE" on >/dev/null 2>&1
+printf 'top\n\n%s\nbottom\n' "$_B453" > "$HOME/exp"
+cmp -s "$HOME/exp" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
+teardown_test_home
+
 begin_test "sc-toggle: off is safe when settings.json has no hooks at all"
 _setup
 printf '{"env":{"A":"B"}}' > "$HOME/.claude/settings.json"

@@ -559,9 +559,14 @@ EOF
       if [ -f "$STATE_DIR/claude-md-left.txt" ] && [ -f "$STATE_DIR/claude-md-block.txt" ] \
          && ! cmp -s "$CLAUDE_MD" "$STATE_DIR/claude-md-left.txt"; then
         # Changed while off: keep what is there now and put the block back after
-        # it, rather than reinstating a stale copy of the whole file. The helper
-        # replaces a block the user re-added meanwhile instead of duplicating it.
-        python3 "$_BLOCK_PY" replace "$CLAUDE_MD" "$STATE_DIR/claude-md-block.txt" 2>/dev/null \
+        # it, rather than reinstating a stale copy of the whole file. Only a
+        # marked block re-added meanwhile is replaced: otherwise strip nothing,
+        # since a start-marker-like line `off` left behind is the user's text.
+        case "$(python3 "$_BLOCK_PY" shape "$CLAUDE_MD" 2>/dev/null)" in
+          marked*) _MERGE=replace ;;  # glob: Windows python ends the line with CR
+          *) _MERGE=append ;;
+        esac
+        python3 "$_BLOCK_PY" "$_MERGE" "$CLAUDE_MD" "$STATE_DIR/claude-md-block.txt" 2>/dev/null \
           && _CMD_MERGED=1
       else
         cp "$STATE_DIR/claude-md.txt" "$CLAUDE_MD" 2>/dev/null || true

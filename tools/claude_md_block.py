@@ -19,6 +19,7 @@ them. Those are migrated: the old block ends at the first rule that hits
 
 Usage:
   claude_md_block.py replace FILE BLOCKFILE   swap every block for BLOCKFILE
+  claude_md_block.py append FILE BLOCKFILE    add BLOCKFILE at the end, strip nothing
   claude_md_block.py remove FILE              delete every block
   claude_md_block.py extract FILE             print the first block
   claude_md_block.py has FILE                 exit 0 if a block exists
@@ -38,7 +39,11 @@ LEGACY_H1 = re.compile(rb'^# Claude Supercharger v[0-9][0-9.]*$')
 END_MARKER = b'# --- End Claude Supercharger ---'
 # Last line of the shipped template, one entry per revision. Add the new last
 # line when the template changes; never remove an old one.
-ANCHORS = [b'| Git worktree | superpowers:using-git-worktrees |']
+ANCHORS = [b'| Git worktree | superpowers:using-git-worktrees |',
+           b'as your first action. Do not reason about it \xe2\x80\x94 just dispatch.',
+           b'When [SUPERCHARGER CONTEXT] appears, use the classification to '
+           b'calibrate your response approach. Use sub-agents when the task '
+           b'complexity warrants it, not on every prompt.']
 OPENER = re.compile(rb'^<!--\s*[A-Z][A-Z0-9_]*(:[A-Z0-9_]+)*\s*-->$')
 MAX_BLOCKS = 10
 
@@ -208,12 +213,17 @@ def _strip_blocks(data, quiet=False):
     return lines[:first], lines[first:], shape, lossy
 
 
-def replace(data, block):
+def append(data, block):
     block = _nl(block) if block and not block.endswith(b'\n') else block
+    keep = _trim(_lines(data), lead=False)
+    return b''.join(keep) + (b'\n' if keep else b'') + block
+
+
+def replace(data, block):
     r = _strip_blocks(data)
     if r is None:
-        keep = _trim(_lines(data), lead=False)
-        return b''.join(keep) + (b'\n' if keep else b'') + block
+        return append(data, block)
+    block = _nl(block) if block and not block.endswith(b'\n') else block
     before, after = r[0], r[1]
     before = _trim(before, lead=False)
     after = _trim(after, lead=True)
@@ -282,9 +292,9 @@ def main(argv):
         return 2
     cmd, path = argv[1], argv[2]
     data = _read(path)
-    if cmd == 'replace' and len(argv) == 4:
+    if cmd in ('replace', 'append') and len(argv) == 4:
         with open(argv[3], 'rb') as f:
-            _write(path, replace(data, f.read()))
+            _write(path, (replace if cmd == 'replace' else append)(data, f.read()))
         return 0
     if cmd == 'remove':
         if bounds(data) is not None:

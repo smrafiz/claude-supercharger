@@ -218,4 +218,26 @@ _uninstall_claude_md "# Mine\nkeep\n${_BLK}\n$_TO"
   || fail "got: $(cat "$HOME/.claude/CLAUDE.md")"
 teardown_test_home
 
+# --- a block hidden by an unclosed fence is reported, not claimed removed ----
+_run_uninstall_md() {  # $1 = CLAUDE.md content (printf format); output in $_OUT
+  setup_test_home
+  mkdir -p "$HOME/.claude"
+  echo '{}' > "$HOME/.claude/settings.json"
+  printf "$1" > "$HOME/.claude/CLAUDE.md"
+  cp "$HOME/.claude/CLAUDE.md" "$HOME/orig"
+  _OUT=$(printf 'yn' | bash "$REPO_DIR/uninstall.sh" 2>&1) || true
+}
+begin_test "uninstall: a block left behind gives a warning, not 'removed'"
+_run_uninstall_md "mine\n\`\`\`\nunfinished\n\n${_BLK}${_END}\n\`\`\`sh\nmake\n\`\`\`\n"
+printf '%s' "$_OUT" | grep -q "is still in ~/.claude/CLAUDE.md" \
+  && ! printf '%s' "$_OUT" | grep -q "Supercharger block removed" \
+  && cmp -s "$HOME/orig" "$HOME/.claude/CLAUDE.md" && pass || fail "got: $(printf '%s' "$_OUT" | grep -i claude.md)"
+teardown_test_home
+
+begin_test "uninstall: the ordinary case still reports 'removed'"
+_run_uninstall_md "# Mine\n\n${_BLK}${_END}"
+printf '%s' "$_OUT" | grep -q "Supercharger block removed from CLAUDE.md" \
+  && ! printf '%s' "$_OUT" | grep -q "is still in" && pass || fail "got: $(printf '%s' "$_OUT" | grep -i claude.md)"
+teardown_test_home
+
 report
