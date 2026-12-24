@@ -73,5 +73,15 @@ begin_test "compress-api: a truncated fix pass restores the original"
 compress '[["end_turn", [["text", "Deploy script in tools."]]], ["max_tokens", [["text", "# No"]]]]'
 refused 'RuntimeError: Claude response unusable: stop_reason=max_tokens'
 
+begin_test "compress-api: empty output from the claude CLI is an error, file unchanged"
+# No heading in the file: nothing for the validator to miss, so empty output used to pass.
+printf '#!/bin/sh\ncat >/dev/null\n' > "$D/bin/claude"
+rm -f "$D/notes.md" "$D/notes.original.md"
+ORIG='The deploy script is in the tools folder of the repository.'
+printf '%s\n' "$ORIG" > "$D/notes.md"
+OUT=$(cd "$REPO_DIR" && env -u ANTHROPIC_API_KEY PATH="$D/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 \
+  python3 -m tools.compress "$D/notes.md" 2>&1); RC=$?
+refused 'RuntimeError: Claude response unusable: no text'
+
 rm -rf "$D"
 report

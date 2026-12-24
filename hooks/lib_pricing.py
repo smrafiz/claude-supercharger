@@ -15,7 +15,7 @@ import re
 
 # Most specific first; the first pattern found in the model id wins.
 _TABLE = [
-    (r'(?:fable|mythos)-5-2',          (8.00,  10.00, 16.00, 0.20, 40.00)),
+    (r'(?:fable|mythos)-5-2(?!\d)',    (8.00,  10.00, 16.00, 0.20, 40.00)),
     (r'fable|mythos',                  (10.00, 12.50, 20.00, 0.25, 50.00)),
     (r'opus-5-6',                      (4.00,  5.00,  8.00,  0.20, 20.00)),
     (r'opus-5-5',                      (4.00,  5.00,  8.00,  0.20, 20.00)),
@@ -123,4 +123,5 @@ if __name__ == '__main__':
     assert rates('claude-sonnet-5-6') == (2.00, 2.50, 4.00, 0.10, 10.00)
     assert rates('claude-fable-5-2') == (8.00, 10.00, 16.00, 0.20, 40.00)
     assert rates('claude-mythos-5-2') == (8.00, 10.00, 16.00, 0.20, 40.00)
+    assert rates('claude-fable-5-20260609') == (10.00, 12.50, 20.00, 0.25, 50.00)  # a date, not 5.2
     print('lib_pricing: ok')

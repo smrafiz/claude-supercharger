@@ -67,7 +67,10 @@ def call_claude(prompt: str) -> str:
             capture_output=True,
             check=True,
         )
-        return strip_llm_wrapper(result.stdout.strip())
+        text = strip_llm_wrapper(result.stdout.strip())
+        if not text.strip():
+            raise RuntimeError("Claude response unusable: no text")
+        return text
     except subprocess.CalledProcessError as e:
         raise RuntimeError(f"Claude call failed:\n{e.stderr}")
 
