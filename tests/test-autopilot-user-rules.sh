@@ -8,6 +8,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 echo "=== autopilot vs the user's rules: failures and rule shapes ==="
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+BIN="$T/bin"              # goes on PATH, so it stays a POSIX path
+T=$(native_path "$T")     # Claude Code on Windows sends C:/ paths, never /tmp/...
 H="$T/h"; P="$T/p"; ST="$T/st"
 mkdir -p "$H/.claude" "$P/.claude" "$P/sub" "$ST/scope" "$T/sp ace/.claude" "$T/bin"
 echo $(( $(date +%s) + 3600 )) > "$ST/scope/.autopilot-until"
@@ -19,7 +21,7 @@ clear_rules() { rm -f "$US" "$PS" "$P/.claude/settings.local.json" "$T/sp ace/.c
 call() { printf '%s' "$2" | jq -c --arg t "$1" --arg d "${3:-$P}" '{tool_name:$t,session_id:"s1",cwd:$d,tool_input:.}' > "$T/in"; }
 bcall() { printf '%s' "$1" | jq -Rsc --arg d "${2:-$P}" '{tool_name:"Bash",session_id:"s1",cwd:$d,tool_input:{command:.}}' > "$T/in"; }
 verdict() {  # [PATH-PREFIX] [PROJECT-DIR]
-  env -u CLAUDE_CONFIG_DIR -u CLAUDE_PLUGIN_DATA HOME="$H" SUPERCHARGER_STATE="$ST" PATH="${1:-}$PATH" CLAUDE_PROJECT_DIR="${2:-}" "$BASH" -c '
+  env -u CLAUDE_CONFIG_DIR -u CLAUDE_PLUGIN_DATA HOME="$H" USERPROFILE="$H" SUPERCHARGER_STATE="$ST" PATH="${1:-}$PATH" CLAUDE_PROJECT_DIR="${2:-}" "$BASH" -c '
     . "$1/hooks/lib-smart-approve.sh"
     smart_approve_verdict "$(cat "$2")" && echo approve || echo prompt' _ "$REPO_DIR" "$T/in" 2>/dev/null
 }
@@ -36,13 +38,13 @@ bcall 'terraform apply'
 want "A0 control: the rule covers the call" prompt
 for rc in 1 126 127 0; do
   shim python3 "exit $rc"
-  want "A1-A3 python3 exits $rc without an answer" prompt "$T/bin:"
+  want "A1-A3 python3 exits $rc without an answer" prompt "$BIN:"
 done
 rm -f "$T/bin/python3"
 { printf 'terraform apply '; head -c 1200000 /dev/zero | tr '\0' a; } | jq -Rsc --arg d "$P" '{tool_name:"Bash",session_id:"s1",cwd:$d,tool_input:{command:.}}' > "$T/in"
 begin_test "A4 a 1.2 MB command a rule covers"
 # Too large for an argument: hand it over the way the hook gets it.
-big() { env -u CLAUDE_CONFIG_DIR -u CLAUDE_PLUGIN_DATA HOME="$H" SUPERCHARGER_STATE="$ST" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null; }
+big() { env -u CLAUDE_CONFIG_DIR -u CLAUDE_PLUGIN_DATA HOME="$H" USERPROFILE="$H" SUPERCHARGER_STATE="$ST" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null; }
 case "$(big)" in *'"allow"'*) fail "approved" ;; *) pass ;; esac
 head -c 1200000 /dev/zero | tr '\0' a | jq -Rsc --arg d "$P" '{tool_name:"Write",session_id:"s1",cwd:$d,tool_input:{file_path:($d+"/a.txt"),content:.}}' > "$T/in"
 begin_test "A5 a 1.2 MB Write no rule covers is still approved"
@@ -50,13 +52,13 @@ case "$(big)" in *'"allow"'*) pass ;; *) fail "not approved" ;; esac
 
 clear_rules; ask 'Read(./k)'; call Read "{\"file_path\":\"$P/k\"}"
 shim grep 'exit 2'
-want "A6 the settings grep fails" prompt "$T/bin:"
+want "A6 the settings grep fails" prompt "$BIN:"
 rm -f "$T/bin/grep"
 bcall 'echo hi'; shim python3 'exit 1'
 clear_rules
-want "A7 python3 fails, no rules anywhere" approve "$T/bin:"
+want "A7 python3 fails, no rules anywhere" approve "$BIN:"
 printf '{"permissions":{"deny": [],\n"ask":[ ]}}' > "$US"
-want "A8 python3 fails, only empty lists" approve "$T/bin:"
+want "A8 python3 fails, only empty lists" approve "$BIN:"
 rm -f "$T/bin/python3"
 clear_rules
 printf '%s' '{"session_id":"s1","workspace":"x","tool_name":"Bash","tool_input":{"command":"ls"}}' > "$T/in"
@@ -98,8 +100,9 @@ row "B14 another file"         'Read(./.env)' Read "{\"file_path\":\"$P/README.m
 row "B14b another folder"      'Edit(src/**)' Write "{\"file_path\":\"$P/lib/a\"}" approve
 row "B14c Agent type rule, other type" 'Agent(Explore)' Agent '{"subagent_type":"Plan"}' approve
 row "B14d Agent type rule"     'Agent(Explore)' Agent '{"subagent_type":"Explore"}' prompt
-ln -s "$P/real-secret" "$P/link"
-row "B14e a symlink to a covered file" 'Read(real-secret)' Read "{\"file_path\":\"$P/link\"}" prompt
+ln -s "$P/real-secret" "$P/link" 2>/dev/null
+# Git Bash may copy the file instead of linking to it.
+[ -L "$P/link" ] && row "B14e a symlink to a covered file" 'Read(real-secret)' Read "{\"file_path\":\"$P/link\"}" prompt
 brow "B15 the bare command"    'Bash(terraform *)' 'terraform' prompt
 brow "B16 in a subshell"       'Bash(terraform *)' '(terraform apply)' prompt
 brow "B16b in \$( )"           'Bash(terraform *)' 'echo $(terraform apply)' prompt
@@ -177,7 +180,7 @@ clear_rules; printf '{"permissions":{"ask":[null]}}' > "$US"; bcall 'echo hi'
 want "R11 a rule that is not a string" prompt
 clear_rules; mkdir -p "$T/cfg"; ask 'Bash(terraform *)' "$T/cfg/settings.json"; bcall 'terraform apply'
 begin_test "R12 rules in CLAUDE_CONFIG_DIR"
-case "$(HOME="$H" SUPERCHARGER_STATE="$ST" CLAUDE_CONFIG_DIR="$T/cfg" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null)" in
+case "$(HOME="$H" USERPROFILE="$H" SUPERCHARGER_STATE="$ST" CLAUDE_CONFIG_DIR="$T/cfg" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null)" in
   *'"allow"'*) fail "approved" ;; *) pass ;; esac
 
 # --- Review round 2 ---
@@ -233,11 +236,11 @@ done
 mkdir -p "$T/cfg/skills/a"; clear_rules; printf '{"permissions":{"ask":["Edit(/skills/**)"]}}' > "$T/cfg/settings.json"
 call Write "{\"file_path\":\"$T/cfg/skills/a/S.md\"}" "$T/cfg/skills/a"
 begin_test "S2h a user rule relative to CLAUDE_CONFIG_DIR, project below it"
-case "$(HOME="$H" SUPERCHARGER_STATE="$ST" CLAUDE_CONFIG_DIR="$T/cfg" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null)" in
+case "$(HOME="$H" USERPROFILE="$H" SUPERCHARGER_STATE="$ST" CLAUDE_CONFIG_DIR="$T/cfg" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null)" in
   *'"allow"'*) fail "approved" ;; *) pass ;; esac
 clear_rules; printf '{"permissions":{"ask":["Edit(cfg/**)"]}}' > "$T/cfg/settings.json"; call Write "{\"file_path\":\"$T/cfg/a\"}"
 begin_test "S2i a rule that names the CLAUDE_CONFIG_DIR folder itself"
-case "$(HOME="$H" SUPERCHARGER_STATE="$ST" CLAUDE_CONFIG_DIR="$T/cfg" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null)" in
+case "$(HOME="$H" USERPROFILE="$H" SUPERCHARGER_STATE="$ST" CLAUDE_CONFIG_DIR="$T/cfg" "$BASH" "$REPO_DIR/hooks/smart-approve.sh" < "$T/in" 2>/dev/null)" in
   *'"allow"'*) fail "approved" ;; *) pass ;; esac
 row "S1f a folder above the project shares the name" "Edit(**/$(basename "$T"))" Write "{\"file_path\":\"$P/src/a\"}" approve
 row "S1g a path that ends in newlines" "Edit($P/secret*)" Write "{\"file_path\":\"$P/secret\\n\\n\"}" prompt

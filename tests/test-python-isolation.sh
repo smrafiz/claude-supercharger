@@ -176,11 +176,13 @@ for t in input-budget config-health token-report session-analytics; do
   plant json; printf '%s' "$MOD" > lib_pricing.py; mkdir -p "$B/bin"; ln -sf "$T/$t.sh" "$B/bin/$t"
   session; o=$(bash "$B/bin/$t" 2>&1 </dev/null); v=ok
   case "$t:$o" in token-report:*'$'[0-9]*|session-analytics:*'$'[0-9]*) ;; token-report:*|session-analytics:*) v="no report" ;; esac
+  [ "$v" = ok ] || v="$v: $(printf '%s' "$o" | tail -n 6 | tr '\n' ' ') // $(printf '%s' "$o" | wc -c) bytes // no conversion: $(MSYS2_ENV_CONV_EXCL='*' bash "$B/bin/$t" 2>&1 </dev/null | tail -n 4 | tr '\n' ' ')"
   eq "$v $(ran)" "ok clean"
 done
 begin_test "command-context.py status: the scripts it starts are isolated"
 plant json; o=$(python3 -I "$T/command-context.py" status 2>/dev/null)
 case "$o" in *"input_budget: "[0-9]*) v=value ;; *) v=empty ;; esac
+[ "$v" = value ] || v="$v ($(printf '%s' "$o" | grep input_budget); bash is $(python3 -I -c 'import shutil; print(shutil.which("bash"))'); $(python3 -I -c 'import subprocess; r = subprocess.run(["bash", "-c", "uname"], capture_output=True, text=True); print(r.returncode, (r.stdout + r.stderr)[:200])' 2>&1 | tr '\n' ' '))"
 eq "$v $(ran)" "value clean"
 begin_test "sc-toggle.sh off, then on: hooks come back, planted json.py does not run"
 # The toggle regroups entries, so compare each event with its commands.
