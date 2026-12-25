@@ -93,6 +93,18 @@ case "$_INPUT" in
     fi ;;
 esac
 
+_HG_V=""   # set only by a deliberate exit
+_hg_allow() { _HG_V=1; exit 0; }
+_hg_fail_exit() {
+  local _rc=$?
+  if [ "${HOOK_START_MS:-0}" != 0 ] && declare -F _emit_hook_timing >/dev/null; then ( _emit_hook_timing ) || true; fi
+  [ -n "$_HG_V" ] && return 0
+  trap - EXIT
+  printf '%s\n' "Supercharger: human-approval-gate.sh stopped (status $_rc) before reaching a verdict; blocking (fail closed). If it keeps happening, check the hook's state directory." >&2 || true
+  exit 2
+}
+trap _hg_fail_exit EXIT
+
 # The skip list is CONFIG state, so it starts empty and only .supercharger.json
 # (or the namespaced override below) may fill it. Without this line an inherited
 # environment variable seeded it: `SKIP_CATS` is a plausible name for someone's
@@ -110,8 +122,9 @@ SKIP_CATS=""
 # for. A rule the gate does not let through is unreachable, and it fails silently
 # in exactly the direction that looks fine — the check appears present and never
 # fires. `merge` is here for the PR-merge category added in v4.0.2.
-if ! printf '%s' "$_INPUT" | grep -qiE 'terraform|prisma|drizzle|drop|kubectl|reset[[:space:]]+--hard|branch[[:space:]]+-D|reflog|tag[[:space:]]+-d|publish|twine|gem[[:space:]]+push|flushall|flushdb|\.drop\(|docker|dd[[:space:]]+if=|mkfs|fdisk|parted|diskutil|helm|truncate|alter[[:space:]]+table|merge'; then
-  exit 0
+if printf '%s' "$_INPUT" | grep -qiE 'terraform|prisma|drizzle|drop|kubectl|reset[[:space:]]+--hard|branch[[:space:]]+-D|reflog|tag[[:space:]]+-d|publish|twine|gem[[:space:]]+push|flushall|flushdb|\.drop\(|docker|dd[[:space:]]+if=|mkfs|fdisk|parted|diskutil|helm|truncate|alter[[:space:]]+table|merge'; then _hg_rc=0; else _hg_rc=${PIPESTATUS[1]}; fi
+if [ "$_hg_rc" -eq 1 ]; then
+  _hg_allow
 fi
 
 # ── Check if gate is enabled ─────────────────────────────────────────────────
@@ -192,12 +205,13 @@ except Exception:
   # `[^;&|]*` in the terraform/kubectl arms: global options (`-chdir=x`, `-n prod`)
   # sit before the subcommand. This only switches the gate on; the rules below
   # match precisely, on the text sc_hoist_global_opts_into produced.
-  if printf '%s\n' "$COMMAND_PEEK" | grep -qiE '(terraform[[:space:]]([^;&|]*[[:space:]])?destroy|prisma[[:space:]]+migrate[[:space:]]+reset|drizzle-kit[[:space:]]+push[[:space:]]+([^&|;]*[[:space:]])?--force([[:space:]]|$)|drop[[:space:]]+database|kubectl[[:space:]]([^;&|]*[[:space:]])?delete[[:space:]]+namespace)'; then
+  if printf '%s\n' "$COMMAND_PEEK" | grep -qiE '(terraform[[:space:]]([^;&|]*[[:space:]])?destroy|prisma[[:space:]]+migrate[[:space:]]+reset|drizzle-kit[[:space:]]+push[[:space:]]+([^&|;]*[[:space:]])?--force([[:space:]]|$)|drop[[:space:]]+database|kubectl[[:space:]]([^;&|]*[[:space:]])?delete[[:space:]]+namespace)'; then _hg_rc=0; else _hg_rc=${PIPESTATUS[1]}; fi
+  if [ "$_hg_rc" -ne 1 ]; then
     GATE_ENABLED="1"
   fi
 fi
 
-[ -z "$GATE_ENABLED" ] && exit 0
+[ -z "$GATE_ENABLED" ] && _hg_allow
 
 # ── Extract command ───────────────────────────────────────────────────────────
 COMMAND=$(printf '%s\n' "$_INPUT" | python3 -c "
@@ -210,7 +224,7 @@ except Exception:
     print('')
 " 2>/dev/null || echo "")
 
-[ -z "$COMMAND" ] && exit 0
+[ -z "$COMMAND" ] && _hg_allow
 
 # v4.2.0: judge what RUNS. Data-only heredoc bodies, messages, search queries and
 # search patterns are blanked by the same helper safety.sh uses; matching the raw
@@ -334,7 +348,7 @@ if [ -z "$MATCH_REASON" ] && ! _hag_skipped disk; then
   fi
 fi
 
-[ -z "$MATCH_REASON" ] && exit 0
+[ -z "$MATCH_REASON" ] && _hg_allow
 
 # ── Pending-file gate ─────────────────────────────────────────────────────────
 SCOPE_DIR="$SUPERCHARGER_STATE/scope"
@@ -370,7 +384,7 @@ if [ -f "$WINDOW_FILE" ]; then
   _WEND=$(head -c 20 "$WINDOW_FILE" 2>/dev/null); _WEND=${_WEND//[^0-9]/}
   if [ -n "$_WEND" ] && [ "$_WEND" -gt "$(date -u +%s)" ]; then
     rm -f "$PENDING_FILE" "$GRANT_FILE"
-    exit 0
+    _hg_allow
   fi
   rm -f "$WINDOW_FILE"
 fi
@@ -379,20 +393,21 @@ if [ -f "$PENDING_FILE" ]; then
   # Check TTL — a code older than 1 hour is stale: ask again with a fresh one.
   FILE_TS=$(tail -1 "$PENDING_FILE" 2>/dev/null || echo "0")
   NOW=$(date -u +%s 2>/dev/null || echo "0")
-  AGE=$(( NOW - FILE_TS ))
+  case "$FILE_TS" in ''|*[!0-9]*) FILE_TS=0 ;; esac   # not a timestamp: stale
+  AGE=$(( NOW - 10#$FILE_TS ))
   if [ "$AGE" -gt 3600 ]; then
     rm -f "$PENDING_FILE" "$GRANT_FILE"
   elif [ -f "$GRANT_FILE" ]; then
     # The user typed `approve <code>`: let this one run through, once.
     rm -f "$PENDING_FILE" "$GRANT_FILE"
-    exit 0
+    _hg_allow
   fi
 fi
 
 # Not approved yet — (re)record the pending code and block
 [ -f "$PENDING_FILE" ] || printf '%s\n%s\n' "$MATCH_CAT" "$(date -u +%s 2>/dev/null || echo 0)" > "$PENDING_FILE"
 
-DISPLAY_CMD=$(printf '%s' "$COMMAND" | head -c 200)
+DISPLAY_CMD=${COMMAND:0:200}
 MSG="Human approval required [${MATCH_CAT}]: ${MATCH_REASON}.
 
 Command: ${DISPLAY_CMD}
@@ -400,6 +415,6 @@ Command: ${DISPLAY_CMD}
 Stop and ask the user. To allow it once, the user replies: approve ${CODE}
 Then retry the exact same command. A retry without that reply is blocked again."
 
-echo "[Supercharger] human-approval-gate: blocking — ${MATCH_REASON}" >&2
+echo "[Supercharger] human-approval-gate: blocking — ${MATCH_REASON}" >&2 || true
 sc_decision deny "$MSG"
-exit 2
+_HG_V=1; exit 2

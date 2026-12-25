@@ -74,7 +74,7 @@ if [ "$ACTION" = "reply" ] || [ "$ACTION" = "room_send" ]; then
     # shellcheck source=hooks/lib-secret-patterns.sh
     . "$HOOKS_DIR/lib-secret-patterns.sh"
     _AP_COMBINED=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
-    if printf '%s\n' "$OUTBOUND" | LC_ALL=C grep -qE "$_AP_COMBINED"; then
+    if sc_text_hit "$OUTBOUND" -E "$_AP_COMBINED"; then
       echo "[Supercharger] artifact-publish-guard: BLOCKED $ACTION - secret in outbound text" >&2
       _AP_WHERE="a comment thread other viewers read"
       [ "$ACTION" = "room_send" ] && _AP_WHERE="a live room every current viewer of the page receives"
@@ -196,7 +196,7 @@ fi
 . "$HOOKS_DIR/lib-secret-patterns.sh"
 COMBINED_PATTERN=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
 
-if printf '%s\n' "$CONTENT" | LC_ALL=C grep -qE "$COMBINED_PATTERN"; then
+if sc_text_hit "$CONTENT" -E "$COMBINED_PATTERN"; then
   echo "[Supercharger] artifact-publish-guard: BLOCKED publish — secret in artifact" >&2
   REASON="Refusing to publish $(basename "$FILE_PATH"): it contains what looks like a credential (API key, token, or private key).
 

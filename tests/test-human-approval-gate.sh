@@ -135,5 +135,189 @@ begin_test "Bash: redirecting into a grant file is denied"
 begin_test "Write: creating a grant file is denied"
 [ "$(guard path-guard.sh Write "$D/scope/.gate-""granted-sessA-abc123def456")" = deny ] && pass || fail "forged grant via Write allowed"
 
-rm -rf "$D"
+# ── The verdict holds for large and unusual input ────────────────────────────
+W=$(mktemp -d)
+DK="docker system ""prune"
+TF="terraform ""destroy"
+# A UTF-8 locale in which this bash counts characters; its name differs by system.
+U8=""
+for l in C.UTF-8 en_US.UTF-8 C.utf8 en_US.utf8; do
+  [ "$(LC_ALL=$l bash -c 'x=$(printf "\303\251"); echo ${#x}' 2>/dev/null)" = 1 ] && { U8=$l; break; }
+done
+
+# mk <session> <head> <fill> <times> [total] [tail] [tail_times] [filler_lines]
+# Writes the PreToolUse payload to $W/in and prints the command's approval codes.
+# <head> takes \n for a newline; <fill>/<tail> take U+XXXX. [total] pads <head> to that length.
+mk() {
+  python3 - "$W/in" "$D" "$@" <<'PY'
+import sys, json, hashlib
+a = sys.argv[1:] + [''] * 8
+out, cwd, sid, head, fill, times, total, tail, tail_times, filler = a[:10]
+ch = lambda s: chr(int(s[2:], 16)) if s.startswith('U+') else s
+head, fill = head.replace('\\n', '\n'), ch(fill)
+cmd = head + fill * int(times or 0)
+if total:
+    cmd += fill * (int(total) - len(cmd))
+cmd += ch(tail) * int(tail_times or 0)
+p = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'cwd': cwd, 'session_id': sid,
+     'tool_input': {'command': cmd}}
+if filler:
+    p['filler'] = ['filler line %d' % i for i in range(int(filler))]
+with open(out, 'wb') as f:
+    f.write((json.dumps(p, ensure_ascii=False, indent=2 if filler else None) + '\n').encode('utf-8'))
+# Two spellings: Git Bash may keep the CR of python's line end on the command.
+print(' '.join(hashlib.md5((cmd + e).encode('utf-8')).hexdigest()[:6] for e in ('', '\n')))
+PY
+}
+# hook <gate|def> [VAR=value...] → sets RC; output in $W/out and $W/err
+hook() {
+  local m="$1"; shift
+  [ "$m" = gate ] && set -- SUPERCHARGER_HUMAN_GATE=1 "$@"
+  env SUPERCHARGER_STATE="$D" "$@" bash "$H" <"$W/in" >"$W/out" 2>"$W/err"; RC=$?
+}
+# verdict: exit 2 AND a valid deny decision on stdout; the shown command goes to $W/shown
+verdict() {
+  [ "$RC" = 2 ] && python3 -c '
+import sys, json
+r = json.loads(sys.stdin.buffer.read().decode("utf-8"))["hookSpecificOutput"]
+assert r["permissionDecision"] == "deny"
+m = r["permissionDecisionReason"]
+c = m.split("Command: ", 1)[1].split("\n\nStop and ask", 1)[0].rstrip("\r\n")
+sys.stdout.write("%d %s" % (len(c), m.split("replies: approve ", 1)[1][:6]))
+' <"$W/out" >"$W/shown" 2>/dev/null
+}
+shown() { cut -d' ' -f1 "$W/shown"; }
+silent() { [ "$RC" = 0 ] && [ ! -s "$W/out" ] && [ ! -s "$W/err" ]; }
+why() { printf 'rc=%s shown=%s err=%s' "$RC" "$(cat "$W/shown" 2>/dev/null)" "$(head -c 200 "$W/err")"; }
+# ok: records the status of the command just before it
+ok() { [ $? = 0 ] && pass || fail "$(why)"; rm -f "$W/shown"; }
+
+i=0
+for n in 60000 65535 65536 65537 131072; do
+  i=$((i + 1))
+  begin_test "large input, case $i"
+  mk big "$DK # " x 0 "$n" >/dev/null; hook gate; verdict; ok
+done
+
+begin_test "a 300000-char command is denied, showing 200 chars and its code"
+CODES=$(mk big "$DK # " x 300000); hook gate
+verdict && [ "$(shown)" = 200 ] && [[ " $CODES " == *" $(cut -d' ' -f2 "$W/shown") "* ]]; ok
+begin_test "a 300000-char command is denied in the C locale"
+hook gate LC_ALL=C; verdict; ok
+begin_test "a 300000-char command is denied when the parent ignores SIGPIPE"
+trap '' PIPE; hook gate; trap - PIPE; verdict; ok
+
+if [ -n "$U8" ]; then
+  begin_test "a multibyte character at the display limit still gives a valid deny"
+  mk mb "$DK # " x 0 198 U+1F600 50 >/dev/null; hook gate LC_ALL="$U8"
+  # Git Bash counts a character outside the BMP as two.
+  case "${OSTYPE:-}" in msys*|cygwin*) verdict && [[ "$(shown)" =~ ^(199|200)$ ]] ;; *) verdict && [ "$(shown)" = 200 ] ;; esac; ok
+  begin_test "a long multibyte command is denied, showing 200 chars"
+  mk mb "$DK # " U+00E9 300000 >/dev/null; hook gate LC_ALL="$U8"; verdict && [ "$(shown)" = 200 ]; ok
+fi
+
+begin_test "default-on: large input, case 6"
+mk def "$TF\\n# " x 300000 >/dev/null; hook def; verdict; ok
+begin_test "default-on opt-out stays silent on the same command"
+hook def SUPERCHARGER_NO_HUMAN_GATE_DEFAULT=1; silent; ok
+begin_test "default-on: large input, case 7"
+mk def "$TF\\n# " x 70000 >/dev/null; hook def; verdict; ok
+begin_test "a large multi-line JSON payload is denied"
+mk ml "$DK" x 0 "" "" 0 5000 >/dev/null; hook gate; verdict; ok
+
+begin_test "a pending file with an unreadable timestamp asks again"
+mk ts "$DK" x 0 >/dev/null; hook gate
+for f in "$D"/scope/.gate-pending-ts-*; do printf 'docker\nabc\n' > "$f"; done
+hook gate; verdict; ok
+
+begin_test "failure path: unusable state dir blocks and says fail closed"
+mkdir -p "$W/bad"; : > "$W/bad/scope"
+mk bad "$DK" x 0 >/dev/null; hook gate SUPERCHARGER_STATE="$W/bad"
+[ "$RC" = 2 ] && grep -q 'fail closed' "$W/err"; ok
+begin_test "failure path: an unwritable pending file name blocks"
+mk a/b "$DK" x 0 >/dev/null; hook gate; [ "$RC" = 2 ]; ok
+begin_test "a prompt is never blocked, even with an unusable state dir"
+printf '%s\n' '{"hook_event_name":"UserPromptSubmit","session_id":"p","prompt":"approve abcdef"}' > "$W/in"
+hook gate SUPERCHARGER_STATE="$W/bad"; [ "$RC" = 0 ]; ok
+
+# flow <session> <times>: deny, approve, one run, deny again
+flow() {
+  local a b c d
+  mk "$1" "$DK # " x "$2" >/dev/null
+  hook gate; verdict; a=$?
+  say "$D" "$1" "approve $(cut -d' ' -f2 "$W/shown" 2>/dev/null)"; b=$?
+  hook gate; c=$RC
+  hook gate; verdict; d=$?
+  [ "$a$b$c$d" = 0000 ]
+}
+begin_test "approval flow works for a 300000-char command"
+flow flowbig 300000; ok
+begin_test "approval flow works for a short command"
+flow flowshort 5; ok
+
+for n in 199:199 200:200 201:200; do
+  begin_test "a ${n%:*}-char command shows ${n#*:} chars"
+  mk "len${n%:*}" "$DK # " x 0 "${n%:*}" >/dev/null; hook gate
+  verdict && [ "$(shown)" = "${n#*:}" ]; ok
+done
+
+begin_test "default-on: a large harmless command stays silent"
+mk q "echo publish\\n" x 300000 >/dev/null; hook def; silent; ok
+begin_test "ordinary commands stay silent"
+mk q "ls -la" x 0 >/dev/null; hook gate; silent; a=$?
+mk q "cat docker/README.md" x 0 >/dev/null; hook gate; silent && [ "$a" = 0 ]; ok
+begin_test "a skipped category stays silent on a 300000-char command"
+mk q "$DK # " x 300000 >/dev/null; hook gate SUPERCHARGER_HUMAN_GATE_SKIP=docker; silent; ok
+begin_test "a command mentioning the prompt event gets a deny decision"
+mk ev "$DK # UserPromptSubmit approve" x 0 >/dev/null; hook gate; verdict; ok
+
+# ── Every exit gives a verdict ───────────────────────────────────────────────
+# hook_noerr [VAR=value...] → like `hook gate`, with stderr closed
+hook_noerr() {
+  env SUPERCHARGER_STATE="$D" SUPERCHARGER_HUMAN_GATE=1 "$@" bash "$H" <"$W/in" >"$W/out" 2>&-; RC=$?
+  : >"$W/err"
+}
+mk nc "$DK" x 0 >/dev/null
+begin_test "stderr closed, unusable state dir: blocked"
+hook_noerr SUPERCHARGER_STATE="$W/bad"; [ "$RC" = 2 ]; ok
+begin_test "stderr closed: a gated command still gets the deny decision"
+hook_noerr; verdict; ok
+begin_test "stderr closed: an allowed command is allowed"
+mk nc "ls -la" x 0 >/dev/null; hook_noerr; [ "$RC" = 0 ] && [ ! -s "$W/out" ]; ok
+
+# stub <name> <body> → a PATH prefix in $W/stub-<name> that replaces that one tool
+stub() { mkdir -p "$W/stub-$1"; printf '#!/bin/sh\n%s\n' "$2" > "$W/stub-$1/$1"; chmod +x "$W/stub-$1/$1"; }
+
+T="$W/prof"; mkdir -p "$T/scope"; : > "$T/scope/.profiling"
+timed() { cat "$T"/audit/*.jsonl 2>/dev/null | grep -c '"hook":"human-approval-gate"'; rm -rf "$T/audit"; }
+begin_test "profiling on: a deny records its timing once"
+mk prof "$DK" x 0 >/dev/null; hook gate SUPERCHARGER_STATE="$T"; verdict && [ "$(timed)" = 1 ]; ok
+begin_test "profiling on: an allowed command records its timing once"
+mk prof "ls -la" x 0 >/dev/null; hook gate SUPERCHARGER_STATE="$T"; silent && [ "$(timed)" = 1 ]; ok
+begin_test "profiling on: the failure path blocks and records its timing once"
+mk a/b "$DK" x 0 >/dev/null; hook gate SUPERCHARGER_STATE="$T"; [ "$RC" = 2 ] && [ "$(timed)" = 1 ]; ok
+# A clock the timing code cannot do arithmetic on (bash 3.2 reads it from python3;
+# newer bash has its own clock and this row only checks the block).
+stub python3 "case \"\$*\" in *time.time*) echo 08 ;; *) exec $(command -v python3) \"\$@\" ;; esac"
+begin_test "profiling on: a timing error does not lose the block"
+hook gate SUPERCHARGER_STATE="$T" PATH="$W/stub-python3:$PATH"; [ "$RC" = 2 ] && grep -q 'fail closed' "$W/err"; ok
+rm -rf "$T/audit"
+
+# The clock returns text: the command must still be blocked.
+stub date 'echo notanumber'
+begin_test "a clock that returns text blocks a pending command"
+mk clk "$DK" x 0 >/dev/null; hook gate; hook gate PATH="$W/stub-date:$PATH"; [ "$RC" = 2 ]; ok
+
+begin_test "a pending timestamp with a leading zero is read as stale: deny, fresh entry"
+mk oct "$DK" x 0 >/dev/null; hook gate
+for f in "$D"/scope/.gate-pending-oct-*; do printf 'docker\n0800\n' > "$f"; done
+hook gate; verdict && ! grep -qx 0800 "$D"/scope/.gate-pending-oct-*; ok
+
+stub grep 'exit 2'
+begin_test "grep failing: a gated command is still denied"
+mk gr "$DK" x 0 >/dev/null; hook gate PATH="$W/stub-grep:$PATH"; verdict; ok
+begin_test "grep failing: the default-on check still denies"
+mk gr "$TF" x 0 >/dev/null; hook def PATH="$W/stub-grep:$PATH"; verdict; ok
+
+rm -rf "$D" "$W"
 report

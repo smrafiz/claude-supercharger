@@ -26,6 +26,9 @@ set -euo pipefail
 : "${PYTHONIOENCODING:=utf-8}"
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
+# Isolated python3. Run through a symlink there is no ../hooks: use the installed library.
+if [ -f "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh" ]; then . "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh"
+elif [ -f "$HOME/.claude/supercharger/hooks/lib-paths.sh" ]; then . "$HOME/.claude/supercharger/hooks/lib-paths.sh"; fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHAIN=""; SL=""; BASELINE="$REPO/docs/perf-baseline.json"

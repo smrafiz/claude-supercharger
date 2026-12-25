@@ -9,6 +9,11 @@ set -euo pipefail
 : "${PYTHONIOENCODING:=utf-8}"
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
+# Resolved before lib-paths.sh, which would take it from CLAUDE_PLUGIN_DATA.
+_DOC_STATE="${SUPERCHARGER_STATE:-$HOME/.claude/supercharger}"
+# Isolated python3. The copy at ~/.claude/claude-check.sh has no ../hooks.
+if [ -f "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh" ]; then . "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh"
+elif [ -f "$HOME/.claude/supercharger/hooks/lib-paths.sh" ]; then . "$HOME/.claude/supercharger/hooks/lib-paths.sh"; fi
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -618,7 +623,7 @@ echo ""
 echo -e "${BLUE}Analytics (7d):${NC}"
 PROJECTS_BASE="$HOME/.claude/projects"
 if [ -d "$PROJECTS_BASE" ]; then
-  ANALYTICS_SUMMARY=$(SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd)" \
+  ANALYTICS_SUMMARY=$(SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
     SUPERCHARGER_PROJECTS_DIR="$PROJECTS_BASE" python3 << 'PYEOF'
 import os, json, time
 
@@ -628,7 +633,8 @@ PRICE = {'input': 3.00, 'cache_write': 3.75, 'cache_read': 0.30, 'output': 15.00
 # flat PRICE above is the fallback when the module is missing.
 try:
     import sys as _sys
-    _sys.path.insert(0, os.environ.get('SC_HOOKS') or '')
+    if os.environ.get('SC_HOOKS'):   # an empty entry would be the current folder
+        _sys.path.insert(0, os.environ['SC_HOOKS'])
     from lib_pricing import usage_cost as _uc, rates as _rt
 except Exception:
     _uc = _rt = None
@@ -733,7 +739,6 @@ echo ""
 echo ""
 echo -e "${BLUE}Delivery & Integrity:${NC}"
 
-_DOC_STATE="${SUPERCHARGER_STATE:-$HOME/.claude/supercharger}"
 _DOC_UPDATE="none"
 _DOC_INTEGRITY="ok"
 _DOC_STATE_MODE="?"

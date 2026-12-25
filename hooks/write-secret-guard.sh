@@ -63,7 +63,7 @@ _WSG_RE=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
 # below could match can fail this one — deliberately not a hand-written
 # approximation of the patterns, which is the two-gate trap this repo has shipped
 # six times. One grep, and it exits here for essentially every write.
-printf '%s' "$_INPUT" | LC_ALL=C grep -qE "$_WSG_RE" 2>/dev/null || exit 0
+sc_text_hit "$_INPUT" -E "$_WSG_RE" 2>/dev/null || exit 0
 
 # shellcheck source=hooks/lib-suppress.sh
 . "$HOOKS_DIR/lib-suppress.sh" 2>/dev/null || true
@@ -83,7 +83,7 @@ _WSG_NEW=$(printf '%s\n' "$_INPUT" | jq -r '
     ( .tool_input.edits? // [] | .[]? | .new_string? )
   ] | map(select(. != null)) | join("\n")' 2>/dev/null || true)
 [ -n "$_WSG_NEW" ] || exit 0
-printf '%s' "$_WSG_NEW" | LC_ALL=C grep -qE "$_WSG_RE" 2>/dev/null || exit 0
+sc_text_hit "$_WSG_NEW" -E "$_WSG_RE" 2>/dev/null || exit 0
 
 _WSG_FILE=$(printf '%s\n' "$_INPUT" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null || true)
 . "${BASH_SOURCE[0]%/*}/lib-toolpath.sh"; sc_norm_path _WSG_FILE

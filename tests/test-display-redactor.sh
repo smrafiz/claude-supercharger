@@ -33,7 +33,7 @@ begin_test "redactor: the no-secret path forks no python (it is blocking, per me
 # the user waits behind. The comment claimed the grep came first; the code did not.
 # Asserting the structure rather than a timing threshold, because a ms bound would
 # be flaky on a loaded CI runner: the gate must appear before the parse.
-GATE=$(grep -n 'grep -qE "$COMBINED_PATTERN"' "$REDACTOR" | head -1 | cut -d: -f1)
+GATE=$(grep -n 'sc_text_hit "$_INPUT" -E "$COMBINED_PATTERN"' "$REDACTOR" | head -1 | cut -d: -f1)
 PARSE=$(grep -n 'python3 -c' "$REDACTOR" | head -1 | cut -d: -f1)
 if [ -n "$GATE" ] && [ -n "$PARSE" ] && [ "$GATE" -lt "$PARSE" ]; then
   pass

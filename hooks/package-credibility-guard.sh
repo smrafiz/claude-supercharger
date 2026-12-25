@@ -49,6 +49,7 @@ HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 [ "${SUPERCHARGER_PACKAGE_CREDIBILITY:-1}" = "0" ] && exit 0
 
 IFS= read -r -d '' -t "${SUPERCHARGER_STDIN_TIMEOUT_S:-5}" _INPUT || [ $? -le 128 ] || _INPUT=""
+. "${BASH_SOURCE[0]%/*}/lib-stdin.sh"; sc_fix_surrogates_into _INPUT || true
 _INPUT="${_INPUT%"${_INPUT##*[!$'\n']}"}"
 
 # Cheap raw-string gate before any parse — mirrors dep-vuln-scanner. Most Bash

@@ -56,16 +56,20 @@ def run(hook, cmd, lc, extra=None):
     elif "\"allow\"" in so: v = "approve"
     else: v = "pass"
     return v, (time.perf_counter() - t0) * 1000
-def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N, pad=" "):
+def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N, pad=" ", tries=1):
     # base_want: verdicts the unpadded baseline may have (a baseline that passes would test nothing)
     base_cmd = pre + post
     bv, _ = run(hook, base_cmd, lc, extra)
     if bv not in base_want:
         print(name, "bad:baseline verdict %s, want one of %s" % (bv, sorted(base_want))); return
     want = want or bv
-    sv, st_ms = run(hook, pre + pad * (n_pad // 10 // len(pad)) + post, lc, extra)
-    limit = max(floor, 12 * st_ms)
-    v, ms = run(hook, pre + pad * (n_pad // len(pad)) + post, lc, extra)
+    # tries > 1: a slow run (never a wrong verdict) is measured again, small and full, against the same bound. A load spike
+    # on a CI runner passes on a later try; a superlinear hook is slow on every one.
+    for _ in range(tries):
+        sv, st_ms = run(hook, pre + pad * (n_pad // 10 // len(pad)) + post, lc, extra)
+        limit = max(floor, 12 * st_ms)
+        v, ms = run(hook, pre + pad * (n_pad // len(pad)) + post, lc, extra)
+        if v != want or ms <= limit: break
     if v != want: print(name, "bad:verdict %s want %s (%.0f ms)" % (v, want, ms))
     elif ms > limit: print(name, "slow:%.0f ms, limit %.0f (small %.0f)" % (ms, limit, st_ms))
     else: print(name, "ok")
@@ -73,9 +77,8 @@ BIG = {"SUPERCHARGER_GUARD_MAX_WORK": "10000000"}
 row("E-G1", "git-safety.sh", "C", "", "git push --force origin main", {"deny"})
 row("E-SA1", "smart-approve.sh", UTF, "", "ls", {"approve"})
 row("E-SA2", "smart-approve.sh", UTF, "(", "ls)", {"approve"})
-# 40000, not N: at 64k+ the gate itself dies on SIGPIPE (rc 141, allowed) in DISPLAY_CMD=$(printf ... | head -c 200), a separate
-# pre-existing defect unrelated to the trim. At 40000 a single reverted site stays under 3 s, so this row guards the verdict and
-# the sum of sites (the whole old tree), not any one site.
+# 40000, not N: larger input to this gate is covered in test-human-approval-gate. At 40000 a single reverted site stays
+# under 3 s, so this row guards the verdict and the sum of sites (the whole old tree), not any one site.
 row("E-HG1", "human-approval-gate.sh", UTF, "kubectl -n", "prod delete namespace x", {"ask", "deny"}, n_pad=40000)
 row("E-CC1", "cloud-cli-destructive-guard.sh", UTF, "kubectl -n", "prod delete namespace x", {"ask", "deny"})
 # E-D1 is a behaviour row, not pinned to safety.sh:1375: normalize_cmd collapses the run before that grep, so the site is cold.
@@ -199,7 +202,7 @@ row("G-TCL", "git-safety.sh", UTF, "git clean", " -fd", {"deny", "ask"}, pad=T)
 row("G-TCO", "git-safety.sh", UTF, "git checkout", " -- .", {"deny", "ask"}, pad=T)
 row("G-TAL", "git-safety.sh", UTF, "git config alias.x", " \x27!sh\x27", {"ask"}, pad=T)
 row("G-TALM", "git-safety.sh", UTF, "git config user.name", " pushed", {"pass"}, pad=T)
-row("G-SQNV", "git-safety.sh", UTF, "git commit ", "--no-verify -m x", {"deny"}, pad="\x27\x27 ")
+row("G-SQNV", "git-safety.sh", UTF, "git commit ", "--no-verify -m x", {"deny"}, pad="\x27\x27 ", tries=3)
 row("G-SQN", "git-safety.sh", UTF, "git commit -m \x27\x27 ", "-n", {"deny"}, pad="\x27\x27 ")
 row("G-SQPNV", "git-safety.sh", UTF, "git push ", "origin x --no-verify", {"deny"}, pad="\x27\x27 ")
 row("G-SQP", "git-safety.sh", UTF, "git commit ", "-m x", {"pass"}, pad="\x27\x27 ")

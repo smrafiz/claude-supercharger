@@ -14,6 +14,11 @@ export PYTHONIOENCODING PYTHONUTF8
 # Resolve source directory (tools/ → repo root)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
+# Resolved before lib-paths.sh, which would take it from CLAUDE_PLUGIN_DATA.
+SCOPE_DIR="${SUPERCHARGER_STATE:-$HOME/.claude/supercharger}/scope"
+# Isolated python3. Run through a symlink there is no ../hooks: use the installed library.
+if [ -f "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh" ]; then . "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh"
+elif [ -f "$HOME/.claude/supercharger/hooks/lib-paths.sh" ]; then . "$HOME/.claude/supercharger/hooks/lib-paths.sh"; fi
 
 source "$REPO_DIR/lib/utils.sh"
 source "$REPO_DIR/lib/economy.sh"
@@ -116,7 +121,6 @@ with open(os.environ['ECONOMY_FILE_PATH'], 'w') as f:
 # One owner: scope/.economy-tier is what the hooks read, so every writer updates
 # it. The other writers are install.sh:595, adaptive-economy.sh:131 and the
 # "eco <tier>" phrase in economy-reinforce.sh.
-SCOPE_DIR="${SUPERCHARGER_STATE:-$HOME/.claude/supercharger}/scope"
 mkdir -p "$SCOPE_DIR" 2>/dev/null || true
 printf '%s\n' "$VALIDATED_TIER" > "$SCOPE_DIR/.economy-tier"
 

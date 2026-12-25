@@ -84,6 +84,7 @@ patterns_max_age=(
   ".failed-commands-*:$SECS_WEEK"
   ".readback-fails-*:$SECS_WEEK"
   ".scan-alert-*:$SECS_DAY"
+  ".oss-unscanned-*:$SECS_DAY"
   ".standards-inject-*:$SECS_MONTH"
   ".repetition-flag-*:$SECS_DAY"
   ".loop-history-*:$SECS_WEEK"

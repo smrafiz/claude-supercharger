@@ -36,118 +36,41 @@
 # settings file, a rule shape we do not model, a tool whose subject we cannot
 # locate — counts as COVERED.
 #
-# Models the documented matcher: whole-command glob (M2), `:*` = `*` (M5), a deny
-# matches if ANY subcommand matches (M6), matching past leading VAR=value (M7),
-# and the wrapper stripping of MB-1. Cheap gate first: the python fork happens only
-# when a settings file actually carries a "deny"/"ask" key, which is the rare case.
+# The matcher is lib_user_rules.py. Its exit 3 is the ONLY "not covered": a python that is
+# missing, crashes or cannot start (126, 127, 1) used to read as "no rules" and autopilot
+# approved the call. Cheap gate first: python forks only when a settings file carries a
+# non-empty "deny"/"ask" list.
 _sa_user_rules_cover() {
-  local input="$1" _ur_cwd _ur_f _ur_found=""
-  _ur_cwd=$(printf '%s\n' "$input" | jq -r '.cwd // .workspace.current_dir // empty' 2>/dev/null || true)
+  local input="$1" _ur_cwd _ur_f _ur_k _ur_l _ur_rc _ur_found
+  _ur_found=()
+  _ur_cwd=$(printf '%s\n' "$input" | jq -r '.cwd // .workspace.current_dir // empty' 2>/dev/null) || return 0
+  _ur_cwd=${_ur_cwd//$'\r'/}   # Windows jq CRLF: the project's files were never found
+  # CLAUDE_PROJECT_DIR: the session's root, when the call comes from a subfolder.
   for _ur_f in "$HOME/.claude/settings.json" \
+               ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/settings.json"} \
                ${_ur_cwd:+"$_ur_cwd/.claude/settings.json"} \
-               ${_ur_cwd:+"$_ur_cwd/.claude/settings.local.json"}; do
-    [ -f "$_ur_f" ] || continue
-    # A non-EMPTY array only: installers write an empty deny list, and a bare key
-    # test would fork python on every permission request for a user with no rules.
-    # Skip only a provably EMPTY list: installers write one, and a bare key test
-    # would fork python on every permission request for a user with no rules. The
-    # `$` arm matters — a TRUNCATED file ends right after the bracket, and a gate
-    # that skipped it would read a corrupt settings file as "no rules" (fail-open).
-    grep -qE '"(deny|ask)"[[:space:]]*:[[:space:]]*\[[[:space:]]*([^]]|$)' "$_ur_f" 2>/dev/null || continue
-    _ur_found="$_ur_found $_ur_f"
+               ${_ur_cwd:+"$_ur_cwd/.claude/settings.local.json"} \
+               ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR/.claude/settings.json"} \
+               ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR/.claude/settings.local.json"}; do
+    # Unreadable for bash is unreadable for Claude Code: none of its rules are in effect.
+    [ -f "$_ur_f" ] && [ -r "$_ur_f" ] || continue
+    # Skip only a provably EMPTY list (installers write one). Anything else after the key
+    # counts, a line end too: a truncated file, or a list that opens on the next line.
+    # C locale: in a UTF-8 one an invalid byte hides the rest of its line.
+    _ur_k=$(LC_ALL=C grep -oE '"(deny|ask)"[[:space:]]*(:[[:space:]]*(\[[[:space:]]*\]?)?)?' "$_ur_f" 2>/dev/null)
+    _ur_rc=$?
+    [ "$_ur_rc" -eq 1 ] && continue
+    [ "$_ur_rc" -eq 0 ] || return 0
+    while IFS= read -r _ur_l; do
+      case "$_ur_l" in *']') ;; *) _ur_found+=("$_ur_f"); break ;; esac
+    done <<< "$_ur_k"
   done
-  [ -n "$_ur_found" ] || return 1
-  # v4.0.45: the paths go through ARGV, not an env var. Git Bash rewrites POSIX
-  # paths into Windows spelling for a native program's argv, but NOT for a
-  # space-separated list in an arbitrary env var — so native Windows python got
-  # `/c/Users/...`, could not open it, and the fail-safe below declared every
-  # call COVERED. With any deny rule present that declined EVERYTHING on Windows,
-  # including unrelated commands. Caught by this suite's control assertion, which
-  # was the only one that could: the "must decline" cases all passed for the
-  # wrong reason. Bash greps these same files successfully two lines up, which is
-  # what separates "cannot read the file" from "cannot spell the path".
-  # shellcheck disable=SC2086  # deliberate word split: one argv entry per file
-  SC_INPUT="$input" python3 - $_ur_found <<'SC_DENY_PY'
-import json, os, re, fnmatch, sys
-
-inp = json.loads(os.environ.get('SC_INPUT') or '{}')
-tool = inp.get('tool_name') or ''
-ti = inp.get('tool_input') or {}
-
-rules = []
-for f in sys.argv[1:]:
-    try:
-        d = json.load(open(f))
-    except Exception as e:
-        # An unreadable or malformed settings file must not be read as "no rules".
-        # But say so: bash already proved it could read this file, so silence here
-        # turns an environment fault into "autopilot declines everything" with no
-        # way to tell that from a correct decline.
-        sys.stderr.write("[Supercharger] smart-approve: cannot read %s (%s)"
-                         " — declining to auto-approve\n" % (f, type(e).__name__))
-        sys.exit(0)
-    p = d.get('permissions') or {}
-    for k in ('deny', 'ask'):
-        v = p.get(k)
-        if isinstance(v, list):
-            rules += [r for r in v if isinstance(r, str)]
-
-if not rules:
-    sys.exit(1)
-
-SUBJECT = {
-    'Bash': 'command', 'PowerShell': 'command',
-    'Read': 'file_path', 'Write': 'file_path', 'Edit': 'file_path',
-    'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path',
-    'WebFetch': 'url', 'WebSearch': 'query',
-}
-key = SUBJECT.get(tool)
-subject = ti.get(key) if key else None
-if key == 'file_path' and not subject:
-    subject = ti.get('notebook_path')
-
-ENV = re.compile(r'^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|\'[^\']*\'|\S*)\s+)*')
-# MB-1: Claude Code strips these leading wrappers before matching; we strip them
-# too, so `timeout 30 <denied>` cannot slip past a rule that covers <denied>.
-WRAP = re.compile(r'^(?:timeout\s+\S+|time|nice(?:\s+-n\s*\S+)?|nohup|stdbuf(?:\s+-\S+)*|command|builtin|noglob|xargs)\s+')
-
-def parts(cmd):
-    # M6: a deny matches if ANY subcommand matches. M7: match past leading VAR=value.
-    subs = re.split(r'&&|\|\||\|&|;|\||&|\n', cmd)
-    out = []
-    for s in subs:
-        s = s.strip()
-        if not s:
-            continue
-        for v in (s, ENV.sub('', s).strip()):
-            out.append(v)
-            w = WRAP.sub('', v).strip()
-            while w != v:
-                out.append(w)
-                v, w = w, WRAP.sub('', w).strip()
-    return out or [cmd]
-
-for r in rules:
-    m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?$', r.strip())
-    if not m:
-        continue                      # unparseable rule: cannot judge, do not claim clean
-    rtool, pat = m.group(1), m.group(2)
-    if rtool != tool:
-        continue
-    if pat is None:                   # bare tool name — covers every call
-        sys.exit(0)
-    if subject is None:               # a pattern we have no subject for
-        sys.exit(0)                   # conservative: assume covered
-    pat = pat.strip()
-    if pat.endswith(':*'):            # M5
-        pat = pat[:-2] + '*'
-    cands = parts(subject) if tool in ('Bash', 'PowerShell') else [subject]
-    for c in cands:
-        if fnmatch.fnmatchcase(c, pat):
-            sys.exit(0)
-
-sys.exit(1)
-SC_DENY_PY
+  [ "${#_ur_found[@]}" -gt 0 ] || return 1
+  # Paths go through ARGV: Git Bash respells them for native Windows python there, not in
+  # an env var. The payload goes by stdin: an env var has a size limit.
+  _ur_rc=0
+  printf '%s\n' "$input" | python3 "${BASH_SOURCE[0]%/*}/lib_user_rules.py" "${_ur_found[@]}" || _ur_rc=$?
+  [ "$_ur_rc" -ne 3 ]
 }
 
 smart_approve_verdict() {
@@ -169,10 +92,14 @@ smart_approve_verdict() {
   # the writers' CLAUDE_CODE_SESSION_ID); same SUPERCHARGER_STATE the writers use.
   local _md_state _md_sid _md_now _md_f _md_until
   _md_state="${SUPERCHARGER_STATE:-${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}"
-  # One jq: session id, permission_mode and cwd (newlines stripped so the three reads line up).
-  local _md_pm _md_cwd
-  { IFS= read -r _md_sid; IFS= read -r _md_pm; IFS= read -r _md_cwd; } <<< "$(printf '%s\n' "$input" | jq -r '[.session_id, .permission_mode, (.cwd // .workspace.current_dir)] | map((. // "") | tostring | gsub("[\r\n]";"")) | .[]' 2>/dev/null || true)"
+  # One jq: session id, permission_mode and cwd (newlines stripped so the reads line up).
+  # "ok" comes first, and only for a payload that is exactly one JSON object (-s).
+  # One array: a field that fails to evaluate loses the "ok" too.
+  local _md_ok _md_pm _md_cwd
+  { IFS= read -r _md_ok; IFS= read -r _md_sid; IFS= read -r _md_pm; IFS= read -r _md_cwd; } <<< "$(printf '%s\n' "$input" | jq -rs 'if length == 1 and (.[0] | type) == "object" then (.[0] | [.session_id, .permission_mode, (.cwd // .workspace.current_dir)] | map((. // "") | tostring | gsub("[\r\n]";"")) | (["ok"] + .)[]) else empty end' 2>/dev/null || true)"
   # Windows jq ends every output line with CRLF; read -r keeps the CR. Strip it (no fork).
+  # No "ok" (unreadable payload, or no jq): the checks below would see nothing, so never approve.
+  [ "${_md_ok//$'\r'/}" = ok ] || return 1
   _md_sid=${_md_sid//$'\r'/}; _md_pm=${_md_pm//$'\r'/}; _md_cwd=${_md_cwd//$'\r'/}
   # .disabled-hooks entry `smart-approve` (any scope spelling): glob test is fork-free.
   set -- "$_md_state/scope"/.disabled-hooks*

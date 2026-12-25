@@ -25,6 +25,7 @@ HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # ~1.8ms each, and 18 blocking hooks fire per Bash tool call. The trailing
 # strip reproduces $(cat)'s newline handling so this is byte-identical.
 IFS= read -r -d '' -t "${SUPERCHARGER_STDIN_TIMEOUT_S:-5}" _INPUT || [ $? -le 128 ] || _INPUT=""; _INPUT="${_INPUT%"${_INPUT##*[!$'\n']}"}"
+. "${BASH_SOURCE[0]%/*}/lib-stdin.sh"; sc_fix_surrogates_into _INPUT || true
 
 [ "${#_INPUT}" -lt 24 ] && exit 0
 
@@ -45,7 +46,7 @@ COMBINED_PATTERN=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
 # the payload. The cost of the choice is direction-of-error: a token appearing in
 # some other field would also trip the gate, and then the python pass simply finds
 # nothing in `delta` and exits — a wasted fork on a rare input, never a miss.
-printf '%s\n' "$_INPUT" | LC_ALL=C grep -qE "$COMBINED_PATTERN" || exit 0
+sc_text_hit "$_INPUT" -E "$COMBINED_PATTERN" || exit 0
 
 TEXT=$(printf '%s\n' "$_INPUT" | python3 -c "
 import sys, json
@@ -65,14 +66,15 @@ except Exception:
 # Re-check the extracted text: the raw-payload gate above can match a credential
 # that lives in another field, and redacting a message that never contained one
 # would be a lie about what was on screen.
-printf '%s\n' "$TEXT" | LC_ALL=C grep -qE "$COMBINED_PATTERN" || exit 0
+sc_text_hit "$TEXT" -E "$COMBINED_PATTERN" || exit 0
 
 echo "[Supercharger] display-secret-redactor: redacting a credential from the rendered message" >&2
 
-PAT="$COMBINED_PATTERN" TEXT="$TEXT" python3 <<'PY' 2>/dev/null || exit 0
+# The text goes to python on stdin: an environment variable has a size limit.
+IFS= read -r -d '' _DSR_PY <<'PY' || true
 import json, os, re, sys
 
-text = os.environ['TEXT']
+text = sys.stdin.read()
 try:
     rx = re.compile(os.environ['PAT'])
 except re.error:
@@ -99,4 +101,5 @@ print(json.dumps({
     'systemMessage': '[SECURITY] %d credential-shaped value(s) redacted from the displayed message. Claude still has the original in context — rotate the credential if this was real.' % n,
 }))
 PY
+printf '%s' "$TEXT" | PAT="$COMBINED_PATTERN" python3 -c "$_DSR_PY" 2>/dev/null || exit 0
 exit 0
