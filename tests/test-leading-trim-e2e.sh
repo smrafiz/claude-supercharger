@@ -56,14 +56,14 @@ def run(hook, cmd, lc, extra=None):
     elif "\"allow\"" in so: v = "approve"
     else: v = "pass"
     return v, (time.perf_counter() - t0) * 1000
-def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N, pad=" ", tries=1):
+def row(name, hook, lc, pre, post, base_want, extra=None, want=None, n_pad=N, pad=" ", tries=3):
     # base_want: verdicts the unpadded baseline may have (a baseline that passes would test nothing)
     base_cmd = pre + post
     bv, _ = run(hook, base_cmd, lc, extra)
     if bv not in base_want:
         print(name, "bad:baseline verdict %s, want one of %s" % (bv, sorted(base_want))); return
     want = want or bv
-    # tries > 1: a slow run (never a wrong verdict) is measured again, small and full, against the same bound. A load spike
+    # A slow run (never a wrong verdict) is measured again, small and full, against the same bound. A load spike
     # on a CI runner passes on a later try; a superlinear hook is slow on every one.
     for _ in range(tries):
         sv, st_ms = run(hook, pre + pad * (n_pad // 10 // len(pad)) + post, lc, extra)
@@ -202,7 +202,7 @@ row("G-TCL", "git-safety.sh", UTF, "git clean", " -fd", {"deny", "ask"}, pad=T)
 row("G-TCO", "git-safety.sh", UTF, "git checkout", " -- .", {"deny", "ask"}, pad=T)
 row("G-TAL", "git-safety.sh", UTF, "git config alias.x", " \x27!sh\x27", {"ask"}, pad=T)
 row("G-TALM", "git-safety.sh", UTF, "git config user.name", " pushed", {"pass"}, pad=T)
-row("G-SQNV", "git-safety.sh", UTF, "git commit ", "--no-verify -m x", {"deny"}, pad="\x27\x27 ", tries=3)
+row("G-SQNV", "git-safety.sh", UTF, "git commit ", "--no-verify -m x", {"deny"}, pad="\x27\x27 ")
 row("G-SQN", "git-safety.sh", UTF, "git commit -m \x27\x27 ", "-n", {"deny"}, pad="\x27\x27 ")
 row("G-SQPNV", "git-safety.sh", UTF, "git push ", "origin x --no-verify", {"deny"}, pad="\x27\x27 ")
 row("G-SQP", "git-safety.sh", UTF, "git commit ", "-m x", {"pass"}, pad="\x27\x27 ")
