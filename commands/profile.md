@@ -10,7 +10,7 @@ Show or switch the active performance profile. Arguments: $ARGUMENTS
 Run this inline shell to report current state:
 
 ```bash
-python3 << 'EOF'
+python3 -I -X utf8 << 'EOF'
 import os
 
 scope = os.path.expanduser("${CLAUDE_PLUGIN_DATA}/scope")

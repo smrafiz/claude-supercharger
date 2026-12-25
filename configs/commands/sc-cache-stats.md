@@ -7,7 +7,7 @@ Show hook cache statistics for typecheck and quality-gate. Arguments: $ARGUMENTS
 Run this inline Python to report cache state:
 
 ```bash
-python3 << 'EOF'
+python3 -I -X utf8 << 'EOF'
 import os, json, glob, time
 
 scope = os.path.expanduser("~/.claude/supercharger/scope")

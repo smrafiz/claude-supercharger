@@ -20,6 +20,9 @@ source "$HOOKS_DIR/lib-smart-approve.sh"
 # ~1.8ms each, and 18 blocking hooks fire per Bash tool call. The trailing
 # strip reproduces $(cat)'s newline handling so this is byte-identical.
 IFS= read -r -d '' -t "${SUPERCHARGER_STDIN_TIMEOUT_S:-5}" _INPUT || [ $? -le 128 ] || _INPUT=""; _INPUT="${_INPUT%"${_INPUT##*[!$'\n']}"}"
+# Read it as smart-approve does. If that cannot run, nothing is auto-approved: notify.
+_NP_OK=1
+[ -r "$HOOKS_DIR/lib-stdin.sh" ] && . "$HOOKS_DIR/lib-stdin.sh" 2>/dev/null && sc_fix_surrogates_into _INPUT || _NP_OK=""
 
 # Suppress during subagents
 _is_subagent "$_INPUT" && exit 0
@@ -27,7 +30,7 @@ _is_subagent "$_INPUT" && exit 0
 # v2.7.32: don't notify for permissions smart-approve auto-approves — the user
 # never has to act on those, so a "Permission Needed" ping is pure noise. Uses
 # the SAME verdict as smart-approve.sh so the two can't drift.
-smart_approve_verdict "$_INPUT" && exit 0
+[ -n "$_NP_OK" ] && smart_approve_verdict "$_INPUT" && exit 0
 
 # Cooldown (7s — permission requests can cluster)
 _NP_SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'a-zA-Z0-9_-' | head -c 64 || true)

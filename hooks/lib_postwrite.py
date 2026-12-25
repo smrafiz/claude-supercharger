@@ -70,6 +70,14 @@ def check_validity(path, text):
                 err = str(e)
     elif fmt == "yaml":
         try:
+            # python3 runs isolated (-I), which hides `pip install --user` packages.
+            # Appended last, so it can never shadow the stdlib. site reads PYTHONUSERBASE
+            # even under -I and caches it at startup; a project could point it at itself,
+            # so drop both and use the default location under the home directory.
+            import site
+            os.environ.pop("PYTHONUSERBASE", None)
+            site.USER_BASE = site.USER_SITE = None
+            sys.path.append(site.getusersitepackages())
             import yaml
         except Exception:
             return None

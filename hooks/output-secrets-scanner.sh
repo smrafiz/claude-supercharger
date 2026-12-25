@@ -90,7 +90,20 @@ esac
 
 COMBINED_PATTERN=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
 
-if printf '%s\n' "$OUTPUT" | LC_ALL=C grep -qE "$COMBINED_PATTERN"; then
+_OSS_RC=0; sc_text_grep "$OUTPUT" -E "$COMBINED_PATTERN" || _OSS_RC=$?
+if [ "$_OSS_RC" -gt 1 ]; then
+  # grep could not run: say so once per session (exit 2 is what gets delivered), claim no hit.
+  SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)
+  # No session id: no mark, or one session would silence every later one.
+  _OSS_MARK="$SUPERCHARGER_STATE/scope/.oss-unscanned-$SID"
+  if [ -n "$SID" ]; then
+    [ -f "$_OSS_MARK" ] && exit 0
+    { mkdir -p "${_OSS_MARK%/*}" && : > "$_OSS_MARK"; } 2>/dev/null || true
+  fi
+  echo "[Supercharger] output-secrets-scanner (warning, nothing was blocked): grep failed (status $_OSS_RC), so tool output was NOT scanned for credentials." >&2
+  exit 2
+fi
+if [ "$_OSS_RC" -eq 0 ]; then
   MSG='[SECURITY] Tool output contains what appears to be a secret/credential. Do NOT repeat, log, or include this value in your response. Refer to it generically (e.g., "the API key") without showing the actual value.'
   MSG_JSON=$(printf '%s' "$MSG" | python3 -c "import sys,json; print(json.dumps(sys.stdin.read()))")
   printf '{"systemMessage":%s,"suppressOutput":%s}\n' "$MSG_JSON" "$HOOK_SUPPRESS"
@@ -114,7 +127,7 @@ if printf '%s\n' "$OUTPUT" | LC_ALL=C grep -qE "$COMBINED_PATTERN"; then
   _OSS_HIT=""
   _OSS_I=0
   for _oss_p in "${SECRET_PATTERNS[@]}"; do
-    if printf '%s\n' "$OUTPUT" | LC_ALL=C grep -qE "$_oss_p" 2>/dev/null; then
+    if sc_text_grep "$OUTPUT" -E "$_oss_p" 2>/dev/null; then
       _OSS_IDX="${_OSS_IDX:+$_OSS_IDX,}$_OSS_I"
       _OSS_HIT="$_OSS_HIT$_oss_p"$'\n'
     fi

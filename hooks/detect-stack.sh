@@ -8,6 +8,7 @@
 set -euo pipefail
 
 HOOKS_DIR="${BASH_SOURCE[0]%/*}"
+. "$HOOKS_DIR/lib-paths.sh" 2>/dev/null || true
 LIB_DIR="$(cd "$HOOKS_DIR/../lib" && pwd)"
 PROJECT_DIR="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}"
 

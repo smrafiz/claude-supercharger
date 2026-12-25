@@ -47,6 +47,9 @@ _sc_json_escape() {
 # Key: session, tool and tool input, so the same call asked again is declined again.
 sc_guard_ask_key() {  # $1 = hook input JSON; prints a checksum or nothing
   # The trailing "x" keeps jq's exact bytes: Git Bash's $(…) strips the CR of jq's Windows CRLF, and the key must stay byte-identical to the piped one.
+  # Same normaliser as sc_read_input: the recorder holds fixed text, smart-approve holds the raw payload.
+  declare -F sc_fix_surrogates_into >/dev/null || . "${BASH_SOURCE[0]%/*}/lib-stdin.sh"
+  local _sc_ki="$1"; sc_fix_surrogates_into _sc_ki || true; set -- "$_sc_ki"
   local j; j=$(printf '%s' "$1" | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' 2>/dev/null && echo x) && j=${j%x} || j=""
   # jq rejects a lone surrogate escape. The recorder and the lookup see different payloads, so keying the raw bytes never matches: blank every surrogate escape (linear, BSD+GNU sed) and project the same fields.
   [ -n "$j" ] || { j=$(printf '%s' "$1" | LC_ALL=C sed -E 's/\\u[dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]/\\ufffd/g' | jq -c -S '[.session_id // "", .tool_name // "", .tool_input // {}]' 2>/dev/null && echo x) && j=${j%x} || j=""; }

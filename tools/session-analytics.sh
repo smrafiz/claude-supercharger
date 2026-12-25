@@ -11,6 +11,9 @@ set -euo pipefail
 : "${PYTHONIOENCODING:=utf-8}"
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
+# Isolated python3. Run through a symlink there is no ../hooks: use the installed library.
+if [ -f "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh" ]; then . "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh"
+elif [ -f "$HOME/.claude/supercharger/hooks/lib-paths.sh" ]; then . "$HOME/.claude/supercharger/hooks/lib-paths.sh"; fi
 
 DAYS=7
 PROJECTS_DIR="$HOME/.claude/projects"
@@ -92,7 +95,7 @@ if [ -z "$FILE_LIST" ] && [ "$SHOW_SUBAGENTS" = false ]; then
 fi
 
 if [ -n "$FILE_LIST" ]; then
-SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd)" \
+SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
 SUPERCHARGER_FILE_LIST="$FILE_LIST" SUPERCHARGER_DAYS="$DAYS" python3 << 'PYEOF'
 import os, json, sys, time
 from datetime import datetime
@@ -108,7 +111,8 @@ PRICE = {
 # flat PRICE above is the fallback when the module is missing.
 try:
     import sys as _sys
-    _sys.path.insert(0, os.environ.get('SC_HOOKS') or '')
+    if os.environ.get('SC_HOOKS'):   # an empty entry would be the current folder
+        _sys.path.insert(0, os.environ['SC_HOOKS'])
     from lib_pricing import usage_cost as _uc, rates as _rt
 except Exception:
     _uc = _rt = None

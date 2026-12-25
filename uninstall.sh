@@ -6,6 +6,8 @@ umask 077
 # Resolve source directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+if [ -f "$SCRIPT_DIR/hooks/lib-paths.sh" ]; then . "$SCRIPT_DIR/hooks/lib-paths.sh"; fi   # isolated python3
+
 # Source modules
 source "$SCRIPT_DIR/lib/utils.sh"
 source "$SCRIPT_DIR/lib/hooks.sh"
@@ -67,6 +69,7 @@ remove_supercharger_mcp 2>/dev/null && echo -e "  ${GREEN}✓${NC} MCP servers r
 # than fall back to "delete to EOF", which is the bug the end marker fixes.
 if [ -f "$HOME/.claude/CLAUDE.md" ] && grep -qE "^# --- Claude Supercharger|^# Claude Supercharger v" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
   detect_platform || true
+  if [ -f "$SCRIPT_DIR/hooks/lib-paths.sh" ]; then . "$SCRIPT_DIR/hooks/lib-paths.sh"; fi   # again: python3 may only exist now
   if command -v python3 >/dev/null 2>&1 \
      && python3 "$SCRIPT_DIR/tools/claude_md_block.py" remove "$HOME/.claude/CLAUDE.md"; then
     # A block under an unclosed code fence is not found, so check what is left.

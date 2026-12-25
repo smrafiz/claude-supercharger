@@ -367,7 +367,14 @@ def cpu(cmd):
     if not resource: return r.stdout, 0.0
     a = resource.getrusage(resource.RUSAGE_CHILDREN)
     return r.stdout, (a.ru_utime - b.ru_utime) + (a.ru_stime - b.ru_stime)
-po, pt = cpu(pre); ro, rt = cpu(ref)
+# Median of 3 pairs against the bound, for CPU noise on CI runners (C.utf8, 1.78 s against 1.76 s). Not best of 3: the
+# 1024-gap regressions sit near 1.5x, and any-pass would let them through; 2 of 3 must be within the bound.
+runs = []
+for _ in range(3):
+    po, pt = cpu(pre); ro, rt = cpu(ref)
+    if po != b"cat x" or ro != b"cat x": break
+    runs.append((pt / max(0.3, 1.5 * rt), pt, rt))
+else: _, pt, rt = sorted(runs)[1]
 if po != b"cat x" or ro != b"cat x": print("WRONG pre=%r ref=%r" % (po[:40], ro[:40]))
 elif pt > max(0.3, 1.5 * rt): print("SLOW prelude %.2fs old walk %.2fs" % (pt, rt))
 else: print("OK")

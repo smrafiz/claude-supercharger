@@ -92,13 +92,23 @@ COMBINED_PATTERN=$(IFS='|'; echo "${SECRET_PATTERNS[*]:-}")
 # fail-safe direction. test-prompt-secret-ambiguous.sh pins that it still matches.
 AMBIGUOUS_PATTERNS=('0x[a-fA-F0-9]{64}')
 
+# A grep that could not run is neither "no secret" nor a reason to block every prompt
+# (this guard's contract is to fail open): say the prompt was not scanned.
+_psg_has() {
+  local rc=0
+  sc_text_grep "$PROMPT" -E "$1" 2>/dev/null || rc=$?
+  [ "$rc" -le 1 ] && return "$rc"
+  printf '{"systemMessage":"[Supercharger] prompt-secret-guard: grep failed (status %s), so this prompt was NOT scanned for credentials."}\n' "$rc"
+  exit 0
+}
+
 # v2.26.35: cheap pre-filter. The partition loop plus two greps below used to run
 # on EVERY prompt, including the overwhelming majority containing no secret-shaped
 # value at all — measured +6.6ms per prompt (13.2 -> 19.8, a 50% regression this
 # hook did not have before 2.26.29). One combined grep answers "is any of this
 # even present?" for the common case, which is what the hook did originally; the
 # partition only happens once something has actually matched.
-if ! printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$COMBINED_PATTERN"; then
+if ! _psg_has "$COMBINED_PATTERN"; then
   exit 0
 fi
 
@@ -129,7 +139,7 @@ for v in sorted({v for v in vals if len(v) >= 8}, key=len, reverse=True):
     s = s.replace(v, " ")
 sys.stdout.write(s)
 ' 2>/dev/null) && PROMPT="$_STRIPPED"
-if ! printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$COMBINED_PATTERN"; then
+if ! _psg_has "$COMBINED_PATTERN"; then
   exit 0
 fi
 
@@ -148,8 +158,8 @@ WARN_PATTERN=$(IFS='|'; echo "${WARN_LIST[*]:-}")
 # Ambiguous-only match: warn, do not block. Checked after the blocking set below,
 # so a prompt carrying both a real credential and a tx hash is still blocked.
 if [ -n "$WARN_PATTERN" ] \
-   && ! printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$BLOCK_PATTERN" \
-   && printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$WARN_PATTERN"; then
+   && ! _psg_has "$BLOCK_PATTERN" \
+   && _psg_has "$WARN_PATTERN"; then
   echo '[Supercharger] prompt-secret-guard: your prompt contains a 0x + 64-hex value. That is the format of an EVM wallet PRIVATE KEY as well as of a public transaction or block hash — they are indistinguishable, so this is a warning, not a block. If it is a private key, stop and rotate it: it is now in the transcript. Silence this with SUPERCHARGER_PROMPT_SECRET_GUARD=0.' >&2
   # UserPromptSubmit stdout on exit 0 is added to the model's context.
   echo 'Note: the user prompt contains a 0x+64-hex value that may be a wallet private key. Do not repeat, echo, or log the value; refer to it generically.'
@@ -164,7 +174,7 @@ fi
 # whole report (the user had to save it to a file and paste it back), and the
 # value was already in that subagent's transcript. Same class as a secret in tool
 # output: output-secrets-scanner warns there, so this warns here.
-if [ -n "$BLOCK_PATTERN" ] && printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$BLOCK_PATTERN" \
+if [ -n "$BLOCK_PATTERN" ] && _psg_has "$BLOCK_PATTERN" \
    && . "$HOOKS_DIR/lib-prompt-source.sh" 2>/dev/null && prompt_is_harness "$PROMPT"; then
   echo '[Supercharger] prompt-secret-guard: a harness message (subagent report or task notice) contains a value matching a credential format. It was not typed by you, so it is delivered with a warning instead of blocked. If it is a real secret, rotate it.' >&2
   echo 'Note: this harness message contains a value matching a credential format. Do not repeat, echo, or log the value; refer to it generically.'
@@ -174,7 +184,7 @@ if [ -n "$BLOCK_PATTERN" ] && printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$BLOC
   exit 0
 fi
 
-if [ -n "$BLOCK_PATTERN" ] && printf '%s\n' "$PROMPT" | LC_ALL=C grep -qE "$BLOCK_PATTERN"; then
+if [ -n "$BLOCK_PATTERN" ] && _psg_has "$BLOCK_PATTERN"; then
   MSG='[Supercharger] prompt-secret-guard: your prompt contains a value matching a known live-credential format (API key, token, private key, or wallet key). Blocked BEFORE it is sent to the model and written to the local transcript. Remove or redact the secret and resend. If this is a dummy or test value, allow that exact value: add it to "allowPromptSecrets" in .supercharger.json, or to SUPERCHARGER_PROMPT_SECRET_ALLOW (space-separated) for every project. Or resend with SUPERCHARGER_ALLOW_PROMPT_SECRETS=1 set; or disable this guard with SUPERCHARGER_PROMPT_SECRET_GUARD=0.'
   echo "$MSG" >&2
   # Log the block (never the value).

@@ -19,6 +19,7 @@ HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # ~1.8ms each, and 18 blocking hooks fire per Bash tool call. The trailing
 # strip reproduces $(cat)'s newline handling so this is byte-identical.
 . "${BASH_SOURCE[0]%/*}/lib-stdin.sh"
+SECONDS=0   # the scan deadline counts from here, not from an exported value
 . "${BASH_SOURCE[0]%/*}/lib-deny.sh"; sc_read_input _INPUT
 
 # Shared fast-path: nothing here matters unless the command mentions a commit.
@@ -33,7 +34,24 @@ fi
 
 # Confirm a real `git commit` (word boundary — leaves commit-tree/commit-graph alone;
 # leading boundary handles chained commands like `... && git commit`).
-printf '%s\n' "$CMD" | grep -qE '(^|[^a-zA-Z0-9_-])git[[:space:]]+commit([[:space:]]|$)' || exit 0
+# A grep that cannot run is no answer: never report a finding nobody made. Remember it and
+# ask only after the secret scan, so a weaker check never pre-empts a stronger one.
+_CG_BLIND=""
+_CG_AMEND=""   # set below when the commit amends one a remote already has
+_cg_has() {  # TEXT GREP-ARGS... ; call it from this shell, not a subshell: it sets _CG_BLIND
+  sc_text_grep "$@"
+  case $? in 0) return 0 ;; 1) return 1 ;; esac
+  _CG_BLIND=1; return 1
+}
+_cg_blind_ask() {
+  sc_decision ask "grep could not run, so this command, which may be a commit, has NOT been fully checked (secrets, amend, commit trailers).${_CG_AMEND:+ Also: $_CG_AMEND}" "check that grep works in this shell, or confirm if you know the commit is safe."
+  exit 0
+}
+_cg_has "$CMD" -E '(^|[^a-zA-Z0-9_-])git[[:space:]]+commit([[:space:]]|$)' || {
+  # Not even known to be a commit: ask only if it could be one.
+  [ -n "$_CG_BLIND" ] && case "$CMD" in *git*commit*) _cg_blind_ask ;; esac
+  exit 0
+}
 
 PROJECT_DIR=$(printf '%s\n' "$_INPUT" | jq -r '.cwd // .workspace.current_dir // empty' 2>/dev/null || true); [ -z "$PROJECT_DIR" ] && PROJECT_DIR="$PWD"
 init_hook_suppress "$PROJECT_DIR"
@@ -46,13 +64,13 @@ _deny() {  # $1 = reason (plain text) → emit PreToolUse deny + exit 2
 # ─── Amend of a commit a remote branch already holds ─────────────────────────
 # Rewriting it forces a force-push and breaks every clone that pulled it (found
 # 2026-10-26 from the OpenCode/MiMo prompts). The git fork runs only on --amend.
-if printf '%s\n' "$CMD" | grep -qE '(^|[^a-zA-Z0-9_-])git[[:space:]]+commit[[:space:]][^;&|]*--amend([[:space:]]|$)' \
+# Only noted here and asked after Check 3: asking now ended the hook, so a staged
+# secret and an AI trailer were never looked for. Any other ask carries the note.
+if _cg_has "$CMD" -E '(^|[^a-zA-Z0-9_-])git[[:space:]]+commit[[:space:]][^;&|]*--amend([[:space:]]|$)' \
    && ! check_hook_disabled "commit-amend-pushed"; then
   _CA_REMOTE=$(git -C "$PROJECT_DIR" branch -r --contains HEAD 2>/dev/null | head -1 | tr -d ' ')
   if [ -n "$_CA_REMOTE" ]; then
-    sc_decision ask "git commit --amend rewrites HEAD, which $_CA_REMOTE already has; pushing it then needs a force-push and breaks clones that pulled it." \
-      "make a new commit instead, or confirm the amend if that remote branch is yours alone"
-    exit 0
+    _CG_AMEND="git commit --amend rewrites HEAD, which $_CA_REMOTE already has; pushing it then needs a force-push and breaks clones that pulled it."
   fi
 fi
 
@@ -80,8 +98,8 @@ if ! check_hook_disabled "commit-coauthor-guard"; then
         [ -f "$_ca_f" ] && _ca_msg="$_ca_msg"$'\n'"$(head -c 65536 "$_ca_f" 2>/dev/null)"
       fi
       _ca_ai='co-authored-by:[^[:cntrl:]]*(claude|anthropic|openai|chatgpt|gpt-?[0-9]|copilot|cursor|codeium|windsurf|gemini|codex|devin|aider|sourcegraph|cody|tabnine|codewhisperer|amazon q|jules|kiro|\[bot\]|noreply@(anthropic|openai)\.com)'
-      if { [ "$_ca_mode" = all ] && printf '%s\n' "$_ca_msg" | grep -qiE 'co-authored-by:'; } \
-         || printf '%s\n' "$_ca_msg" | grep -qiE "$_ca_ai"; then
+      if { [ "$_ca_mode" = all ] && _cg_has "$_ca_msg" -iE 'co-authored-by:'; } \
+         || _cg_has "$_ca_msg" -iE "$_ca_ai"; then
         echo "[Supercharger] commit-coauthor-guard: blocked AI attribution trailer" >&2
         _deny 'This commit message contains a "Co-Authored-By:" trailer naming an AI tool. Commits here carry no AI attribution. Remove that line from the commit message and commit again. (Opt out: SUPERCHARGER_COAUTHOR_GUARD=0)'
       fi
@@ -174,10 +192,18 @@ fi
 if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ] || [ "${SUPERCHARGER_FOCUSED_TEST_GUARD:-1}" != "0" ]; then
   ( [ -n "$PROJECT_DIR" ] && [ -d "$PROJECT_DIR" ] && cd "$PROJECT_DIR" 2>/dev/null || exit 0
     git rev-parse --git-dir >/dev/null 2>&1 || exit 0
-    DIFF=$(git diff --cached --unified=0 --no-color 2>/dev/null || true)
-    [ -z "$DIFF" ] && exit 0
-    ADDED=$(printf '%s\n' "$DIFF" | awk '/^\+\+\+ /{next} /^\+/{sub(/^\+/,""); print}')
-    [ -z "$ADDED" ] && exit 0
+    # Exported: awk in a UTF-8 locale stops at the first byte that is not UTF-8.
+    export LC_ALL=C
+    # `wait` on the background scan must give grep's status: with pipefail a match that ends
+    # grep early fails the writer, and the writer's status read as "no match".
+    set +o pipefail
+    # A failed git or awk is "not scanned", never "nothing staged". What it did print is
+    # still scanned: a secret found there is a deny.
+    _part=0
+    DIFF=$(git diff --cached --unified=0 --no-color 2>/dev/null) || _part=43
+    [ -z "$DIFF" ] && exit "$_part"
+    ADDED=$(printf '%s\n' "$DIFF" | awk '/^\+\+\+ /{next} /^\+/{sub(/^\+/,""); print}') || _part=43
+    [ -z "$ADDED" ] && exit "$_part"
     # shellcheck source=hooks/lib-secret-patterns.sh
     . "$HOOKS_DIR/lib-secret-patterns.sh"
     _CP=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
@@ -189,25 +215,46 @@ if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ] || [ "${SUPERCHARGER_FOCU
     # the same lib and fails OPEN — noted, tracked separately.)
     if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ]; then
       [ -n "$_CP" ] || exit 43
-      printf '%s\n' "$ADDED" | LC_ALL=C grep -qE "$_CP" && exit 42
+      if [ "${#ADDED}" -le 1000000 ]; then
+        sc_text_grep "$ADDED" -E "$_CP"
+      else
+        # About 0.5 s per MB. Past the hook timeout (15 s) the hook is killed and says
+        # nothing at all, so stop at 9 s and ask.
+        printf '%s\n' "$ADDED" 2>/dev/null | grep -qE "$_CP" >/dev/null 2>&1 &
+        _gp=$!
+        while kill -0 "$_gp" 2>/dev/null; do
+          [ "$SECONDS" -lt 9 ] || { kill "$_gp" 2>/dev/null; exit 45; }
+          sleep 0.1
+        done
+        wait "$_gp"
+      fi
+      case $? in 0) exit 42 ;; 1) ;; *) exit 43 ;; esac
     fi
+    [ "$_part" -eq 0 ] || exit "$_part"
     [ "${SUPERCHARGER_FOCUSED_TEST_GUARD:-1}" = "0" ] && exit 0
     # A focused test (it.only, describe.only, fit, fdescribe) left in a JS/TS test file
     # makes the runner skip every other test, and CI still goes green.
     printf '%s\n' "$DIFF" | awk '/^\+\+\+ /{f=($2 ~ /(test|spec)[^\/]*\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/ || $2 ~ /__tests__\//); next} f && /^\+/' \
-      | LC_ALL=C grep -qE '(^|[^A-Za-z0-9_.$])((describe|it|test|context|suite)(\.describe)?\.only|f(it|describe))[[:space:]]*\(' && exit 44
-    exit 0 )
+      | LC_ALL=C grep -qE '(^|[^A-Za-z0-9_.$])((describe|it|test|context|suite)(\.describe)?\.only|f(it|describe))[[:space:]]*\('
+    # Decided by grep's own status.
+    case "${PIPESTATUS[2]}" in 0) exit 44 ;; 1) exit 0 ;; *) exit 43 ;; esac )
   _CG_RC=$?
   if [ "$_CG_RC" -eq 43 ]; then
-    echo "[Supercharger] commit-guard: secret patterns unavailable — commit NOT scanned" >&2
-    _CG_R="Supercharger could not load its credential patterns, so these staged changes have NOT been scanned for secrets.
+    echo "[Supercharger] commit-guard: the staged-diff checks could not run — commit NOT scanned" >&2
+    _CG_R="Supercharger could not run its checks on these staged changes, so they have NOT been fully scanned for secrets and focused tests.
 
-Committing is not reversible once pushed. Confirm the diff carries no credentials, or re-run once the installation is repaired."
+Committing is not reversible once pushed. Confirm the diff carries no credentials, or re-run once the installation is repaired.${_CG_AMEND:+
+
+Also: $_CG_AMEND}"
     sc_decision ask "$_CG_R"
     exit 0
   fi
+  if [ "$_CG_RC" -eq 45 ]; then
+    sc_decision ask "the staged changes are too large to scan in time, so they have NOT been fully checked for secrets or focused tests.${_CG_AMEND:+ Also: $_CG_AMEND}" "commit large data files on their own and check them for credentials, or confirm if you know the content is safe."
+    exit 0
+  fi
   if [ "$_CG_RC" -eq 44 ]; then
-    sc_decision ask "the staged changes add a focused test (.only, fit or fdescribe). The runner then skips every other test and CI still passes." "remove the .only (or the f prefix) before committing, or confirm if it is deliberate."
+    sc_decision ask "the staged changes add a focused test (.only, fit or fdescribe). The runner then skips every other test and CI still passes.${_CG_AMEND:+ Also: $_CG_AMEND}" "remove the .only (or the f prefix) before committing, or confirm if it is deliberate."
     exit 0
   fi
   if [ "$_CG_RC" -eq 42 ]; then
@@ -220,6 +267,12 @@ Committing is not reversible once pushed. Confirm the diff carries no credential
   fi
 fi
 
+[ -n "$_CG_BLIND" ] && _cg_blind_ask
+
+if [ -n "$_CG_AMEND" ]; then
+  sc_decision ask "$_CG_AMEND" "make a new commit instead, or confirm the amend if that remote branch is yours alone"
+  exit 0
+fi
 
 # ─── Check 2b (runs AFTER the secret scan — see below) ───────────────────────
 #

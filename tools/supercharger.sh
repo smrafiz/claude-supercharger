@@ -9,6 +9,9 @@
 : "${PYTHONIOENCODING:=utf-8}"
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
+# Isolated python3. Run through a symlink there is no ../hooks: use the installed library.
+if [ -f "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh" ]; then . "${BASH_SOURCE[0]%/*}/../hooks/lib-paths.sh"
+elif [ -f "$HOME/.claude/supercharger/hooks/lib-paths.sh" ]; then . "$HOME/.claude/supercharger/hooks/lib-paths.sh"; fi
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

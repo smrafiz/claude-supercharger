@@ -88,7 +88,7 @@ rm -rf "$TD"
 # prompt, including the vast majority with nothing secret-shaped in them, and
 # cost +6.6ms per prompt (a 50% regression introduced in 2.26.29).
 begin_test "prompt-secret-guard pre-filters before partitioning the pattern list"
-awk '/COMBINED_PATTERN=/{seen=1} /grep -qE "\$COMBINED_PATTERN"/{if(seen) hit=1} /BLOCK_LIST=\(\)/{if(!hit) bad=1} END{exit bad?1:0}' \
+awk '/COMBINED_PATTERN=/{seen=1} /_psg_has "\$COMBINED_PATTERN"/{if(seen) hit=1} /BLOCK_LIST=\(\)/{if(!hit) bad=1} END{exit bad?1:0}' \
   "$REPO_DIR/hooks/prompt-secret-guard.sh" && pass \
   || fail "the partition loop runs before the combined-pattern pre-filter"
 

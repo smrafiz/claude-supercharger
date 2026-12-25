@@ -29,6 +29,26 @@
 # file is a read, not a fork ([[perf-fork-budget]] — the fork prices are what
 # matter, python3 at 20.6ms).
 
+# sc_fix_surrogates_into VARNAME: in raw JSON text, replace each UNPAIRED surrogate escape
+# with \ufffd, which is what UTF-8 encoding of such a string yields, so parsers accept it.
+# Pairs and literal `\\ud800` text are kept. No fork unless a surrogate escape is present.
+# Order matters: hide `\\` first, then valid pairs, then replace.
+# rc 1 = the filter could not run; VARNAME is unchanged and the caller must not trust it.
+_sc_s1=$'\001'; _sc_s2=$'\002'
+sc_fix_surrogates_into() {
+  case "${!1}" in *'\u'[dD][89a-fA-F]*) ;; *) return 0 ;; esac
+  # The filter uses these two bytes as placeholders; raw ones are not valid JSON anyway.
+  case "${!1}" in *"$_sc_s1"*|*"$_sc_s2"*) return 1 ;; esac
+  local _sc_fx
+  _sc_fx=$(printf '%s' "${!1}" | LC_ALL=C sed -E \
+    -e "s/\\\\\\\\/$_sc_s1/g" \
+    -e "s/\\\\(u[dD][89abAB][0-9a-fA-F]{2})\\\\(u[dD][c-fC-F][0-9a-fA-F]{2})/$_sc_s2\\1$_sc_s2\\2/g" \
+    -e 's/\\u[dD][89a-fA-F][0-9a-fA-F]{2}/\\ufffd/g' \
+    -e "s/$_sc_s2/\\\\/g" -e "s/$_sc_s1/\\\\\\\\/g" 2>/dev/null) || return 1
+  [ -n "$_sc_fx" ] || return 1
+  printf -v "$1" '%s' "$_sc_fx"
+}
+
 # sc_read_input VARNAME — read the hook payload into VARNAME.
 # On the -t timeout: emit a PreToolUse ask and exit 0. Never returns blank
 # because the read timed out.
@@ -58,6 +78,15 @@ sc_read_input() {
   fi
   # Strip trailing newlines, as every inline copy did.
   _sc_val="${_sc_val%"${_sc_val##*[!$'\n']}"}"
+  if ! sc_fix_surrogates_into _sc_val; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Supercharger could not decode this tool call, so it has NOT been checked for anything: secrets, destructive commands, protected paths. Approve only if you already know this call is safe."}}\n'
+    echo "[Supercharger] payload normalisation failed: call NOT checked" >&2
+    # Record the ask so it is not auto-approved if the filter works again a moment later.
+    # (No key matches for a lone HIGH surrogate, which jq rejects; for the rest it does.)
+    # Subshell: nothing leaks to the caller.
+    ( _INPUT=$_sc_val; . "${BASH_SOURCE[0]%/*}/lib-deny.sh" && sc_mark_guard_ask ) >/dev/null 2>&1 || true
+    exit 0
+  fi
   printf -v "$_sc_var" '%s' "$_sc_val"
 }
 
@@ -95,5 +124,18 @@ sc_read_input_warn() {
     exit 0
   fi
   _sc_val="${_sc_val%"${_sc_val##*[!$'\n']}"}"
+  sc_fix_surrogates_into _sc_val || echo "[Supercharger] ${_sc_hook}: payload normalisation failed; it may NOT be scanned" >&2
   printf -v "$_sc_var" '%s' "$_sc_val"
 }
+
+# sc_text_grep TEXT GREP-ARGS... - does TEXT match? Returns grep's own status: 0 match,
+# 1 no match, >1 grep could not run. Use it instead of piping payload text into `grep -q`:
+# the answer comes from grep alone, whatever happens to the writer. Do not replace it with
+# `<<<` (bash 3.2 writes the text to a temp file) or with `grep >/dev/null`.
+sc_text_grep() {
+  printf '%s\n' "$1" 2>/dev/null | LC_ALL=C grep -q "${@:2}"
+  return "${PIPESTATUS[1]}"
+}
+# sc_text_hit - the same for a DETECTION: a grep that could not run counts as a hit.
+# Use sc_text_grep for an exemption, where any failure must mean "not exempt".
+sc_text_hit() { sc_text_grep "$@"; [ $? -ne 1 ]; }

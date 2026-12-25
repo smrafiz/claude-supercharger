@@ -31,6 +31,8 @@ HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # ~1.8ms each, and 18 blocking hooks fire per Bash tool call. The trailing
 # strip reproduces $(cat)'s newline handling so this is byte-identical.
 IFS= read -r -d '' -t "${SUPERCHARGER_STDIN_TIMEOUT_S:-5}" _INPUT || [ $? -le 128 ] || _INPUT=""; _INPUT="${_INPUT%"${_INPUT##*[!$'\n']}"}"
+# Read it as the guards do. If that cannot run, leave the normal prompt.
+[ -r "$HOOKS_DIR/lib-stdin.sh" ] && . "$HOOKS_DIR/lib-stdin.sh" 2>/dev/null && sc_fix_surrogates_into _INPUT || exit 0
 
 if smart_approve_verdict "$_INPUT"; then
   TOOL_NAME=$(printf '%s\n' "$_INPUT" | jq -r '.tool_name // "?"' 2>/dev/null || echo "?")

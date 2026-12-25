@@ -33,7 +33,7 @@ for mode in abort silent; do
   mkdir -p "$T/bin-$mode"
   cat > "$T/bin-$mode/python3" <<SEOF
 #!/usr/bin/env bash
-case "\$1" in */safety-detect.py) $body ;; esac
+case "\$*" in */safety-detect.py*) $body ;; esac
 exec "$REAL_PY" "\$@"
 SEOF
   chmod +x "$T/bin-$mode/python3"
@@ -60,7 +60,7 @@ done
 mkdir -p "$T/bin-junk"
 cat > "$T/bin-junk/python3" <<SEOF
 #!/usr/bin/env bash
-case "\$1" in */safety-detect.py) echo "Traceback (most recent call last)"; exit 1 ;; esac
+case "\$*" in */safety-detect.py*) echo "Traceback (most recent call last)"; exit 1 ;; esac
 exec "$REAL_PY" "\$@"
 SEOF
 chmod +x "$T/bin-junk/python3"

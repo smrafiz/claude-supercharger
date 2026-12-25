@@ -26,6 +26,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/utils.sh
 source "$SCRIPT_DIR/lib/utils.sh"
 detect_platform
+# Isolated python3, after detect_platform: on Windows it may be what puts python3 on PATH.
+. "$SCRIPT_DIR/hooks/lib-paths.sh"
 
 # jq is used by ~60 hooks for parsing tool input JSON. Without it, hooks silently
 # degrade (empty values, malformed JSON output). Fail fast at install.

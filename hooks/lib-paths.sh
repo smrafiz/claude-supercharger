@@ -41,6 +41,40 @@
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
 
+# --- python isolation ---------------------------------------------------------
+# Hooks run with the project directory as cwd. `python3 -c`, `python3 -` and
+# `python3 <<EOF` put the cwd first on sys.path, so a json.py in a cloned repo ran
+# with the user's rights the moment any hook did `import json`.
+#
+# -I drops the cwd, PYTHONPATH, PYTHONHOME and the user site directory. It also
+# ignores PYTHONUTF8 and PYTHONIOENCODING, hence -X utf8 (its stdin/stdout error
+# handler is surrogateescape, not strict), and the PYTHONPYCACHEPREFIX that Apple's
+# /usr/bin/python3 sets, without which it recompiles the stdlib on every start
+# (46 -> 115 cpu-ms measured), hence -X pycache_prefix. Only for that python: others
+# ship a compiled stdlib, which the prefix would hide.
+#
+# A function, so every hook that sources this file is covered without an edit.
+# It does NOT reach `env python3`, `timeout N python3`, `xargs python3` or
+# `command python3`: tests/test-python-isolation.sh rejects those.
+# Defined only when python3 exists, so `command -v python3` still tells the truth.
+if command -v python3 >/dev/null 2>&1; then
+  _SC_PY_FLAGS=(-I -X utf8); _SC_PY_READY=""
+  if [ -n "${PYTHONDONTWRITEBYTECODE:-}" ]; then _SC_PY_FLAGS+=(-B); fi
+  python3() {
+    # Worked out on the first call, not at load: most hooks never start python.
+    case "${_SC_PY_READY:-}${OSTYPE:-}" in darwin*)
+      _SC_PY_READY=1
+      # First python3 on PATH, without the fork of $(command -v python3).
+      local _sc_p="$PATH:"
+      while [ -n "$_sc_p" ] && [ ! -x "${_sc_p%%:*}/python3" ]; do _sc_p="${_sc_p#*:}"; done
+      if [ -n "${HOME:-}" ] && [ "${_sc_p%%:*}" = /usr/bin ]; then
+        _SC_PY_FLAGS+=(-X "pycache_prefix=$HOME/Library/Caches/com.apple.python")
+      fi ;;
+    esac
+    command python3 "${_SC_PY_FLAGS[@]}" "$@"
+  }
+fi
+
 # --- per-project scope files --------------------------------------------------
 # .profile, .disabled-hooks, .disabled-security-categories and .budget-cap hold
 # values that belong to ONE project, but they lived at a single global path. With

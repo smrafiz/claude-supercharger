@@ -45,6 +45,16 @@ class _BlockFcntl:
 sys.meta_path.insert(0, _BlockFcntl())
 PY
 
+# Hooks start python3 with -I, which ignores PYTHONPATH, so the shim goes in through
+# a python3 on PATH that drops -I. Otherwise the "WITHOUT fcntl" cases run WITH it.
+mkdir -p "$SHIM/bin"
+cat > "$SHIM/bin/python3" <<EOF
+#!/usr/bin/env bash
+a=(); for x in "\$@"; do [ "\$x" = -I ] || a+=("\$x"); done
+PYTHONPATH="$SHIM" exec "$(command -v python3)" "\${a[@]}"
+EOF
+chmod +x "$SHIM/bin/python3"
+
 # Each case gets its own state dir. An earlier version of this reused one across
 # both runs, so the second saw a consumed transcript offset, produced no delta, and
 # reported a working fix as broken.
@@ -69,7 +79,7 @@ print(json.dumps({"session_id": "fcntlcase", "cwd": os.environ["ST"],
                   "tool_input": {"command": "echo hi"},
                   "transcript_path": os.path.join(os.environ["ST"], "t.jsonl")}))')
   if [ "$shim" = "1" ]; then
-    printf '%s' "$pay" | env HOME="$st/home" SUPERCHARGER_STATE="$st" PYTHONPATH="$SHIM" \
+    printf '%s' "$pay" | env HOME="$st/home" SUPERCHARGER_STATE="$st" PATH="$SHIM/bin:$PATH" \
       bash "$REPO_DIR/hooks/budget-cap.sh" >/dev/null 2>&1
   else
     printf '%s' "$pay" | env HOME="$st/home" SUPERCHARGER_STATE="$st" \
@@ -84,6 +94,10 @@ begin_test "the shim really does break the import"
 # Guards the guard: if this stops failing, every case below passes for free.
 env PYTHONPATH="$SHIM" python3 -c 'import fcntl' 2>&1 | grep -q 'ImportError' \
   && pass || fail "the shim no longer blocks fcntl — the cases below prove nothing"
+
+begin_test "a hook's isolated python3 still gets the shim"
+PATH="$SHIM/bin:$PATH" bash -c '. "$1/hooks/lib-paths.sh"; python3 -c "import fcntl"' _ "$REPO_DIR" 2>&1 | grep -q 'ImportError' \
+  && pass || fail "isolated python3 sees fcntl, so the cases below prove nothing"
 
 begin_test "budget-cap writes the session token file WITH fcntl"
 ST=$(run_budget_cap 0)
