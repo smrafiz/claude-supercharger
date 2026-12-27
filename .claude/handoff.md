@@ -4,14 +4,20 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-25 ~13:22 UTC (session `37b288b3`).*
-- Released: **v4.5.4** (`e0a33dd5`), master is the same commit. Security advisory GHSA-qpvh-59rq-j7rw is public (High 7.8, <= 4.5.3).
-- CI: green on `e927adca` on all three systems, Windows included. The run on the release commit (51791463824) was still queued.
-- No open PR from this work. Next: 4.5.5. Its list is private: `private-notes/NEXT.md` in `smrafiz/claude-supercharger-private`, branch `private/notes-2026-12-24`.
-- Merge, push and release only on the user's word.
-- Per-machine (both Macs): v4.5.3 installed when this was written; update from the home folder, not from inside a project. The 4.5.4 installer keeps text after our CLAUDE.md section and backs the file up. No bash 5 locally.
+*Verified 2026-12-27 ~12:15 UTC (session `5645504d`, office Mac).*
+- Released: **v4.5.4** (`e0a33dd5`). Public master is `f05d8262`. No open PR.
+- **4.5.5 is on hold** (user, 2026-12-27): more fixes and improvements first. Release, push and merge only on the user's word.
+- 4.5.5 work is on branches in `smrafiz/claude-supercharger-private` only: 5 finished and reviewed, 2 waiting for a second review, 3 waiting for a first review, 4 planned.
+- **Start here:** `git fetch private`, then `private-notes/RESUME-2026-12-27.md` on branch `private/notes-2026-12-24`. Deep notes: `ENGINEERING-NOTES-2026-12-27.md` beside it.
+- Never run GitHub Actions in the private repo (user, 2026-12-27). Linux and Windows results come from public CI, on the user's word.
+- Three decisions wait for the user; they are listed in the resume note.
+- Per-machine (office Mac): v4.5.4 installed. No bash 5 locally.
 
 ### Log
+#### 2026-12-27 — 5645504d (deep, office Mac)
+Updated this Mac to v4.5.4. Built and reviewed 4.5.5 fixes in parallel, and compared Supercharger with Claude Code 2.1.358 (new features, overlap, guardrails); the user added six fixes to 4.5.5. Nothing pushed publicly.
+Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
+
 #### 2026-12-25 — 37b288b3 (home Mac)
 Finished the last four 4.5.4 items, merged everything as #445, released v4.5.4 and published the security advisory. macOS runners were not acquired several times; reruns fixed it.
 Detail: `.claude/handoff-37b288b3-e043-402d-8cf9-25e33cbc388d.md`
@@ -27,10 +33,6 @@ Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
 #### 2026-12-23 — 5645504d (deep)
 Merged #438/#439/#437/#440, released v4.5.3, installed it here. Found update.sh deleting content after our CLAUDE.md block; Opus plan, Sonnet build, R1 MUST fixed, R2 found a new MUST (open), uncommitted. Opened docs #441 from a README audit.
 Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
-
-#### 2026-12-21 — ddc8d265 (deep, shutdown)
-Ran the agent eval (no regression), merged #435 and #436 (Opus R1 SHOULD: non-numeric cap → superlinear path, fixed with tests; R2 clean). Opened docs #437. Opus planned item 3 (7 root causes, 700-command differential, 0 weaker); Sonnet built PR1, uncommitted. macOS `:86` timing row red 4 times; E-HG1 flaked once.
-Detail: `.claude/handoff-ddc8d265-2bfc-4827-9ad4-d5bd10ccb84e.md`
 
 ### Per-machine / per-account facts
 - **Worktrees are per-machine.** `.claude/worktrees/` is not in git. On 2026-11-03 this machine had
