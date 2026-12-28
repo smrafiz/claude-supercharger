@@ -4,16 +4,19 @@ The project's carry file: **one per project, tracked in git, read first by a fre
 session on any machine.**
 
 ### Current State
-*Verified 2026-12-27 ~12:15 UTC (session `5645504d`, office Mac).*
-- Released: **v4.5.4** (`e0a33dd5`). Public master is `f05d8262`. No open PR.
-- **4.5.5 is on hold** (user, 2026-12-27): more fixes and improvements first. Release, push and merge only on the user's word.
-- 4.5.5 work is on branches in `smrafiz/claude-supercharger-private` only: 5 finished and reviewed, 2 waiting for a second review, 3 waiting for a first review, 4 planned.
-- **Start here:** `git fetch private`, then `private-notes/RESUME-2026-12-27.md` on branch `private/notes-2026-12-24`. Deep notes: `ENGINEERING-NOTES-2026-12-27.md` beside it.
-- Never run GitHub Actions in the private repo (user, 2026-12-27). Linux and Windows results come from public CI, on the user's word.
-- Three decisions wait for the user; they are listed in the resume note.
+*Verified 2026-12-28 ~12:05 UTC (session `5645504d`, office Mac).*
+- Released: **v4.5.4** (`e0a33dd5`). Public master was `b925ef3b` before this handoff.
+- **4.5.5 is on hold** (user, 2026-12-27). Release, push and merge only on the user's word.
+- 4.5.5 work is on branches in `smrafiz/claude-supercharger-private` only: 4 parts finished and reviewed, 6 built and waiting for a review.
+- **Start here:** `git fetch private`, then `private-notes/RESUME-2026-12-28.md` on branch `private/notes-2026-12-24`. Deep notes: `ENGINEERING-NOTES-2026-12-28.md` beside it.
+- Never run GitHub Actions in the private repo (user). Linux and Windows results come from public CI, on the user's word.
 - Per-machine (office Mac): v4.5.4 installed. No bash 5 locally.
 
 ### Log
+#### 2026-12-28 — 5645504d (deep, office Mac)
+Took the 4.5.5 branches through review rounds in parallel and built the speed fix, the 30 s timeout, the unquoted `rm` rule and a new claim gate rule. The user decided all open points. No source change pushed publicly.
+Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
+
 #### 2026-12-27 — 5645504d (deep, office Mac)
 Updated this Mac to v4.5.4. Built and reviewed 4.5.5 fixes in parallel, and compared Supercharger with Claude Code 2.1.358 (new features, overlap, guardrails); the user added six fixes to 4.5.5. Nothing pushed publicly.
 Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
@@ -28,10 +31,6 @@ Detail: `.claude/handoff-6d82b605-e778-4f12-b1d5-37cc235db269.md`
 
 #### 2026-12-24 — 5645504d (continued)
 Re-planned the fence handling with Opus and took #443 through three Opus rounds; merged #442 (model 5.6 prices). Found the cause of the flaky session-memory row (SIGPIPE under pipefail). macOS runners were not acquired several times; full dispatch runs were green on all three systems.
-Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
-
-#### 2026-12-23 — 5645504d (deep)
-Merged #438/#439/#437/#440, released v4.5.3, installed it here. Found update.sh deleting content after our CLAUDE.md block; Opus plan, Sonnet build, R1 MUST fixed, R2 found a new MUST (open), uncommitted. Opened docs #441 from a README audit.
 Detail: `.claude/handoff-5645504d-5036-4731-ac0b-214ece2a0cc0.md`
 
 ### Per-machine / per-account facts
