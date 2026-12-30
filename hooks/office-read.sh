@@ -70,7 +70,8 @@ if not (os.path.isfile(out) and not os.path.islink(out) and os.path.getsize(out)
     # shutil.which honours PATHEXT: Windows CreateProcess finds only a bare .exe itself.
     import shutil
     exe = shutil.which("markitdown")
-    if not exe:
+    # A relative result comes from the current folder or a relative PATH entry.
+    if not exe or not os.path.isabs(exe):
         sys.exit(0)
     # Inner timeout stays under the hook timeout (15s) so the hook is never killed mid-convert.
     tmo = float(os.environ.get("SUPERCHARGER_OFFICE_READ_TIMEOUT") or 10)

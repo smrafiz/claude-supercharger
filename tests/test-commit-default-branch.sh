@@ -155,4 +155,36 @@ case "$_CDB_OUT" in
 esac
 rm -rf "$R" "$ST" "$H"
 
+# --- the branch advisory must not end the hook before the code scan -----------
+_raw() { # <repo> <state>
+  printf '{"session_id":"b3","tool_name":"Bash","tool_input":{"command":"git commit -m wip"},"cwd":"%s"}' "$1" \
+    | (cd "$1" && HOME="$2" SUPERCHARGER_STATE="$2" bash "$HOOK" 2>/dev/null)
+}
+R=$(_mkrepo master master); ST=$(mktemp -d)
+printf 'x = eval(y)\n' > "$R/a.py"; git -C "$R" add a.py
+OUT=$(_raw "$R" "$ST")
+begin_test "default-branch: B3 the first commit is still code-scanned, one ask"
+[ "$(printf '%s' "$OUT" | jq -s 'length' 2>/dev/null)" = 1 ] || OUT="not one object: $OUT"
+case "$OUT" in *'"ask"'*) case "$OUT" in *'eval()'*) case "$OUT" in *'default branch'*) pass ;; *) fail "$OUT" ;; esac ;; *) fail "$OUT" ;; esac ;; *) fail "$OUT" ;; esac
+OUT=$(_raw "$R" "$ST")
+begin_test "default-branch: B5 the second time asks about the code only"
+case "$OUT" in *'default branch'*) fail "$OUT" ;; *'"ask"'*'eval()'*) pass ;; *) fail "$OUT" ;; esac
+rm -rf "$R" "$ST"
+
+# A hook killed while it builds the ask has asked nothing: it must ask next time.
+R=$(_mkrepo master master); ST=$(mktemp -d); K=$(mktemp -d); mkdir -p "$K/blastdir" "$K/bin"; : > "$K/blastdir/a"
+printf '#!/bin/sh\ncase "$*" in *blastdir*) : > "%s/reached"; sleep 8 ;; esac\nexec "%s" "$@"\n' "$K" "$(type -P find)" > "$K/bin/find"; chmod +x "$K/bin/find"
+printf '{"session_id":"b4","tool_name":"Bash","tool_input":{"command":"rm -rf %s/blastdir; git commit -m wip"},"cwd":"%s"}' "$K" "$R" > "$K/p.json"
+( cd "$R" && PATH="$K/bin:$PATH" HOME="$ST" SUPERCHARGER_STATE="$ST" exec bash "$HOOK" < "$K/p.json" > "$K/out" 2>/dev/null ) &
+_hp=$!; _n=0
+while [ ! -f "$K/reached" ] && [ "$_n" -lt 600 ]; do sleep 0.1; _n=$((_n + 1)); done
+kill -9 "$_hp" 2>/dev/null; wait "$_hp" 2>/dev/null
+begin_test "default-branch: B21 a hook killed before the ask leaves no ack"
+[ -f "$K/reached" ] && [ ! -s "$K/out" ] && ! ls "$ST"/scope/.default-branch-ack-* >/dev/null 2>&1 \
+  && pass || fail "reached=$([ -f "$K/reached" ] && echo y) out=$(cat "$K/out") $(ls -A "$ST/scope" 2>/dev/null)"
+OUT=$(_raw "$R" "$ST")
+begin_test "default-branch: B22 an ask that was sent leaves the ack"
+case "$OUT" in *'default branch'*) ls "$ST"/scope/.default-branch-ack-* >/dev/null 2>&1 && pass || fail "no ack" ;; *) fail "$OUT" ;; esac
+rm -rf "$R" "$ST" "$K"
+
 report

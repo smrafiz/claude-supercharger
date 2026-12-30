@@ -208,5 +208,144 @@ begin_test "bash-output-compactor: list tool_response emits nothing, exit 0"
 OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":["".join("abc%d commit %d\n" % (i,i) for i in range(60))],"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$(mktemp -d)" bash "$HOOK" 2>/dev/null); RC=$?
 { [ "$RC" = 0 ] && [ -z "$OUT" ]; } && pass || fail "rc=$RC out=${OUT:0:80}"
 
+# Pattern choice: the program the command RUNS, never a word in an argument.
+# _case <label> <command> <python expr for stdout> <want: none|regex> [forbidden regex] [stderr] [interrupted]
+_case() {
+  begin_test "compactor: $1"
+  local body v out rc
+  body=$(python3 -c "print($3)")
+  out=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"tool_response":{"stdout":sys.stdin.read(),"stderr":sys.argv[2],"interrupted":sys.argv[3]=="1"},"cwd":"/tmp"}))' "$2" "${6:-}" "${7:-0}" <<<"$body" \
+    | SUPERCHARGER_STATE="$_CST" bash "$HOOK" 2>"$_CST/err"); rc=$?
+  v=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedToolOutput.stdout // empty')
+  if [ "$4" = none ]; then
+    [ "$rc" = 0 ] && [ -z "$out" ] && [ ! -s "$_CST/err" ] && pass || fail "expected output left alone, rc=$rc err=$(head -3 "$_CST/err") got: $(printf '%s' "$v" | head -3)"
+  elif printf '%s' "$v" | grep -qE -- "$4" && ! { [ -n "${5:-}" ] && printf '%s' "$v" | grep -qE -- "$5"; }; then
+    pass
+  else
+    fail "want /$4/ without /${5:-}/, got: $(printf '%s' "$v" | head -8)"
+  fi
+}
+_CST=$(mktemp -d)
+P='"\n".join("line %d of notes" % i for i in range(200))'
+T='"\n".join("ok case %d" % i for i in range(60))'
+_case "cat of a javascript file is not AVA" "cat docs/javascript-notes.txt" "$P" none
+_case "grep in src/java is not AVA" "grep -rn TODO src/java" "$P" none
+_case "a path holding jest and mocha is not a test run" "cat /srv/jest/mocha-notes.txt" "$P" none
+_case "heredoc containing npm test is not a test run" $'cat > ci.sh <<\'EOF\'\nnpm test\nEOF\nsh build.sh' "$P" none
+_case "quoted text naming npx jest is not a test run" 'grep -rn "a; npx jest" docs' "$P" none
+_case "comment naming pytest is not a test run" $'ls -R # then; pytest' "$P" none
+_case "git log --grep=pytest is a git log" "git log --grep=pytest" "$P" 'commits omitted' 'Test summary'
+_case "git log -p keeps its patch" "git log -p -3" "$P" none
+_case "git log --stat keeps its content" "git log --stat" "$P" none
+_case "git log then ls keeps the listing" "git log --oneline -1; ls -R" "$P" none
+_case "pytest then cat keeps the file" "pytest -q && cat notes.txt" "$P+'\n200 passed in 1.0s'" none
+_case "cd, env, redirect and tail around a test run" "cd app && CI=1 timeout 60 npm test 2>&1 | tail -100" "$T+'\nTests:       60 passed, 60 total'" 'no verdict' 'All passed'
+_case "npx jest passing" "npx jest" "$T+'\nTests:       60 passed, 60 total\nTime: 3 s'" 'no verdict' 'All passed'
+_case "npx jest failing" "npx jest" "$T+'\n  \u25cf sum \u203a adds\n    Expected: 2\n    Received: 3\nTests:       1 failed, 59 passed, 60 total'" 'Received: 3' 'no verdict|All passed'
+_case "npx ava passing" "npx ava" "$T+'\n  60 tests passed'" 'no verdict' 'All passed'
+_case "npx ava failing" "npx ava" "$T+'\n  \u2718 [fail]: adds numbers\n'+$T+'\n  1 test failed'" 'adds numbers' 'no verdict|All passed'
+_case "python -m pytest passing" "FOO=1 python3 -m pytest -q" "$T+'\n60 passed in 1.20s'" 'no verdict' 'All passed'
+_case "pnpm exec vitest passing" "pnpm exec vitest run" "$T+'\n      Tests  60 passed (60)'" 'no verdict' 'All passed'
+_case "mocha failing keeps the failing line" "npx mocha" "$T+'\n  59 passing\n  1 failing\n  1) math adds'" '1 failing' 'no verdict|All passed'
+_case "go test passing" "go test ./..." "$T+'\nPASS\nok  \texample.com/a\t0.3s'" 'no verdict' 'All passed'
+_case "go test failing" "go test ./..." "$T+'\n--- FAIL: TestAdd (0.00s)\n    a_test.go:9: got 3\nFAIL\nFAIL\texample.com/a\t0.3s'" 'a_test.go:9: got 3' 'no verdict|All passed'
+_case "cargo test passing" "cargo test" "$T+'\ntest result: ok. 60 passed; 0 failed; 0 ignored; 0 measured'" 'no verdict' 'All passed'
+_case "cargo test failing: both far-apart panics stay" "cargo test" "\"thread 'a' panicked at src/a.rs:1:\\nfirst boom\\n\"+$T+\"\\nthread 'b' panicked at src/b.rs:2:\\n\"+$T+'\\ntest result: FAILED. 58 passed; 2 failed'" "src/b.rs:2" 'no verdict|All passed'
+_case "go test with no summary gives no verdict" "go test ./..." "$T" 'no verdict' 'All passed'
+_case "pytest with no summary never says All passed" "pytest -q" "$T" 'no verdict' 'All passed'
+_case "npm test with no summary never says All passed" "npm test" "$P" 'no verdict' 'All passed'
+_case "failure on stderr blocks All passed" "pytest -q" "$T+'\n60 passed in 1.20s'" 'no verdict' 'All passed' 'Error: teardown failed'
+_case "npm ERR! lines survive an install" "npm install" "$T+'\nnpm ERR! code E404'" 'npm ERR! code E404'
+
+# No verdict: whatever tells that the run went wrong stays on screen.
+S='"\nTests:       60 passed, 60 total"'
+_tell() { # label, command, telling line (appended after a pass summary)
+  _case "$1 stays visible, no pass claim" "$2" "$T+$S+'\n'+'''$3'''" "$4" 'All passed'
+}
+_tell "jest coverage threshold" "npx jest" 'Jest: "global" coverage threshold for statements (90%) not met: 50%' 'coverage threshold'
+_case "jest coverage threshold on stderr gives no pass claim" "npx jest" "$T+$S" 'no verdict' 'All passed' 'Jest: coverage threshold not met'
+_tell "rc=1" "npm test" 'rc=1' '^rc=1'
+_tell "exit code 1" "npm test" 'exit code: 1' 'exit code: 1'
+_tell "Killed" "npm test" 'Killed' '^Killed'
+_tell "timeout" "npm test" 'Command timed out' 'Command timed out'
+_tell "Terminated" "npm test" 'Terminated' '^Terminated'
+_tell "tsc error" "npm test" 'src/a.ts(3,1): error TS2322: bad type' 'error TS2322'
+_case "interrupted run is left alone" "npm test" "$T+$S" none '' '' 1
+_case "go test cut by head is left alone" "go test ./... | head -60" "$T" none
+_case "KeyboardInterrupt before the summary is kept" "pytest -q" "'!!!!!!! KeyboardInterrupt !!!!!!!\n'+$T+'\n80 passed in 3.0s'" 'KeyboardInterrupt' 'All passed'
+_case "bun (fail) line is kept" "npm test" "'(fail) adds numbers\n'+$T+'\n 60 pass'" '\(fail\) adds numbers' 'All passed'
+_case "bun fail count is kept" "npm test" "' 1 fail\n'+$T+'\n 60 pass'" ' 1 fail' 'All passed'
+for _f in --dirstat --summary --binary; do
+  _case "git log $_f keeps its content" "git log $_f" "$P" none
+done
+
+# Failing detail: every title and every reason, repeats included.
+M='"\n".join("  %d) Suite\n       case%d:\n\n      AssertionError: same message\n      at x (a.js:1)\n" % (i,i) for i in range(1,13))+"\n"+'"$T"'+"\n  12 failing"'
+_case "mocha: all 12 titles stay" "npx mocha" "$M" 'case12:' 'All passed'
+_case "mocha: the 7th title stays" "npx mocha" "$M" 'case7:' 'All passed'
+begin_test "compactor: mocha keeps all 12 repeated assertion lines"
+_n=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"npx mocha"},"tool_response":{"stdout":sys.stdin.read()},"cwd":"/tmp"}))' <<<"$(python3 -c "print($M)")" \
+  | SUPERCHARGER_STATE="$_CST" bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedToolOutput.stdout // empty' | grep -c 'AssertionError: same message')
+[ "$_n" = 12 ] && pass || fail "kept $_n of 12"
+C='"".join("thread \x27t%d\x27 panicked at src/a.rs:%d:\nreason %d here\nnote: run with RUST_BACKTRACE\n" % (i,i,i) for i in range(15))+'"$T"'+"\ntest result: FAILED. 60 passed; 15 failed"'
+for _r in 1 7 14; do
+  _case "cargo: the reason of panic $_r stays" "cargo test" "$C" "^reason $_r here" 'All passed'
+done
+_case "more failure lines than the cap: left alone" "pytest -q" "'\n'.join('FAILED t.py::test_%d - boom' % i for i in range(200))" none
+
+# A 200 KB line must not stall any regex. Wide bound: the suite runs on loaded machines.
+begin_test "compactor: 200 KB single lines finish in time"
+_bad=""
+for _cmd in "pytest -q" "npm install" "git log"; do
+  for _unit in '::' '1' 'in 1' '= ' ' ' 'Error' '1 passed ' 'at '; do
+    _t0=$SECONDS
+    python3 -c 'import json,sys; u=sys.argv[2]; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"tool_response":{"stdout":"FAIL x\n"+"ok\n"*60+u*(200000//len(u))+"\n"},"cwd":"/tmp"}))' "$_cmd" "$_unit" \
+      | SUPERCHARGER_STATE="$_CST" bash "$HOOK" >/dev/null 2>"$_CST/err" || _bad="$_bad [$_cmd/$_unit rc]"
+    [ $((SECONDS - _t0)) -lt 60 ] || _bad="$_bad [$_cmd/$_unit $((SECONDS - _t0))s]"
+  done
+done
+[ -z "$_bad" ] && pass || fail "$_bad $(head -3 "$_CST/err")"
+# An early failure line followed by 60 clean lines stays visible.
+_early() { # label, failure line, wanted regex
+  _case "early $1 line stays" "npm test" "'''$2'''+'\n'+$T" "$3" 'All passed'
+}
+_early "tsc error" 'src/a.ts(3,1): error TS2322: bad type' 'error TS2322'
+_early "make error" 'make: *** [Makefile:3: test] Error 2' 'Makefile:3: test'
+_early "jest coverage" 'Jest: "global" coverage threshold for statements (90%) not met: 50%' 'coverage threshold'
+_early "rc=1" 'rc=1' '^rc=1'
+_early "Killed" 'Killed' '^Killed'
+_early "Terminated" 'Terminated' '^Terminated'
+_early "eslint error" "  3:5  error  'x' is not defined  no-undef" 'no-undef'
+_early "phpunit assertion" 'Failed asserting that false is true.' 'Failed asserting that'
+E='"\n".join("src/f%d.ts(1,1): error TS2322: bad" % i for i in range(60))'
+begin_test "compactor: all 60 tsc error lines stay"
+_n=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"npm test"},"tool_response":{"stdout":sys.stdin.read()},"cwd":"/tmp"}))' <<<"$(python3 -c "print($E)")" \
+  | SUPERCHARGER_STATE="$_CST" bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedToolOutput.stdout // empty' | grep -c 'error TS2322')
+[ "$_n" = 60 ] && pass || fail "kept $_n of 60"
+
+# Install: never a clean claim, failure lines stay.
+_case "install with E404 on stderr claims nothing" "npm install" "$T" '^\[40 earlier lines omitted; no verdict\]' 'No warnings or errors' 'npm ERR! code E404'
+_case "install keeps a final rc=1" "npm install" "$T+'\nrc=1'" '^rc=1' 'No warnings or errors'
+_case "install keeps sh: not found" "npm install" "'sh: 1: node-gyp: not found\n'+$T" 'node-gyp: not found' 'No warnings or errors'
+_case "yarn keeps a coloured error" "yarn install" "'\x1b[31merror\x1b[39m Couldn\x27t find package \"x\"\n'+$T" '^error Couldn.t find package "x"' 'No warnings or errors'
+_case "install keeps a failure past the warning cap" "npm install" "'\n'.join('npm warn deprecated pkg%d@1.0.0' % i for i in range(60))+'\nrc=1'" '^rc=1'
+
+begin_test "compactor: full output cannot be saved: left alone"
+_f=$(mktemp)
+_out=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"npm test"},"tool_response":{"stdout":sys.stdin.read()},"cwd":"/tmp"}))' <<<"$(python3 -c "print($T)")" \
+  | SUPERCHARGER_STATE="$_f" bash "$HOOK" 2>/dev/null); _rc=$?
+{ [ "$_rc" = 0 ] && [ -z "$_out" ]; } && pass || fail "rc=$_rc out=${_out:0:200}"
+rm -f "$_f"
+
+_case "several totals never hide a failed crate" "cargo test --no-fail-fast" "'test result: FAILED. 1 passed; 2 failed; 0 ignored\n'+$T+'\ntest result: ok. 5 passed; 0 failed; 0 ignored'" '^\[Test summary\]' '^\[Test summary\] 5 passed, 0 failed'
+_case "excerpt is never negative" "pytest -q" "'FAIL early\n'+$T+'\n=== ERRORS ===\nboom detail\n'+$T" '^boom detail' 'excerpt — -'
+_case "omitted line number" "npm test" "'rc=1\n'+$T" '^\[41 lines omitted\]'
+_case "carriage-return updates are counted as lines" "npm test" "'FAIL a\n'+$T+'\n'+'\r'.join('progress %d' % i for i in range(300))+'\nend'" '^\[342 lines omitted\]'
+
+begin_test "bash-output-compactor: other fields of the response object are kept"
+OUT=$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"git log --all"},"tool_response":{"stdout":"".join("abc%d commit %d\n" % (i,i) for i in range(60)),"stderr":"","interrupted":False,"isImage":False,"returnCodeInterpretation":"No matches found","persistedOutputPath":"/tmp/p.txt","backgroundTaskId":"b1","later":{"a":1}},"cwd":"/tmp"}))' | SUPERCHARGER_STATE="$_CST" bash "$HOOK" 2>/dev/null)
+R=$(printf '%s' "$OUT" | jq -c '.hookSpecificOutput.updatedToolOutput | [.returnCodeInterpretation, .persistedOutputPath, .backgroundTaskId, .later]' 2>&1)
+[ "$R" = '["No matches found","/tmp/p.txt","b1",{"a":1}]' ] && pass || fail "got: $R"
+rm -rf "$_CST"
 
 report

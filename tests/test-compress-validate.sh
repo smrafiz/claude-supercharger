@@ -36,5 +36,26 @@ begin_test "compress-validate: a terse rewrite that keeps every rule word passes
 case "$(verdict "$ORIG" $'# Rules\n\n- Never push main without review.\n- Must run tests before each commit.\n')" in
   valid) pass ;; *) fail "rejected a faithful compression" ;; esac
 
+
+# tools/compress-memory.sh changes folder before it runs the compressor, so a
+# relative path has to be resolved first. The stub prints the path it was given.
+mkdir -p "$D/bin" "$D/work/sub"
+printf '#!/bin/sh\nfor a; do last=$a; done\nprintf "%%s\\n" "$last"\n' > "$D/bin/python3"
+chmod +x "$D/bin/python3"
+printf '# x\n' > "$D/work/sub/a.md"
+WANT="$(cd "$D/work" && pwd)/sub/a.md"
+
+begin_test "compress-memory: a relative path reaches the compressor as absolute"
+OUT=$(cd "$D/work" && PATH="$D/bin:$PATH" bash "$REPO_DIR/tools/compress-memory.sh" sub/a.md 2>&1)
+[ "$OUT" = "$WANT" ] && pass || fail "expected $WANT, got: $OUT"
+
+begin_test "compress-memory: a relative path works with CDPATH set"
+OUT=$(cd "$D/work" && CDPATH="$D/work" PATH="$D/bin:$PATH" bash "$REPO_DIR/tools/compress-memory.sh" sub/a.md 2>&1)
+[ "$OUT" = "$WANT" ] && pass || fail "expected $WANT, got: $OUT"
+
+begin_test "compress-memory: run by relative path with CDPATH set"
+OUT=$(cd "$REPO_DIR" && CDPATH="$REPO_DIR" PATH="$D/bin:$PATH" bash tools/compress-memory.sh "$D/work/sub/a.md" 2>&1)
+[ "$OUT" = "$WANT" ] && pass || fail "expected $WANT, got: $OUT"
+
 rm -rf "$D"
 report

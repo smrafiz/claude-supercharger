@@ -151,4 +151,164 @@ begin_test "update: detects the current profile from scope/.mcp-profile"
 if grep -q 'scope/.mcp-profile' "$TOOL" && grep -q 'DETECTED_MCP_PROFILE' "$TOOL"; then pass
 else fail "update.sh does not read the existing .mcp-profile before re-installing"; fi
 
+# --- R12: same Supercharger version, but this Claude Code registers other guard hooks ---
+# A throwaway clone with a local origin, a throwaway HOME, and fake claude, curl
+# and gh: nothing here reaches the network or the real install.
+G=$(mktemp -d); SRC="$G/src"; FB="$G/bin"
+mkdir -p "$SRC" "$FB" "$G/home/.claude"
+REAL_HOME="$HOME"; export HOME="$G/home"
+export GIT_CONFIG_GLOBAL="$G/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name t; git config --global user.email t@example.invalid
+git config --global init.defaultBranch master
+(cd "$REPO_DIR" && git ls-files -z | while IFS= read -r -d '' f; do
+   [ -e "$f" ] || continue; mkdir -p "$SRC/$(dirname "$f")"; cp -p "$f" "$SRC/$f"; done)
+git -C "$SRC" init -q && git -C "$SRC" add -A && git -C "$SRC" commit -qm fixture
+git clone -q --bare "$SRC" "$G/origin.git"
+git -C "$SRC" remote add origin "$G/origin.git"
+git -C "$SRC" fetch -q origin && git -C "$SRC" branch -q --set-upstream-to=origin/master master
+git config --global "url.$G/origin.git.insteadOf" https://github.com/smrafiz/claude-supercharger.git
+SHA=$(git -C "$SRC" rev-parse HEAD)
+VER=$(grep '^VERSION=' "$SRC/lib/utils.sh" | cut -d'"' -f2)
+cat > "$FB/curl" <<CURL
+#!/bin/sh
+case "\$*" in
+  *contents/lib/utils.sh*) echo 'VERSION="$VER"' ;;
+  *vnd.github.sha*) echo $SHA ;;
+  *commits/master*) echo '  "sha": "$SHA",' ;;
+  *) exit 22 ;;
+esac
+CURL
+printf '#!/bin/sh\nexit 1\n' > "$FB/gh"
+chmod +x "$FB/curl" "$FB/gh"
+GPATH="$FB:$(dirname "$(command -v python3)"):/usr/bin:/bin"
+
+# cc <version | "" = no claude on PATH>
+cc() {
+  rm -f "$FB/claude"
+  [ -z "$1" ] || { printf '#!/bin/sh\necho "%s (Claude Code)"\n' "$1" > "$FB/claude"; chmod +x "$FB/claude"; }
+}
+# upd <claude version> <update.sh args> -> OUT, RC. UPD picks the copy that runs.
+UPD="$SRC/tools/update.sh"
+upd() { cc "$1"; shift; OUT=$(PATH="$GPATH" bash "$UPD" "$@" </dev/null 2>&1); RC=$?; }
+# state -> "<our PreSkillShellCommand entries>/<user hook>/<user key>/<.host-gates>"
+state() {
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+h = d.get("hooks", {})
+ours = sum("#supercharger" in x.get("command", "") for e in h.get("PreSkillShellCommand", []) for x in e["hooks"])
+mine = sum(x.get("command") == "/u/mine.sh" for es in h.values() for e in es for x in e["hooks"])
+print(ours, mine, d.get("userKey", "-"), sep="/", end="")' "$HOME/.claude/settings.json" | tr -d '\r'
+  printf '/%s' "$(tr -d '\r' < "$HOME/.claude/supercharger/.host-gates" 2>/dev/null)"
+}
+ok() { if eval "$2"; then begin_test "$1"; pass; else begin_test "$1"; fail "rc=$RC state=$(state) $(printf '%s' "$OUT" | tail -5)"; fi; }
+ON='onfail=1 skillshell=1'; OFF='onfail=1 skillshell=0'
+uptodate='[ "$RC" = 0 ] && printf "%s" "$OUT" | grep -qi "already up to date"'
+
+cc 2.1.331
+PATH="$GPATH" bash "$SRC/install.sh" --mode full --roles developer --config deploy --settings deploy --economy lean </dev/null >"$G/install.log" 2>&1
+python3 - "$HOME/.claude/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["userKey"] = "KEEP"
+d["hooks"].setdefault("PreToolUse", []).append({"matcher": "Bash", "hooks": [{"type": "command", "command": "/u/mine.sh"}]})
+json.dump(d, open(p, "w"), indent=2)
+PY
+RC=0; OUT=""
+ok "R12a install on 2.1.331 records what it applied" '[ "$(state)" = "0/1/KEEP/$OFF" ]'
+
+upd 2.1.331 --yes
+ok "R12b same version, same Claude Code: already up to date" "$uptodate"
+
+BEFORE=$(cksum < "$HOME/.claude/settings.json"); upd 2.1.358 --check
+ok "R12c --check reports the newer Claude Code and changes nothing" \
+  'printf "%s" "$OUT" | grep -q "update available" && [ "$(cksum < "$HOME/.claude/settings.json")" = "$BEFORE" ] && [ "$(state)" = "0/1/KEEP/$OFF" ]'
+
+upd 2.1.358 --yes
+ok "R12 skillshell=0 and claude 2.1.358: reinstalls, the user's settings survive" \
+  '[ "$RC" = 0 ] && [ "$(state)" = "12/1/KEEP/$ON" ]'
+
+upd 2.1.358 --yes
+ok "R12d a second run right after: already up to date" "$uptodate"
+
+rm -f "$HOME/.claude/supercharger/.host-gates"
+upd "" --yes
+ok "R12e claude missing: no reinstall" "$uptodate"' && [ ! -e "$HOME/.claude/supercharger/.host-gates" ]'
+upd nightly --yes
+ok "R12f claude version unparsable: no reinstall" "$uptodate"' && [ ! -e "$HOME/.claude/supercharger/.host-gates" ]'
+upd 2.1.200 --yes
+ok "R12g no record, a Claude Code too old for any gate: no reinstall" "$uptodate"
+
+upd 2.1.358 --yes
+ok "R12h no .host-gates (an older install): reinstalls once" '[ "$RC" = 0 ] && [ "$(state)" = "12/1/KEEP/$ON" ]'
+upd 2.1.358 --yes
+ok "R12i ...and not again" "$uptodate"
+
+export SUPERCHARGER_SKILL_SHELL=1
+upd 2.1.331 --yes
+ok "R12j forced on with the variable, older Claude Code: no reinstall" "$uptodate"' && [ "$(state)" = "12/1/KEEP/$ON" ]'
+unset SUPERCHARGER_SKILL_SHELL
+
+upd 2.1.331 --yes
+ok "R12k Claude Code downgraded: reinstalls and removes the event" '[ "$RC" = 0 ] && [ "$(state)" = "0/1/KEEP/$OFF" ]'
+upd 2.1.331 --yes
+ok "R12l ...and not again" "$uptodate"
+
+echo 'onfail=0 skillshell=0' > "$HOME/.claude/supercharger/.host-gates"
+upd 2.1.300 --check
+ok "R12m the onFailure gate counts too" 'printf "%s" "$OUT" | grep -q "update available"'
+
+# The record says the skill entries were written, but they are gone.
+# drop <event | all>: remove our entries (and only ours) from settings.json
+drop() {
+  python3 - "$HOME/.claude/settings.json" "$@" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+for ev in list(d["hooks"]):
+    if ev in sys.argv[2:] or "all" in sys.argv[2:]:
+        d["hooks"][ev] = [e for e in d["hooks"][ev] if not any("#supercharger" in h.get("command", "") for h in e["hooks"])]
+json.dump(d, open(p, "w"), indent=2)
+PY
+}
+upd 2.1.358 --yes   # record and settings agree on the newer set first
+drop PreSkillShellCommand
+upd 2.1.358 --check
+ok "R12r event deleted, record says 1: --check reports it" 'printf "%s" "$OUT" | grep -q "update available"'
+upd 2.1.358 --yes
+ok "R12s ...reinstalls" '[ "$RC" = 0 ] && [ "$(state)" = "12/1/KEEP/$ON" ]'
+ok "R12q the Reinstalled line says more, and there is no change list" \
+  'printf "%s" "$OUT" | grep -q "Reinstalled v$VER: Claude Code now supports more guard hooks" && ! printf "%s" "$OUT" | grep -q "Changes since\|✓ Updated"'
+upd 2.1.358 --yes
+ok "R12t ...and settles" "$uptodate"
+cp "$HOME/.claude/settings.json" "$G/settings.keep"
+drop all
+upd 2.1.358 --yes
+ok "R12u the same under /sc off (none of our hooks at all): no reinstall" "$uptodate"' && [ "$(state)" = "0/1/KEEP/$ON" ]'
+cp "$G/settings.keep" "$HOME/.claude/settings.json"
+
+# A claude that hangs and only then answers: unknown, so no reinstall.
+echo 'onfail=0 skillshell=0' > "$HOME/.claude/supercharger/.host-gates"
+printf '#!/bin/sh\nsleep 60\necho "2.1.358 (Claude Code)"\n' > "$FB/claude"; chmod +x "$FB/claude"
+OUT=$(PATH="$GPATH" bash "$UPD" --check </dev/null 2>&1); RC=$?
+ok "R12w --check: a claude that does not answer within 5 s is unknown" 'printf "%s" "$OUT" | grep -q "up to date" && ! printf "%s" "$OUT" | grep -q "update available"'
+echo "$ON" > "$HOME/.claude/supercharger/.host-gates"
+
+upd 2.1.331 --yes
+ok "R12v downgrade: the line says fewer" 'printf "%s" "$OUT" | grep -q "now supports fewer guard hooks" && ! printf "%s" "$OUT" | grep -q "Changes since"'
+upd 2.1.358 --yes   # back to the newer set for the rows below
+
+# The installed copy (no clone beside it) downloads the same release and installs it.
+UPD="$HOME/.claude/supercharger/tools/update.sh"
+rm -f "$HOME/.claude/supercharger/.host-gates"
+upd 2.1.358 --check
+ok "R12n installed copy, --check: reports it" 'printf "%s" "$OUT" | grep -q "update available" && [ ! -e "$HOME/.claude/supercharger/.host-gates" ]'
+upd 2.1.358 --yes
+ok "R12o installed copy: reinstalls" '[ "$RC" = 0 ] && [ "$(state)" = "12/1/KEEP/$ON" ]'
+ok "R12x installed copy: the Reinstalled line" 'printf "%s" "$OUT" | grep -q "Reinstalled v$VER: Claude Code now supports more guard hooks"'
+upd 2.1.358 --yes
+ok "R12p installed copy: then already up to date" "$uptodate"
+
+export HOME="$REAL_HOME"; unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
+rm -rf "$G"
+
 report

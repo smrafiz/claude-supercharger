@@ -13,6 +13,8 @@ Run the hook performance profiler and display results.
 !`python3 ${CLAUDE_PLUGIN_ROOT}/tools/command-context.py perf`
 ```
 
+If the block says `not run`, run that one command yourself.
+
 Only if `$ARGUMENTS` asks for something else (`--slow`, another `--days`), run it yourself:
 
 ```bash

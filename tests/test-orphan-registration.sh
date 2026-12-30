@@ -36,6 +36,7 @@ TEST_ALLOW="
 run.sh	the runner itself
 helpers.sh	shared assertions, sourced by every test
 perf-chain.sh	latency harness, invoked by test-perf-chain.sh
+split-rows.sh	row runner sourced by the split-reading suites (safety-bash-evasions, git-safety-fail-closed)
 eval-agents.sh	opt-in agent evals, gated behind RUN_EVAL=true (costs real API tokens)
 fuzz-safety.sh	deliberately manual - slow + non-deterministic (~1000 mutations); see its own header
 "

@@ -406,6 +406,26 @@ if [ "$BEFORE" = "$AFTER" ] && grep -q 'own-hook.sh' "$HOME/.claude/settings.jso
 else fail "restore mismatch: before=$BEFORE after=$AFTER"; fi
 teardown_test_home
 
+begin_test "R9 sc-toggle: off then on brings back identical PreSkillShellCommand entries"
+_setup
+echo '{}' > "$HOME/.claude/settings.json"
+( . "$REPO_DIR/lib/hooks.sh"; SUPERCHARGER_SKILL_SHELL=1 merge_hooks_into_settings "full" "true" ) >/dev/null 2>&1
+# One line per registration: matcher and the whole hook object. `on` puts hooks
+# that share a matcher into one group, so the grouping is not compared.
+_skill_entries() {
+  python3 -c "
+import json, sys
+es = json.load(open(sys.argv[1])).get('hooks', {}).get('PreSkillShellCommand', [])
+rows = sorted(json.dumps([e.get('matcher'), h], sort_keys=True) for e in es for h in e['hooks'])
+print(len(rows), json.dumps(rows))" "$HOME/.claude/settings.json" | tr -d '\r'
+}
+BEFORE=$(_skill_entries)
+bash "$TOGGLE" off >/dev/null 2>&1; OFF=$(_skill_entries)
+bash "$TOGGLE" on >/dev/null 2>&1; AFTER=$(_skill_entries)
+if [ "${BEFORE%% *}" = 12 ] && [ "$OFF" = "0 []" ] && [ "$AFTER" = "$BEFORE" ]; then pass
+else fail "before=${BEFORE%% *} off=${OFF%% *} after=${AFTER%% *}"; fi
+teardown_test_home
+
 begin_test "sc-toggle: on restores the hooks section with its SHAPE intact, not just the count"
 # Counting registrations is not enough. The save path built saved entries as
 # {"matcher": entry.get("matcher"), ...}, so an entry with NO matcher key came

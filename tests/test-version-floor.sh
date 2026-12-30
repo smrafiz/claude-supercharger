@@ -31,12 +31,12 @@ _fake_cc() {  # $1 = version -> prints path to the fake binary
 # JSON is parsed and shown to the user.
 _run_at() {  # $1 = version -> the hook's stdout
   _s=$(mktemp -d)
-  SUPERCHARGER_STATE="$_s" SUPERCHARGER_CC_BIN="$(_fake_cc "$1")" \
+  HOME="$_s" SUPERCHARGER_STATE="$_s" SUPERCHARGER_CC_BIN="$(_fake_cc "$1")" \
     bash "$HOOK" </dev/null 2>/dev/null || true
 }
 
 begin_test "current Claude Code produces no warning"
-OUT=$(_run_at "2.1.292")
+OUT=$(_run_at "2.1.332")
 [ -z "$OUT" ] && pass || fail "expected silence on a current build, got: $OUT"
 
 begin_test "a build below the highest floor warns"
@@ -94,7 +94,7 @@ CALLS=$(wc -l < "$T/calls" | tr -d ' ')
 [ "$CALLS" = "1" ] && pass || fail "expected 1 version fork across 3 runs, got $CALLS"
 
 begin_test "cache invalidates when the claude binary changes"
-printf '#!/bin/sh\necho called >> %s/calls\necho "2.1.292 (Claude Code)"\n' "$T" > "$T/claude"
+printf '#!/bin/sh\necho called >> %s/calls\necho "2.1.332 (Claude Code)"\n' "$T" > "$T/claude"
 chmod +x "$T/claude"; touch -t 202601011300.00 "$T/claude"
 SUPERCHARGER_STATE="$S" SUPERCHARGER_CC_BIN="$T/claude" bash "$HOOK" </dev/null >/dev/null 2>&1 || true
 CALLS=$(wc -l < "$T/calls" | tr -d ' ')
@@ -139,8 +139,59 @@ begin_test "emits nothing on stdout when the build is current"
 # A stray non-JSON byte on stdout would be parsed as a hook response every
 # session, so silence has to mean actually silent.
 S9=$(mktemp -d)
-OUT=$(SUPERCHARGER_STATE="$S9" SUPERCHARGER_CC_BIN="$(_fake_cc 2.1.292)" bash "$HOOK" </dev/null 2>/dev/null || true)
+OUT=$(HOME="$S9" SUPERCHARGER_STATE="$S9" SUPERCHARGER_CC_BIN="$(_fake_cc 2.1.332)" bash "$HOOK" </dev/null 2>/dev/null || true)
 [ -z "$OUT" ] && pass || fail "expected empty stdout, got: $OUT"
+
+# ── PreSkillShellCommand: the one version-gated registration ──────────────────
+# _run_with <version> <settings json> [VAR=value] -> the hook's stdout
+_run_with() {
+  _s=$(mktemp -d); mkdir -p "$_s/.claude"
+  printf '%s\n' "$2" > "$_s/.claude/settings.json"
+  env ${3:-SC_UNUSED=1} HOME="$_s" SUPERCHARGER_STATE="$_s" SUPERCHARGER_CC_BIN="$(_fake_cc "$1")" \
+    bash "$HOOK" </dev/null 2>/dev/null || true
+}
+_G='{"hooks":[{"type":"command","command":"/h/safety.sh #supercharger"}]}'
+_WITHOUT='{"hooks":{"PreToolUse":['"$_G"']}}'
+_WITH='{"hooks":{"PreToolUse":['"$_G"'],"PreSkillShellCommand":['"$_G"']}}'
+_USER_ONLY='{"hooks":{"PreToolUse":['"$_G"'],"PreSkillShellCommand":[{"hooks":[{"type":"command","command":"/u/mine.sh"}]}]}}'
+
+begin_test "R13a 2.1.331 names PreSkillShellCommand and does not call it registered"
+OUT=$(_run_with "2.1.331" "$_WITHOUT")
+[[ "$OUT" == *"PreSkillShellCommand (needs 2.1.332)"* && "$OUT" == *"Not registered on this build"* && "$OUT" != *"WILL NOT FIRE"* ]] \
+  && pass || fail "got: $OUT"
+
+begin_test "R13b 2.1.358, our guards present, event absent: says to run /sc-update"
+OUT=$(_run_with "2.1.358" "$_WITHOUT")
+[[ "$OUT" == *"Fix: run /sc-update."* ]] && pass || fail "got: $OUT"
+
+begin_test "R13c 2.1.358 with the event registered: silent"
+OUT=$(_run_with "2.1.358" "$_WITH")
+[ -z "$OUT" ] && pass || fail "got: $OUT"
+
+begin_test "R13d 2.1.358, only the user's own hook on the event: still says /sc-update"
+OUT=$(_run_with "2.1.358" "$_USER_ONLY")
+[[ "$OUT" == *"Fix: run /sc-update."* ]] && pass || fail "got: $OUT"
+
+begin_test "R13e 2.1.358, no hooks of ours in settings.json (plugin install): silent"
+OUT=$(_run_with "2.1.358" '{"hooks":{}}')
+[ -z "$OUT" ] && pass || fail "got: $OUT"
+
+begin_test "R13f 2.1.358, SUPERCHARGER_SKILL_SHELL=0: silent"
+OUT=$(_run_with "2.1.358" "$_WITHOUT" SUPERCHARGER_SKILL_SHELL=0)
+[ -z "$OUT" ] && pass || fail "got: $OUT"
+
+begin_test "R13g 2.1.331 with the entries in settings.json: registered, unknown, /sc-update removes them"
+OUT=$(_run_with "2.1.331" "$_WITH")
+[[ "$OUT" == *"Registered in settings.json, but this version does not know the event"* && "$OUT" == *"run /sc-update to remove"* && "$OUT" != *"Not registered on this build"* ]] \
+  && pass || fail "got: $OUT"
+
+begin_test "R13h plugin install, 2.1.331: nothing about the event"
+OUT=$(_run_with "2.1.331" "$_WITHOUT" CLAUDE_PLUGIN_ROOT=/nonexistent)
+[[ "$OUT" != *"PreSkillShellCommand"* ]] && pass || fail "got: $OUT"
+
+begin_test "R13i plugin install, 2.1.358: silent"
+OUT=$(_run_with "2.1.358" "$_WITHOUT" CLAUDE_PLUGIN_ROOT=/nonexistent)
+[ -z "$OUT" ] && pass || fail "got: $OUT"
 
 # ── Drift guard ───────────────────────────────────────────────────────────────
 # Every event we register must be either in the hook's floor table or on the

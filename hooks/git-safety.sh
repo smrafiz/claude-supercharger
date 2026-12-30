@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Git Safety Hook
-# Event: PreToolUse | Matcher: Bash (git *)
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash (git *)
 set -euo pipefail
 HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # shellcheck source=hooks/lib-suppress.sh
@@ -10,12 +10,16 @@ HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # fail closed, but say why. Replaces lib-suppress's timing trap, so call it here.
 _gs_fail_exit() {
   local _rc=$?
+  # The verdict stands. Only now are segments judged that this reading missed, in a pass of their own.
+  if [ "$_rc" = 0 ] && [ -n "$_GS_READY" ]; then _GS_READY=""; sc_extra_pass _gs_extra_judge "$_GS_T0" || _rc=2; fi
   if [ -n "${HOOK_START_MS:-}" ] && declare -F _emit_hook_timing >/dev/null; then _emit_hook_timing || true; fi
-  case "$_rc" in 0|2) return 0 ;; esac
+  case "$_rc" in 0) return 0 ;; 2) trap - EXIT; exit 2 ;; esac
   trap - EXIT
   printf '%s\n' "Supercharger: git-safety.sh exited $_rc (line ${_GS_LINE:-?}) before reaching a verdict; blocking (fail closed). Retry the command." >&2
   exit 2
 }
+# _ALLOW_HIT is read by sc_extra_pass: never from the environment.
+_GS_READY="" _GS_T0=$SECONDS _ALLOW_HIT=""
 trap '_GS_LINE=$LINENO' ERR
 trap _gs_fail_exit EXIT
 
@@ -68,6 +72,9 @@ CMD=$(normalize_cmd "$COMMAND")
 # like `safe && git push --force origin main`. Falls back to CMD if split fails.
 SEGMENTS=$(split_segments "$CMD")
 [ -z "$SEGMENTS" ] && SEGMENTS="$CMD"
+# From here on an ask waits for the exit trap (sc_extra_pass). Both functions are tested: an update replaces
+# the hook files one by one.
+if declare -F sc_extra_pass >/dev/null && declare -F sc_flush_held >/dev/null; then _GS_READY=1; _SC_HOLD=1; fi
 
 block() {
   echo "" >&2
@@ -149,6 +156,10 @@ if [ "${#COMMAND}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ]; then
   case "$COMMAND" in *alias.*) _gs_cmd_rx=$(printf '%s' "$COMMAND" | tr -s ' \t\n\r\v\f' ' ') ;; esac
 fi
 
+# Also depends on COMMAND only: built at the first git segment, reused after. Reset here so an inherited value cannot skip it.
+_gs_lc_done=""
+# A function: the exit trap runs it again for the segments of the second reading.
+_gs_judge() {
 while IFS= read -r seg; do
   [ -z "$seg" ] && continue
   # normalize_cmd squeezes runs of SPACES only, so tabs/CR/VT/FF and the space runs seg_flags builds
@@ -178,10 +189,15 @@ while IFS= read -r seg; do
   # A flag in quotes is still a flag to git (`git push '--no-verify'`), so a
   # quoted word that is only a flag is unquoted first; a message argument is
   # emptied before that so `-m '-n'` stays prose.
-  seg_flags=$(printf '%s' "$seg" | sed -E \
-    -e 's/((^|[[:space:]])(-[a-zA-Z]*m|--message|-F|--file)([[:space:]]+|=))("[^"]*"|'\''[^'\'']*'\'')/\1/g' \
-    -e 's/(^|[[:space:]])["'\''](-[-a-zA-Z]+)["'\'']([[:space:]]|$)/\1\2\3/g' \
-    -e 's/"[^"]*"//g; s/'\''[^'\'']*'\''//g')
+  # Only the commit and push flag checks below read seg_flags, both anchored on these prefixes; a sed per segment timed out.
+  case "$seg" in
+    "git commit"*|"git push"*)
+      seg_flags=$(printf '%s' "$seg" | sed -E \
+        -e 's/((^|[[:space:]])(-[a-zA-Z]*m|--message|-F|--file)([[:space:]]+|=))("[^"]*"|'\''[^'\'']*'\'')/\1/g' \
+        -e 's/(^|[[:space:]])["'\''](-[-a-zA-Z]+)["'\'']([[:space:]]|$)/\1\2\3/g' \
+        -e 's/"[^"]*"//g; s/'\''[^'\'']*'\''//g') ;;
+    *) seg_flags="" ;;
+  esac
   if [[ "$seg" =~ ^git[[:space:]] ]]; then
     # v4.2.0: normalize_cmd now drops git's global options (so `git -C x reset --hard`
     # reaches the reset rule), which removes `-c` from the segment: read the RAW
@@ -189,20 +205,23 @@ while IFS= read -r seg; do
     # Quoted text is prose, except a $(...) or backtick inside double quotes, which
     # the shell runs (`git commit -m "$(git -c core.hooksPath=/dev/null push)"`).
     # Append just those bodies, so a message that merely MENTIONS the flag passes.
-    seg_lc=$(printf '%s' "$COMMAND" | sed -E 's/"[^"]*"//g; s/'\''[^'\'']*'\''//g' | tr '[:upper:]' '[:lower:]')
-    case "$COMMAND" in
-      *'$('*|*'`'*)
-        # `|| true`: no match (an arithmetic $((n+1)) has no $(...) body) exits grep 1,
-        # which pipefail + set -e turned into a crash, and onFailure:block into a
-        # silent deny of any push command holding a counter loop.
-        seg_lc="$seg_lc ; $(printf '%s' "$COMMAND" | { grep -oE '\$\([^()]*\)|`[^`]*`' || true; } | tr '\n' ' ' | tr '[:upper:]' '[:lower:]')" ;;
-    esac
-    # A padded literal still re-arms the regexes below (they run once the glob matches), so a large operand is collapsed first:
-    # the patterns use whitespace only as [[:space:]], so one space per ASCII run (tr, never ${v//}: quadratic) judges the same.
-    _gs_lc_rx=$seg_lc
-    # Only when a literal the regexes need is present (a long commit message with none of them skips the fork).
-    if [ "${#seg_lc}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ] && [[ "$seg_lc" == *hookspath* || "$seg_lc" == *.path=* ]]; then
-      _gs_lc_rx=$(printf '%s' "$seg_lc" | tr -s ' \t\n\r\v\f' ' ')
+    if [ -z "$_gs_lc_done" ]; then
+      seg_lc=$(printf '%s' "$COMMAND" | sed -E 's/"[^"]*"//g; s/'\''[^'\'']*'\''//g' | tr '[:upper:]' '[:lower:]')
+      case "$COMMAND" in
+        *'$('*|*'`'*)
+          # `|| true`: no match (an arithmetic $((n+1)) has no $(...) body) exits grep 1,
+          # which pipefail + set -e turned into a crash, and onFailure:block into a
+          # silent deny of any push command holding a counter loop.
+          seg_lc="$seg_lc ; $(printf '%s' "$COMMAND" | { grep -oE '\$\([^()]*\)|`[^`]*`' || true; } | tr '\n' ' ' | tr '[:upper:]' '[:lower:]')" ;;
+      esac
+      # A padded literal still re-arms the regexes below (they run once the glob matches), so a large operand is collapsed first:
+      # the patterns use whitespace only as [[:space:]], so one space per ASCII run (tr, never ${v//}: quadratic) judges the same.
+      _gs_lc_rx=$seg_lc
+      # Only when a literal the regexes need is present (a long commit message with none of them skips the fork).
+      if [ "${#seg_lc}" -gt "${SUPERCHARGER_COLLAPSE_FORK_BYTES:-1024}" ] && [[ "$seg_lc" == *hookspath* || "$seg_lc" == *.path=* ]]; then
+        _gs_lc_rx=$(printf '%s' "$seg_lc" | tr -s ' \t\n\r\v\f' ' ')
+      fi
+      _gs_lc_done=1
     fi
     # glob prefilter: glibc UTF-8 regex on a 128k space run took ~9 s per match on AWS runners (27 s total); the literal must be present first.
     if [[ "$seg_lc" == *hookspath* ]] && [[ "$_gs_lc_rx" =~ (^|[[:space:]])-c[[:space:]]+[\"\']?core\.hookspath[=[:space:]] ]]; then
@@ -542,6 +561,25 @@ while IFS= read -r seg; do
     ask "git replace --graft rewrites what history looks like without changing the objects — easy to forget it is in effect."
   fi
 done <<< "$SEGMENTS"
+}
+# errtrace: the ERR trap above has to see a failing line inside the function too.
+set -E; _gs_judge; set +E
+# Judges the segments only the second reading found (sc_extra_pass), in a subshell with a time limit.
+_gs_extra_judge() {
+  SEGMENTS=$_SC_XS; ASK_REASON=""
+  _gs_judge
+  if [ -n "$ASK_REASON" ] && [ -z "$_SC_HELD_D" ]; then
+    echo "[Supercharger] git-safety: $ASK_REASON" >&2
+    sc_decision ask "$ASK_REASON"
+  fi
+  return 0
+}
+
+# A sed per segment used to fail (and so deny) on a byte it cannot decode (`$'\xff'` on macOS). Keep that deny with one
+# sed over every segment; its failure exits through _gs_fail_exit. After the loop, so a rule's own deny keeps its reason,
+# and before the ask and the allow.
+# shellcheck disable=SC2034
+_gs_bytes_ok=$(printf '%s' "$SEGMENTS" | sed -E 's/"[^"]*"//g')
 
 # Issued only after every segment has been checked, so a hard block anywhere in a
 # compound command still wins over an ask recorded earlier.
@@ -563,7 +601,8 @@ if [[ "$CMD" =~ ^git\ commit([[:space:]]|$) ]]; then
     MSG="[CHECKPOINT] Committing with uncommitted work present. ${WARNINGS[*]} — confirm these are intentionally excluded."
     CONTEXT_JSON=$(printf '%s' "$MSG" | python3 -c "import sys,json; print(json.dumps(sys.stdin.read()))" 2>/dev/null \
       || printf '"%s"' "$(printf '%s' "$MSG" | tr -d '"\\' | tr '\n' ' ')")
-    printf '{"systemMessage":%s,"suppressOutput":%s}\n' "$CONTEXT_JSON" "$HOOK_SUPPRESS"
+    MSG="{\"systemMessage\":$CONTEXT_JSON,\"suppressOutput\":$HOOK_SUPPRESS}"
+    if [ -n "$_GS_READY" ]; then _SC_HELD=$MSG; else printf '%s\n' "$MSG"; fi
     echo "[Supercharger] git-safety: checkpoint — unstaged/untracked work at commit time" >&2
   fi
 fi

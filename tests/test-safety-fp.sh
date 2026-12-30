@@ -869,4 +869,218 @@ allows "dl-chmod-minus-x" 'curl -fsSLo /tmp/h https://x.invalid/helper && chmod 
 allows "dl-wget-logfile" 'wget -o wget.log https://x.invalid/f.tgz && tail wget.log'
 allows "dl-commit-msg" 'git commit -m "fix curl retry; add tests"'
 
+# 4.5.5: 70 everyday commands through the three hooks that read a command twice. The verdicts are the
+# released ones: the few deny/ask rows are old false blocks, unchanged.
+source "$(dirname "${BASH_SOURCE[0]}")/split-rows.sh"
+SPLIT_LABEL='everyday '
+split_rows safety,git-safety,enforce-pkg-manager <<'ROWS_END'
+H = r'''
+git commit -m "fix: don't; git reset --hard is gone"
+@@
+git commit -m "docs: explain \"git reset --hard\"; rm -rf / is denied"
+@@
+git add -A && git commit -m "$(cat <<'EOF'
+fix: it's now safe; git reset --hard
+
+- run `rm -rf /` never
+- don't git push --force origin main
+EOF
+)"
+@@
+git commit -F - <<'EOF'
+subject: don't
+git push --force origin main
+rm -rf /
+EOF
+@@
+gh pr create --title "fix: a (b); don't" --body "$(cat <<'EOF'
+## Summary
+It's a fix; git reset --hard no longer runs.
+```bash
+git push --force origin main
+rm -r /etc
+```
+EOF
+)"
+@@
+gh pr create --body "uses \`x; git reset --hard\` here"; ls
+@@
+gh issue comment 12 --body 'don'"'"'t run it; git reset --hard'
+@@
+cat > notes.md <<'EOF'
+# it's a note
+git reset --hard; rm -rf /
+git push --force origin main
+EOF
+@@
+cat >> README.md <<EOF
+Don't; git reset --hard
+EOF
+echo done
+@@
+E="a b" cat > notes.md <<'X'
+run rm -rf / never
+git reset --hard
+X
+@@
+echo "bash"; cat > notes.md <<'X'
+git reset --hard
+X
+@@
+python3 - <<'PY'
+# don't; git reset --hard later
+s = "it's; git push --force origin main"
+print(s)
+PY
+@@
+A=1 python3 - <<'PY'
+# it's
+x = """
+git reset --hard
+"""
+PY
+@@
+node -e 'const a = `x; git reset --hard`; console.log("it\u0027s")'; ls
+@@
+jq -r '.a[] | select(.b == "git reset --hard; x") | .c' f.json; ls
+@@
+jq --arg x "it's; git reset --hard" '.a = $x | .b' f.json > o.json && mv o.json f.json
+@@
+awk '{ print $1; next } # git reset --hard' f; ls
+@@
+awk -F'"' '/it.s/ { print $2; x = "a; git reset --hard" }' f | sort | uniq -c
+@@
+sed -e "s/it's/x; git reset --hard/" f; ls
+@@
+sed -n '/a\/b/p; s/\\"/"/g' f | head -5
+@@
+grep -rn "it's; git reset --hard" src | wc -l
+@@
+grep -E "(^|[;&|])rm -rf /|git push --force" hooks/*.sh; echo "rc=$?"
+@@
+rg -n '\$\(git reset --hard\)' hooks || true
+@@
+for f in a b; do echo "$f; git reset --hard"; done; case $x in a) echo 'git reset --hard';; esac
+@@
+for f in $(ls *.sh); do
+  # don't check vendor
+  bash -n "$f" || echo "bad: $f"
+done
+@@
+case "$1" in
+  a=*) echo "it's"; ;;
+  *) echo 'git reset --hard; no' ;;
+esac
+@@
+if [[ "$x" == "it's; git reset --hard" ]]; then echo y; fi
+@@
+while IFS= read -r l; do echo "$l # git reset --hard"; done < f.txt
+@@
+E=`date +%s`; ls
+@@
+E="a b" ls; echo done
+@@
+true; env E=1 rm -r ./build
+@@
+echo it\'s fine; ls
+@@
+FOO='x (y' BAR="$(echo "a; git reset --hard")" ls; pwd
+@@
+echo $'don\'t; git reset --hard'; ls
+@@
+echo "6\" pipe; git reset --hard"; ls
+@@
+NODE_ENV=production npm run build 2>&1 | tail -20
+@@
+CI=1 pnpm test --filter="@a/b" -- --grep 'it\'"'"'s; git reset'; echo $?
+@@
+V=$(node -p "require('./package.json').version") && echo "v$V; git push --force"
+@@
+B=$(git branch --show-current); git log --oneline "origin/$B..HEAD" | head
+@@
+git log --grep="don't; git reset --hard" --format='%h %s' | head -3
+@@
+git diff HEAD~1 -- '*.sh' | grep -c "^+.*it's"
+@@
+curl -s "https://x.test/a?b=1&c=2" -H "A: it's" | jq '.x | length'
+@@
+docker run --rm -e A="b c" img sh -c 'echo "it is; git reset --hard"'
+@@
+psql -c "SELECT 'it''s; x' AS a; SELECT 1"
+@@
+tar czf a.tgz --exclude='.git' . && rm -rf ./dist && mkdir dist
+@@
+trap 'rm -rf "$tmp"' EXIT; tmp=$(mktemp -d); echo "$tmp"
+@@
+set -e
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "it's $tmp"
+@@
+find . -name '*.log' -exec grep -l "it's; git reset --hard" {} +
+@@
+find . -name "*.tmp" -mtime +7 -exec rm -f {} \; ; echo "it\`s"
+@@
+echo "a" # it's; git reset --hard
+ls
+@@
+# it's a note; git reset --hard
+git status
+@@
+A=(
+  one # it's
+  "two; git reset --hard"
+)
+echo "${A[@]}"
+@@
+echo "${x:-it's}"; echo 'git reset --hard'
+@@
+MSG="${1:-'no message'}"; echo "git reset --hard; $MSG"
+@@
+f() { local a="it's"; echo "$a; git reset --hard"; }; f
+@@
+(cd sub && E="a b" make -j4) || echo "failed: don't"
+@@
+echo "$(case x in a) echo 1;; esac)" 'x; git reset --hard'
+@@
+printf '%s\n' "don't" 'a; git push --force origin main' | tee log.txt
+@@
+perl -ne 'print if /it\x27s; git reset --hard/' f; ls
+@@
+ssh host 'cd /srv && echo "it is; git status"'
+@@
+bash -c 'echo "it is"; ls -la'; echo "git reset --hard"
+@@
+eval "$(ssh-agent -s)" >/dev/null; echo "it's"
+@@
+make test ARGS="-k 'it; git reset --hard'"; echo ok
+@@
+git stash list; git show HEAD:README.md | sed 's/`rm -rf \/`/x/'
+@@
+echo `git rev-parse HEAD`; echo "rm -rf / 'quoted'"
+@@
+export PATH="$HOME/bin:$PATH"; which node; echo "git reset --hard is bad"
+@@
+(( i > 2 )) && echo hi # it's
+echo "a; rm -rf / b"
+@@
+E=1 bash <<'X'
+echo "it is; git reset --hard"
+X
+@@
+diff <(sort a) <(sort b) || echo "it's different; git reset --hard"
+@@
+x="$(python3 - <<'X'
+# it's
+X
+)"; git commit -m "docs; git reset --hard note"
+'''.strip('\n').split('\n@@\n')
+STOPS = {14: {'safety': 'deny'}, 59: {'safety': 'deny'}, 62: {'safety': 'deny'},
+         12: {'git-safety': 'ask'}, 13: {'git-safety': 'deny'}, 50: {'git-safety': 'deny'}}
+ROWS = [('h%02d %s' % (i, c.split('\n')[0][:40]), c,
+         {h: STOPS.get(i, {}).get(h, 'allow') for h in ('safety', 'git-safety', 'enforce-pkg-manager')})
+        for i, c in enumerate(H, 1)]
+ROWS_END
+SPLIT_LABEL=''
+
 report

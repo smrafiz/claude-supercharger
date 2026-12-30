@@ -73,7 +73,9 @@ case "$TOOL_NAME" in Bash|PowerShell) ;; *) exit 0 ;; esac
 
 [ -z "$CMD" ] && exit 0
 
-# Detect verbose pattern type — fast bash regex, no fork.
+# Candidate pattern only — fast glob, no fork. A word anywhere in the command
+# (argument, path, heredoc) lands here; the python below confirms that the
+# program is one the command actually runs, else it falls back to generic.
 # Same substring-coverage rules as the fast-path case above:
 #   *npm\ test* covers pnpm\ test, *pytest* covers python\ -m\ pytest,
 #   *go\ test* covers cargo\ test, *npm\ i* covers npm/pnpm install.
@@ -86,20 +88,163 @@ case "$CMD" in
 esac
 
 # Get tool output (stdout). Bash hook payloads include it under tool_response.stdout.
-OUTPUT=$(printf '%s\n' "$_INPUT" | jq -r '.tool_response.stdout // .tool_response.output // empty' 2>/dev/null || true)
+# The first output character says whether the run was interrupted.
+RAW=$(printf '%s\n' "$_INPUT" | jq -r '(if .tool_response.interrupted == true then "1" else "0" end) + (.tool_response.stdout // .tool_response.output // "" | tostring)' 2>/dev/null || true)
+INTERRUPTED="${RAW:0:1}"
+OUTPUT="${RAW:1}"
 [ -z "$OUTPUT" ] && exit 0
 
 LINE_COUNT=$(printf '%s\n' "$OUTPUT" | wc -l | tr -d ' ')
 # The generic pass judges by size in python: a few minified lines can be 100 KB.
 [ "$LINE_COUNT" -lt 50 ] && [ "$PATTERN" != generic ] && exit 0
 
-COMPACTED=$(PATTERN="$PATTERN" OUTPUT="$OUTPUT" LINE_COUNT="$LINE_COUNT" python3 <<'PYEOF'
-import os, re
+# CMD is capped to stay under the per-variable env limit; a runner named past
+# the cap just gets the generic pass.
+# Read the program with a builtin, not inside $(...): bash 3.2 quote-scans a heredoc
+# nested there and trips on the quotes and backtick in the tokeniser.
+IFS= read -r -d '' _PY <<'PYEOF' || true
+import os, re, sys
 
 pattern = os.environ.get('PATTERN', '')
-output = os.environ.get('OUTPUT', '')
+output = sys.stdin.buffer.read().decode('utf-8', 'replace')
 line_count = int(os.environ.get('LINE_COUNT', 0))
 lines = output.splitlines()
+line_count = len(lines)
+
+# ---- which program does the command run? One linear scan, no backtracking.
+TOKEN = re.compile(r'''[ \t\r]+|'[^']*'?|"(?:[^"\\]|\\[\s\S])*"?|\\[\s\S]|<<<|<<-?|\d*[<>]+&?[\d-]*|&>+|[;&|()`\n]|[^ \t\r\n'"\\;&|()<>`]+|[\s\S]''')
+
+def segments(cmd):
+    # -> [(words, follows_a_pipe)]; quoted text stays one word, heredoc bodies and comments are dropped.
+    segs, words, word, heredocs = [], [], '', []
+    piped = skip_target = want_delim = False
+    pos, n = 0, len(cmd)
+    while pos <= n:
+        m = TOKEN.match(cmd, pos) if pos < n else None
+        t = m.group() if m else ';'
+        pos = m.end() if m else n + 1
+        sep = t in (';', '&', '|', '(', ')', '`', '\n')
+        redirect = t[0] in '<>' or t.startswith('&>') or (t[0].isdigit() and ('>' in t or '<' in t))
+        if sep or redirect or t[0] in ' \t\r':
+            if word:
+                if want_delim:
+                    heredocs.append(word.strip('\'"\\')); want_delim = False
+                elif skip_target:
+                    skip_target = False
+                else:
+                    words.append(word)
+                word = ''
+            if redirect:
+                if t in ('<<', '<<-'):
+                    want_delim = True
+                else:
+                    skip_target = not (t[-1].isdigit() or t[-1] == '-')
+            if sep:
+                if words:
+                    segs.append((words, piped)); words = []
+                    piped = False
+                if t == '|':
+                    piped = not piped  # '||' flips it back
+                elif t in (';', '&', '\n'):
+                    piped = False
+                if t == '\n' and heredocs:
+                    for d in heredocs:
+                        while pos < n:
+                            end = cmd.find('\n', pos)
+                            end = n if end < 0 else end
+                            line, pos = cmd[pos:end], end + 1
+                            if line.strip() == d:
+                                break
+                    heredocs = []
+        elif t == '#' or (t[0] == '#' and not word):
+            end = cmd.find('\n', pos)
+            pos = n if end < 0 else end
+        else:
+            word += t
+    return segs
+
+ASSIGN = re.compile(r'[A-Za-z_]\w*\+?=')
+RUNNERS = ('pytest', 'py.test', 'jest', 'vitest', 'mocha', 'ava')
+WRAPPERS = ('!', '{', '}', 'then', 'do', 'else', 'if', 'while', 'until', 'time', 'env', 'command', 'exec',
+            'nice', 'nohup', 'sudo', 'stdbuf', 'timeout', 'gtimeout', 'npx', 'bunx', 'cross-env')
+# Print nothing of their own, or (after a pipe) only pass the output on.
+QUIET = ('cd', 'pushd', 'popd', 'export', 'set', 'unset', 'source', '.', 'true', ':', 'mkdir', 'sleep',
+         'umask', 'ulimit', 'echo', 'fi', 'done', '}')
+FILTERS = ('tail', 'tee', 'cat')  # not head: it can cut the failure off
+
+def classify(words, piped):
+    i, n = 0, len(words)
+    while i < n:
+        w = words[i]
+        base = w.rsplit('/', 1)[-1]
+        nxt = words[i + 1] if i + 1 < n else ''
+        if ASSIGN.match(w):
+            i += 1
+        elif base in WRAPPERS:
+            i += 1
+            while i < n and (words[i].startswith('-') or words[i][:1].isdigit()):
+                i += 1
+        elif base in ('pnpm', 'yarn', 'npm', 'poetry', 'uv', 'pipenv', 'bundle') and nxt in ('exec', 'dlx', 'run') \
+                and i + 2 < n and (nxt != 'run' or base in ('poetry', 'uv', 'pipenv')):
+            i += 2
+            while i < n and words[i].startswith('-'):
+                i += 1
+        elif base in ('pnpm', 'yarn') and nxt in RUNNERS:
+            i += 1
+        elif re.match(r'python[\d.]*$', base) and nxt == '-m':
+            i += 2
+        else:
+            break
+    if i >= n:
+        return None
+    base = words[i].rsplit('/', 1)[-1]
+    args = words[i + 1:]
+    first = next((a for a in args if not a.startswith('-')), '')
+    if base in QUIET or (piped and base in FILTERS):
+        return None
+    if base in RUNNERS:
+        return 'test'
+    if base in ('npm', 'pnpm', 'yarn', 'bun', 'go', 'cargo') and first == 'test':
+        return 'test'
+    if (base == 'npm' and first in ('i', 'install')) or (base == 'pnpm' and first in ('i', 'install', 'add')) \
+            or (base == 'yarn' and first == 'install'):
+        return 'install'
+    if base == 'git':
+        j = 0
+        while j < len(args) and args[j].startswith('-'):
+            j += 2 if args[j] in ('-C', '-c', '--git-dir', '--work-tree') else 1
+        if args[j:j + 1] == ['log']:
+            content = re.compile(r'-[pucL]|-U|--(patch|stat|numstat|shortstat|name-only|name-status|raw|cc|unified|compact-summary|remerge-diff|diff-merges|dirstat|summary|binary)')
+            return 'other' if any(content.match(a) for a in args[j + 1:]) else 'git-log'
+    return 'other'
+
+if pattern != 'generic':
+    # @tsv escaped the command; put newlines, tabs and backslashes back.
+    cmd = re.sub(r'\\([ntr\\])', lambda m: {'n': '\n', 't': '\t', 'r': '\r'}.get(m.group(1), '\\'), os.environ.get('CMD', ''))
+    kinds = {classify(w, p) for w, p in segments(cmd)} - {None}
+    # Several programs, or one we do not know: the generic pass loses least.
+    pattern = kinds.pop() if len(kinds) == 1 else 'other'
+    # A cut-off run has no totals to summarise: keep it all.
+    if pattern in ('test', 'install') and os.environ.get('INTERRUPTED') == '1':
+        pattern = 'other'
+    if pattern == 'other':
+        if os.environ.get('SUPERCHARGER_COMPACT_GENERIC', '1') == '0':
+            raise SystemExit(0)
+        pattern = 'generic'
+
+# ---- what the output itself says about a test run
+FAILSIGN = re.compile(
+    r'\bFAIL(ED|URES?)?\b|\bERRORS?\b|[✗✘✖❌✕]|\b[1-9]\d* (\w+ )?(failed|failing|failures?|errors?)\b'
+    r'|^\s*not ok\b|^# fail +[1-9]|\bpanic(ked at|:)|^Traceback|(Error|Exception):|AssertionError'
+    r'|\berror(\[E\d+\])?:|\b[Ff]ailed to\b|● |ELIFECYCLE|[Ee]xit(ed)?( with)? (status|code) [1-9]'
+    r'|[Uu]nhandled|Segmentation fault|command not found|KeyboardInterrupt|^\(fail\)|^\s*[1-9]\d* fail$'
+    r'|\berror TS\d+:|^g?make(\[\d+\])?: \*\*\* |coverage threshold.{0,100}not met|\brc=[1-9]'
+    r'|^(Killed|Terminated)\b|^\s+\d+:\d+\s+error\s|Failed asserting that|^sh: (\d+: )?[^:]{1,100}: not found')
+# Assertion detail that belongs to a failure but does not name one.
+FAILDETAIL = re.compile(r'^E\s|^\s+\S+_test\.go:\d+:|^\s*(Expected|Received|left|right)\b *:|^assertion\b')
+if pattern == 'test':
+    plain = [re.sub(r'\x1b\[[0-9;]*m', '', l) for l in lines]
+    failing = [i for i, l in enumerate(plain) if FAILSIGN.search(l)]
 
 if pattern == 'git-log':
     head = lines[:5]
@@ -121,6 +266,11 @@ elif pattern == 'test':
     err_match  = _last(r'\b(\d+)\s+errors?\b')
     duration   = re.search(r'(?:in|took|finished in)\s+([\d.]+\s*[ms]+)', output, re.IGNORECASE)
 
+    several = max(len(re.findall(rx, output, re.IGNORECASE))
+                  for rx in (r'\b\d+[ \t]+passed', r'\b\d+[ \t]+failed', r'\b\d+[ \t]+errors?\b')) > 1
+    if several and re.search(r'\b[1-9]\d*[ \t]+(failed|errors?)\b', output, re.IGNORECASE):
+        pass_match = fail_match = skip_match = err_match = None
+
     parts = []
     if pass_match: parts.append(f'{pass_match.group(1)} passed')
     if fail_match: parts.append(f'{fail_match.group(1)} failed')
@@ -131,7 +281,8 @@ elif pattern == 'test':
 
     # Find failure block — keep last 25 lines around 'FAIL' / 'failed' / 'Error'
     fail_indices = [i for i, l in enumerate(lines) if re.search(r'(FAIL|✗|❌|Error:|AssertionError|expect)', l)]
-    if fail_indices:
+    if failing:
+        fail_indices = fail_indices or failing
         start = max(0, fail_indices[0] - 5)
         # 4.4.3: start where the failure DETAIL is. `pytest -v` prints a progress line
         # per test ("tests/x.py::test_a FAILED"), so the first match was usually that
@@ -139,14 +290,18 @@ elif pattern == 'test':
         # the assertion. Prefer pytest's FAILURES/ERRORS section; else the first
         # match that is not a one-line progress entry.
         detail = [i for i, l in enumerate(lines) if re.match(r'=+ (FAILURES|ERRORS) =+\s*$', l.strip())]
-        progress = re.compile(r'::\S+\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b')
+        verdict = re.compile(r'\s(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b')
+        def progress(l):
+            return '::' in l and verdict.search(l)
         if detail:
             start = detail[0]
         else:
-            real = [i for i in fail_indices if not progress.search(lines[i])]
+            real = [i for i in fail_indices if not progress(lines[i])]
             if real:
                 start = max(0, real[0] - 5)
         end = min(len(lines), fail_indices[-1] + 20)
+        if end <= start:
+            end = min(len(lines), start + 30)
         # Cap excerpt at 30 lines
         if end - start > 30:
             end = start + 30
@@ -157,39 +312,62 @@ elif pattern == 'test':
         # now kept (pytest FAILED/ERROR, go --- FAIL, jest ✕/●, vitest FAIL), and the
         # omitted marker names the exception types the excerpt does not show, so
         # Claude can tell whether the saved full output is worth opening.
-        ids, seen_ids = [], set(excerpt.split('\n'))
-        for l in lines:
-            s = l.strip()
-            if re.match(r'(FAILED|ERROR) \S|--- FAIL: |FAIL \S|[✕×] |● ', s) and s not in seen_ids:
-                seen_ids.add(s); ids.append(s)
-        shown = ids[:50]
-        more = f'\n  +{len(ids) - 50} more failing tests' if len(ids) > 50 else ''
-        all_failures = (f'\n[All failing tests — {len(ids)}]\n' + '\n'.join(shown) + more) if ids else ''
-        kept = set(excerpt.split('\n')) | set(shown)
+        in_excerpt = set(range(start, end))
+        ids = [i for i, l in enumerate(lines) if i not in in_excerpt
+               and re.match(r'(FAILED|ERROR) \S|--- FAIL: |FAIL \S|[✕×] |● ', l.strip())]
+        # Every other failing line stays too, by position so that repeats are kept:
+        # also a mocha-style numbered title (with the more-indented lines under it)
+        # and the reason on the line after a Rust "panicked at".
+        want = set()
+        for i, l in enumerate(plain):
+            if FAILSIGN.search(l) or FAILDETAIL.search(l):
+                want.add(i)
+            if 'panicked at' in l:
+                want.add(i + 1)
+            if re.match(r'\s*\d+\) \S', l):
+                want.add(i)
+                indent = len(l) - len(l.lstrip())
+                for j in range(i + 1, min(i + 6, len(plain))):
+                    if not plain[j].strip() or len(plain[j]) - len(plain[j].lstrip()) <= indent:
+                        break
+                    want.add(j)
+        extra = [i for i in sorted(want - in_excerpt - set(ids))
+                 if i < len(lines) and not (ids and progress(plain[i]))]
+        # Too many to list: leave the output as it is.
+        if len(ids) + len(extra) > 80:
+            raise SystemExit(0)
+        all_failures = (f'\n[All failing tests — {len(ids)}]\n' + '\n'.join(lines[i].strip() for i in ids)) if ids else ''
+        if extra:
+            all_failures += f'\n[Other failure lines — {len(extra)}]\n' + '\n'.join(lines[i] for i in extra)
+        kept = in_excerpt | set(ids) | set(extra)
         types = []
-        for l in lines:
-            if l in kept:
+        for i, l in enumerate(lines):
+            if i in kept:
                 continue
             for t in re.findall(r'\b([A-Z]\w*(?:Error|Exception))\b', l):
                 if t not in types and t not in excerpt:
                     types.append(t)
-        omitted = line_count - (end - start)
+        omitted = max(0, line_count - len(kept))
         detail = f'; other exception types: {", ".join(types[:5])}' if types else ''
         print(f'[Test summary] {summary_line}\n[Failure excerpt — {end-start} lines]\n{excerpt}'
               f'{all_failures}\n[{omitted} lines omitted{detail}]')
     else:
-        print(f'[Test summary] {summary_line}\n[All passed — {line_count} lines suppressed]')
+        # No failure sign is not a pass: show the end as it is and give no verdict.
+        print(f'[Test summary] {summary_line}\n' + '\n'.join(lines[-20:])
+              + f'\n[{len(lines) - 20} earlier lines omitted; no verdict]')
 
 elif pattern == 'install':
     # Find "added N packages" / "X packages installed"
-    added = re.search(r'(\d+)\s+packages?(?:\s+(?:added|installed|updated))?', output, re.IGNORECASE)
+    added = re.search(r'\b(\d+)\s+packages?(?:\s+(?:added|installed|updated))?', output, re.IGNORECASE)
     duration = re.search(r'(?:in|took)\s+([\d.]+\s*[ms]+)', output, re.IGNORECASE)
     summary_line = []
     if added: summary_line.append(f'{added.group(1)} packages')
     if duration: summary_line.append(f'in {duration.group(1)}')
 
     # Show only warnings/errors from output
-    relevant = [l for l in lines if re.search(r'\b(warn|error|failed|deprecated|peer dep)', l, re.IGNORECASE)]
+    plain = [re.sub(r'\x1b\[[0-9;]*m', '', l) for l in lines]
+    relevant = [l for l in plain if re.search(r'\b(warn|error|failed|deprecated|peer dep)|ERR[!_]', l, re.IGNORECASE)
+                or FAILSIGN.search(l)]
     total = len(relevant)
     # 4.4.2 (headroom log_compressor.rs): fold lines that differ only in numbers,
     # hex or paths AFTER their first ':' or '=', so distinct packages stay distinct
@@ -204,19 +382,25 @@ elif pattern == 'install':
         groups[key][1] += 1
     relevant = [groups[k][0] + (f'  [x{groups[k][1]} similar]' if groups[k][1] > 1 else '') for k in order]
     shown_total = len(relevant)
-    relevant = relevant[:15]
+    # The cap never cuts a failure line.
+    late = [l for l in relevant[15:] if FAILSIGN.search(l)]
+    if len(late) > 80:
+        raise SystemExit(0)
+    relevant = relevant[:15] + late
 
     base = '[Install summary] ' + (', '.join(summary_line) if summary_line else f'{line_count} lines')
     if relevant:
         # Say what the cap dropped, so 15 shown out of 200 does not read as "all of them".
         errs = sum(1 for l in relevant if re.search(r'\berr', l, re.IGNORECASE))
-        more = f'\n[+{shown_total - 15} more warning/error lines omitted]' if shown_total > 15 else ''
+        hidden = shown_total - len(relevant)
+        more = f'\n[+{hidden} more warning/error lines omitted]' if hidden > 0 else ''
+        more += f'\n[{len(lines) - len(relevant)} lines omitted; no verdict]'
         base += f'\n[Warnings/errors ({total}, {errs} of the shown are errors)]\n' + '\n'.join(relevant) + more
     else:
-        base += '\n[No warnings or errors]'
+        base += '\n' + '\n'.join(plain[-20:]) + f'\n[{max(0, len(lines) - 20)} earlier lines omitted; no verdict]'
     print(base)
 
-elif pattern == 'generic':
+if pattern == 'generic':
     # 4.4.2 (ideas from headroom lossless_compaction.py and dense_line_elider.py):
     # for any other command, only steps that keep the meaning: colour codes go,
     # a run of 3+ identical lines becomes one line and a count, and lines that are
@@ -247,17 +431,20 @@ elif pattern == 'generic':
     if len(output) - len(new) >= max(1000, len(output) // 5):
         print(new)
 PYEOF
-)
+# Output goes by stdin: Linux caps a single env variable at 128 KB.
+COMPACTED=$(printf '%s' "$OUTPUT" | CMD="${CMD:0:20000}" INTERRUPTED="$INTERRUPTED" PATTERN="$PATTERN" LINE_COUNT="$LINE_COUNT" python3 -c "$_PY")
 
 [ -z "$COMPACTED" ] && exit 0
 # Keep the full output recoverable: the summary is all the model sees.
-COMPACTED="$COMPACTED$(printf '%s' "$OUTPUT" | SC_HOOKS_DIR="$HOOKS_DIR" python3 -c 'import os,sys; sys.path.insert(0, os.environ["SC_HOOKS_DIR"]); from lib_fulloutput import save; sys.stdout.write(save(sys.stdin.read()))' 2>/dev/null)"
+NOTE="$(printf '%s' "$OUTPUT" | SC_HOOKS_DIR="$HOOKS_DIR" python3 -c 'import os,sys; sys.path.insert(0, os.environ["SC_HOOKS_DIR"]); from lib_fulloutput import save; sys.stdout.write(save(sys.stdin.read()))' 2>/dev/null || true)"
+[ -z "$NOTE" ] && exit 0
+COMPACTED="$COMPACTED$NOTE"
 
 # Bash's PostToolUse output shape is an object; a bare string is rejected by Claude Code
-# ("does not match Bash's output shape") and the compaction never lands. Only stdout is
-# replaced; stderr/interrupted/isImage carry over from the payload. Non-object
+# ("does not match Bash's output shape") and the compaction never lands. The object is
+# copied and stdout replaced; stderr/interrupted/isImage are type-checked. Non-object
 # tool_response => emit nothing.
-OUT_JSON=$(printf '%s\n' "$_INPUT" | jq -c --arg s "$COMPACTED" 'select((.tool_response | type) == "object") | .tool_response as $r | {hookSpecificOutput:{hookEventName:"PostToolUse",updatedToolOutput:{stdout:$s,stderr:(if ($r.stderr|type)=="string" then $r.stderr else "" end),interrupted:($r.interrupted==true),isImage:($r.isImage==true)}}}' 2>/dev/null || true)
+OUT_JSON=$(printf '%s\n' "$_INPUT" | jq -c --arg s "$COMPACTED" 'select((.tool_response | type) == "object") | .tool_response as $r | {hookSpecificOutput:{hookEventName:"PostToolUse",updatedToolOutput:(($r | if .stdout == null then del(.output) else . end) + {stdout:$s,stderr:(if ($r.stderr|type)=="string" then $r.stderr else "" end),interrupted:($r.interrupted==true),isImage:($r.isImage==true)})}}' 2>/dev/null || true)
 [ -z "$OUT_JSON" ] && exit 0
 
 # Use v2.1.121 updatedToolOutput to replace Claude's view with the compacted summary.

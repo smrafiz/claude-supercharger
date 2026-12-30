@@ -2,6 +2,10 @@
 REPO_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
+# The PreSkillShellCommand entries depend on the local Claude Code version. Forced
+# on, so the hook counts below are the same on every machine.
+export SUPERCHARGER_SKILL_SHELL=1
+
 # --- Test: non-interactive fresh install ---
 begin_test "install: non-interactive fresh install"
 setup_test_home
@@ -140,10 +144,10 @@ print(count)
 # plugin-inject/seed are plugin-only self-noop under the installer but still registered; commit-check opt-in, not counted)
 if [ "$_reinst" != ok ]; then
   fail "$_reinst"
-elif [ "$HOOK_COUNT" -eq 184 ]; then
+elif [ "$HOOK_COUNT" -eq 196 ]; then
   pass
 else
-  fail "expected 184 hooks in full mode, got $HOOK_COUNT"
+  fail "expected 196 hooks in full mode, got $HOOK_COUNT"
 fi
 teardown_test_home
 
@@ -199,6 +203,7 @@ assert_file_exists "$HOME/.claude/supercharger/hooks/bash-injection-scanner-dete
 assert_file_exists "$HOME/.claude/supercharger/hooks/mcp-provenance-detect.py" &&
 assert_file_exists "$HOME/.claude/supercharger/hooks/memory-write-guard-detect.py" &&
 assert_file_exists "$HOME/.claude/supercharger/hooks/notebook-exec-detect.py" &&
+assert_file_exists "$HOME/.claude/supercharger/hooks/commit-message-detect.py" &&
 pass
 teardown_test_home
 
@@ -235,10 +240,10 @@ print(count)
 # Safe mode = safety + smart-approve + audit-trail + trace-compactor + injection-scanner
 # + per-MCP guards + memory-guard + mcp-provenance + elicitation-guard + prompt-layer-inject
 # + plugin-config-seed + readonly-guard + critical-infra-guard + webfetch-egress-guard = 30
-if [ "$HOOK_COUNT" -eq 48 ]; then
+if [ "$HOOK_COUNT" -eq 56 ]; then
   pass
 else
-  fail "expected 48 hooks in safe mode, got $HOOK_COUNT"
+  fail "expected 56 hooks in safe mode, got $HOOK_COUNT"
 fi
 teardown_test_home
 
@@ -268,10 +273,10 @@ count = sum(1 for event in hooks.values() for entry in event
 print(count)
 ")
 # standard maps to full = 119 hooks (thinking-budget removed 2.18.0; +redirect-clobber-guard 2.20.0; with developer, commit-check opt-in)
-if [ "$HOOK_COUNT" -eq 184 ]; then
+if [ "$HOOK_COUNT" -eq 196 ]; then
   pass
 else
-  fail "expected 184 hooks (standard→full), got $HOOK_COUNT"
+  fail "expected 196 hooks (standard→full), got $HOOK_COUNT"
 fi
 teardown_test_home
 

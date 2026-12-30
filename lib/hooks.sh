@@ -634,6 +634,21 @@ get_hooks_for_mode() {
     fi
   fi
 
+  # Commands a skill runs while loading (!`cmd`) fire PreSkillShellCommand, not
+  # PreToolUse. The guards below join that event too. Derived from the entries
+  # above, so mode, path and flags cannot drift. The installer drops these lines on
+  # Claude Code older than 2.1.332; the plugin generator drops them always.
+  local _h _m _c _f
+  for _h in "${hooks[@]}"; do
+    case "$_h" in 'PreToolUse|'*) ;; *) continue ;; esac
+    IFS='|' read -r _ _m _c _f _ <<< "$_h"
+    case ",$_m," in *,Bash,*) ;; *) continue ;; esac
+    case "${_c##*/}" in
+      safety.sh|harness-tamper-guard.sh|readonly-guard.sh|cloud-cli-destructive-guard.sh|blast-radius-guard.sh|bulk-exfil-guard.sh|git-config-exec-guard.sh|env-exec-guard.sh|package-source-guard.sh|git-safety.sh|git-remote-guard.sh|human-approval-gate.sh)
+        hooks+=("PreSkillShellCommand|Bash,PowerShell|$_c|$_f") ;;
+    esac
+  done
+
   printf '%s\n' "${hooks[@]}"
 }
 
@@ -827,22 +842,29 @@ merge_hooks_into_settings() {
   # SYNC_TIMEOUT is resolved in BASH, where PLATFORM is known — see the note at the
   # timeout assignment below. Overridable so a slow machine on any platform can
   # raise it without editing the installer.
-  local sync_timeout="${SUPERCHARGER_SYNC_TIMEOUT:-}"
+  # Guards registered with block get their own cap: 30s, so a loaded machine does not
+  # time them out. An override or the Windows 60s applies to both.
+  local sync_timeout="${SUPERCHARGER_SYNC_TIMEOUT:-}" block_timeout
+  block_timeout="$sync_timeout"
   if [ -z "$sync_timeout" ]; then
-    if [ "${PLATFORM:-}" = "windows" ]; then sync_timeout=60; else sync_timeout=15; fi
+    if [ "${PLATFORM:-}" = "windows" ]; then sync_timeout=60; block_timeout=60
+    else sync_timeout=15; block_timeout=30; fi
   fi
 
-  # onFailure "block" (Claude Code 2.1.295+): a core guard that crashes, times out
-  # or prints bad JSON denies the call instead of letting it through unguarded.
-  # Older builds never saw the field, so it is written only when this machine's
-  # Claude Code is new enough; unknown version means off. Re-checked every update.
-  local onfail=0 ccv
-  ccv=$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
-  if [ -n "$ccv" ] && [ "$(printf '%s\n2.1.295\n' "$ccv" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = 2.1.295 ]; then onfail=1; fi
-  [ -n "${SUPERCHARGER_ONFAILURE:-}" ] && onfail="$SUPERCHARGER_ONFAILURE"
+  # Version gates (sc_host_gates in lib/utils.sh). onFailure "block": a core guard
+  # that crashes, times out or prints bad JSON denies the call instead of letting it
+  # through; older builds never saw the field. PreSkillShellCommand: an older build
+  # shows a warning dialog for an unknown event at every session start. Unknown
+  # version keeps what .host-gates records (off without one). Re-checked every update.
+  declare -F sc_host_gates >/dev/null || . "${BASH_SOURCE[0]%/*}/utils.sh"
+  local gates onfail skillshell
+  gates=$(sc_host_gates "$(sc_host_version)")
+  onfail=${gates#onfail=}; onfail=${onfail%% *}
+  skillshell=${gates##*skillshell=}
+  [ "$skillshell" = 1 ] || hooks_list=$(printf '%s\n' "$hooks_list" | grep -v '^PreSkillShellCommand|')
 
   SETTINGS_FILE="$settings_file" SUPERCHARGER_TAG="$SUPERCHARGER_TAG" HOOKS_INPUT="$hooks_list" \
-  SYNC_TIMEOUT="$sync_timeout" ONFAILURE="$onfail" \
+  SYNC_TIMEOUT="$sync_timeout" BLOCK_TIMEOUT="$block_timeout" ONFAILURE="$onfail" \
   STATUSLINE_PATH="$hooks_dir/statusline.sh" python3 -c "
 import json, os, sys
 
@@ -850,6 +872,7 @@ settings_file = os.environ['SETTINGS_FILE']
 tag = os.environ['SUPERCHARGER_TAG']
 hooks_input = os.environ['HOOKS_INPUT']
 SYNC_TIMEOUT = int(os.environ.get('SYNC_TIMEOUT') or 15)
+BLOCK_TIMEOUT = int(os.environ.get('BLOCK_TIMEOUT') or 30)
 
 
 # v2.24.5 - MCP matchers must be regex, not exact.
@@ -908,7 +931,7 @@ def commas_to_pipes(event, m):
     # block: it sits inside a double-quoted python -c string.)
     if event == 'FileChanged' and ',' in m:
         return '|'.join(t.strip() for t in m.split(',') if t.strip())
-    if event not in ('PreToolUse', 'PostToolUse', 'PostToolUseFailure'):
+    if event not in ('PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PreSkillShellCommand'):
         return m
     if ',' not in m or set(m) - EXACT_MATCHER_CHARS:
         return m
@@ -982,7 +1005,8 @@ for line in hooks_input.strip().split('\n'):
     # Raising the cap does not make Windows fast; it stops a slow hook from also
     # being a silently dropped one. The fork count is the actual fix and is not a
     # one-line change.
-    inner['timeout'] = 120 if ('async' in flag_list or 'asyncRewake' in flag_list) else SYNC_TIMEOUT
+    inner['timeout'] = 120 if ('async' in flag_list or 'asyncRewake' in flag_list) else (
+        BLOCK_TIMEOUT if 'block' in flag_list else SYNC_TIMEOUT)
     if if_pattern:
         inner['if'] = if_pattern
     if 'block' in flag_list and os.environ.get('ONFAILURE') == '1':
@@ -1045,7 +1069,15 @@ with open(settings_file, 'w') as f:
     json.dump(settings, f, indent=2)
 " 2>&1
 
-  return $?
+  local rc=$?
+  # What was applied, so update.sh can tell when a changed Claude Code would give
+  # another answer at the same Supercharger version.
+  if [ "$rc" = 0 ]; then
+    { mkdir -p "$HOME/.claude/supercharger" \
+        && printf '%s\n' "$gates" > "$HOME/.claude/supercharger/.host-gates"; } 2>/dev/null \
+      || echo "  WARNING: could not write ~/.claude/supercharger/.host-gates, so /sc-update cannot tell when a new Claude Code changes the guard hooks." >&2
+  fi
+  return "$rc"
 }
 
 remove_supercharger_hooks() {

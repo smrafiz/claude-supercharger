@@ -41,6 +41,9 @@ OUT="$REPO_DIR/hooks/hooks.json"
 # ("In shell-form hooks ... wrap it in double quotes") so a plugin install path
 # containing spaces still resolves to a single argument.
 HOOKS_LIST=$(SUPERCHARGER_EMIT_ALL=1 get_hooks_for_mode "full" "true" '"${CLAUDE_PLUGIN_ROOT}"/hooks')
+# hooks.json is one fixed file, so it cannot be version-gated: the plugin edition
+# does not register PreSkillShellCommand (Claude Code before 2.1.332 rejects it).
+HOOKS_LIST=$(printf '%s\n' "$HOOKS_LIST" | grep -v '^PreSkillShellCommand|')
 
 GENERATED=$(HOOKS_INPUT="$HOOKS_LIST" python3 <<'PYEOF'
 import json, os, sys
@@ -95,7 +98,7 @@ def commas_to_pipes(event, m):
     """
     if event == 'FileChanged' and ',' in m:
         return '|'.join(t.strip() for t in m.split(',') if t.strip())
-    if event not in ('PreToolUse', 'PostToolUse', 'PostToolUseFailure'):
+    if event not in ('PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PreSkillShellCommand'):
         return m
     if ',' not in m or set(m) - EXACT_MATCHER_CHARS:
         return m
@@ -128,7 +131,9 @@ for line in hooks_input.strip().split('\n'):
     # some legitimately run long (update-check does network, code-security-scanner
     # runs a python scan). Kept in sync with lib/hooks.sh - a test asserts the two
     # emitters agree.
-    inner['timeout'] = 120 if ('async' in flag_list or 'asyncRewake' in flag_list) else 15
+    # Guards registered with block get 30s, so a loaded machine does not time them out.
+    inner['timeout'] = 120 if ('async' in flag_list or 'asyncRewake' in flag_list) else (
+        30 if 'block' in flag_list else 15)
     if if_pattern:
         inner['if'] = if_pattern
     # Static file, so no version gate: `claude plugin validate` accepts an unknown hook

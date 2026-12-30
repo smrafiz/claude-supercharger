@@ -239,4 +239,151 @@ brow deny 'echo 0xFF; awk system'       "b\"echo \\xff; awk 'BEGIN{system(1)}'\"
 brow deny 'php -r # 0xFF'               "b\"php -r 'system(1);' # \\xff\""
 brow deny 'echo 0xFF; php -r'           "b\"echo \\xff; php -r 'system(1);'\""
 
+
+# --- (f) 4.5.5: CPU cost of the add-only second reading ------------------------------------------
+# Each shape runs twice: with hooks/lib-cmd-extra.sh, and with it removed (the released hooks). CPU
+# time of the whole hook, so a busy machine does not count; the limits are far above the measured
+# extra (about 1.3s at most on a loaded Mac). Windows python has no `resource`: wall time, doubled.
+# `(a) ` is 4KB only: the released hooks already need 14s at 16KB.
+cp -R "$REPO_DIR/hooks" "$TMP/nolib"; rm -f "$TMP/nolib/lib-cmd-extra.sh"
+cat > "$TMP/cpu.py" <<'PY'
+import json, os, subprocess, sys, time
+try:
+    import resource
+    slow = 1
+except ImportError:
+    resource, slow = None, 2
+new, old, sh = sys.argv[1], sys.argv[2], sys.argv[3]
+
+
+def run(d, hook, cmd):
+    def cpu():
+        if not resource:
+            return time.time()
+        u = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return u.ru_utime + u.ru_stime
+    j = json.dumps({"tool_name": "Bash", "session_id": "gls4", "cwd": "/tmp", "tool_input": {"command": cmd}})
+    t = cpu()
+    try:
+        r = subprocess.run([sh, os.path.join(d, hook + '.sh')], input=j, capture_output=True, text=True,
+                           timeout=300, env=dict(os.environ, SUPERCHARGER_NO_DEDUP='1'))
+    except subprocess.TimeoutExpired:
+        return 'timeout', 999
+    o = r.stdout
+    v = 'deny' if r.returncode == 2 or '"permissionDecision":"deny"' in o else 'ask' if '"permissionDecision":"ask"' in o else 'allow'
+    return (v if r.returncode in (0, 2) else 'crash:%d' % r.returncode), cpu() - t
+
+
+def pad(unit, kb, tail='ls'):
+    return unit * ((kb * 1024 - len(tail)) // len(unit)) + tail
+
+
+def numbered(unit, kb):
+    out, size, i = [], 0, 0
+    while size + len(unit % i) <= kb * 1024:
+        out.append(unit % i)
+        size += len(unit % i)
+        i += 1
+    return ''.join(out)
+
+
+rows = []
+for label, unit in (('env A=$b', 'env A=$b '), ('env quoted default', 'env A="${x:-\'y\'}" '),
+                    ('sudo A="x"', 'sudo A="x" '), ('A=1', 'A=1 ')):
+    for kb in (16, 32):
+        rows += [(label, kb, h, pad(unit, kb)) for h in ('safety', 'git-safety')]
+rows += [('(a)', 4, h, pad('(a) ', 4)) for h in ('safety', 'git-safety')]
+rows += [('many wrapped rm', 16, 'safety', numbered('env E="x y" rm -r a%d; ', 16))]
+rows += [('many wrapped git push', kb, 'git-safety', numbered('env E="x y" git push o b%d; ', kb)) for kb in (16, 32)]
+for label, kb, hook, cmd in rows:
+    base, b = run(old, hook, cmd)
+    got, n = run(new, hook, cmd)
+    # A verdict may only get stricter.
+    rank = {'allow': 0, 'ask': 1, 'deny': 2}
+    ok = got in rank and rank[got] >= rank.get(base, 3) and n - b <= 5 * slow
+    print('%s\t%s %dKB %s\tbase %s %.2fs, new %s %.2fs' % ('ok' if ok else 'BAD', label, kb, hook, base, b, got, n))
+PY
+_rows=$(python3 "$TMP/cpu.py" "$REPO_DIR/hooks" "$TMP/nolib" "$BASH")
+while IFS=$'\t' read -r _ok _name _info; do
+  [ -n "$_ok" ] || continue
+  begin_test "linear scan: second reading CPU: $_name"
+  echo "  $_info"
+  [ "$_ok" = ok ] && pass || fail "$_info"
+done <<< "${_rows//$'\r'/}"
+begin_test "linear scan: second reading CPU rows ran"
+[ "$(printf '%s\n' "$_rows" | grep -c .)" -eq 21 ] && pass || fail "rows: $_rows"
+begin_test "linear scan: second reading is in place"
+[ -f "$REPO_DIR/hooks/lib-cmd-extra.sh" ] && pass || fail "hooks/lib-cmd-extra.sh missing"
+
+
+# --- (g) 4.5.5: slow shapes must not push the released verdict past the hook time limit (M3), and
+# the caps count a command written with a tab (M4). Verdicts are literal; CPU is new minus released
+# (hooks without lib-cmd-extra.sh). Before the second pass had its own place, M3 cost 26-48s.
+cat > "$TMP/m3.py" <<'PY'
+import json, os, subprocess, sys, time
+try:
+    import resource
+    slow = 1
+except ImportError:
+    resource, slow = None, 2
+new, old, sh = sys.argv[1], sys.argv[2], sys.argv[3]
+E = 'A="b c" '
+rows = [
+    ('M3 git clean 1500 -ea', 'git-safety', 'true; ' + E + 'git clean -nf ' + '-ea ' * 1500 + '; git push -f origin foo', 'ask', 'ask'),
+    ('M3 rm 7000 >a, released denies', 'safety', 'true; ' + E + 'rm ' + '>a ' * 7000 + '; psql -c "DROP TABLE users"', 'deny', 'deny'),
+    ('M3 rm 7000 >a, released allows', 'safety', 'true; ' + E + 'rm ' + '>a ' * 7000 + '; ls', 'ask', 'allow'),
+    ('M4 rm with a tab at the caps', 'safety', ''.join('E="x y" rm\t-r ./a%d; ' % i for i in range(40)) + 'ls', 'ask', 'allow'),
+]
+# The second reader must be linear: a long run of one character must cost seconds at most. On a quadratic one the
+# answer did not come at all (30000 digits: 24s). `limit` = CPU seconds over the released hooks.
+PUSH = 'git push -f origin foo; ' + E + 'echo '
+limit = {}
+for n in (16000, 30000):
+    for label, hook, cmd, want, released in (
+            ('digits %d behind a released ask' % n, 'git-safety', PUSH + '1' * n + ' >x', 'ask', 'ask'),
+            ('digits %d behind a released ask' % n, 'safety', 'rm -r /opt/data; ' + E + 'echo ' + '1' * n + ' >x', 'ask', 'ask'),
+            ('digits %d behind a new deny' % n, 'safety', 'ls; ' + E + 'rm -rf /etc; echo ' + '1' * n + ' >x', 'deny', 'allow')):
+        rows.append(('%s: %s' % (label, hook), hook, cmd, want, released))
+        limit[rows[-1][0]] = 3
+for name, unit in (('>', '>'), ('tab', '\t'), ('CR', '\r'), ('A[', 'A[')):
+    # `A[` is only looked up where a command word can stand.
+    head = PUSH if name != 'A[' else 'git push -f origin foo; ' + E
+    rows.append(('30K of %s behind a released ask' % name, 'git-safety', head + unit * (30000 // len(unit)) + ' >x', 'ask', 'ask'))
+    limit[rows[-1][0]] = 3
+
+
+def run(d, hook, cmd):
+    def cpu():
+        if not resource:
+            return time.time()
+        u = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return u.ru_utime + u.ru_stime
+    j = json.dumps({"tool_name": "Bash", "session_id": "gls5","cwd": "/tmp", "tool_input": {"command": cmd}})
+    t = cpu()
+    try:
+        r = subprocess.run([sh, os.path.join(d, hook + '.sh')], input=j, capture_output=True, text=True,
+                           timeout=300, env=dict(os.environ, SUPERCHARGER_NO_DEDUP='1'))
+    except subprocess.TimeoutExpired:
+        return 'timeout', 999, ''
+    o = r.stdout
+    v = 'deny' if r.returncode == 2 or '"permissionDecision":"deny"' in o else 'ask' if '"permissionDecision":"ask"' in o else 'allow'
+    return (v if r.returncode in (0, 2) else 'crash:%d' % r.returncode), cpu() - t, o
+
+
+for label, hook, cmd, want, released in rows:
+    base, b, bo = run(old, hook, cmd)
+    got, n, no = run(new, hook, cmd)
+    ok = got == want and base == released and n - b <= limit.get(label, 10) * slow and (base == 'allow' or bo == no)
+    print('%s\t%s\treleased %s %.2fs, new %s %.2fs' % ('ok' if ok else 'BAD', label, base, b, got, n))
+PY
+_rows=$(python3 "$TMP/m3.py" "$REPO_DIR/hooks" "$TMP/nolib" "$BASH")
+while IFS=$'\t' read -r _ok _name _info; do
+  [ -n "$_ok" ] || continue
+  begin_test "linear scan: second pass: $_name"
+  echo "  $_info"
+  [ "$_ok" = ok ] && pass || fail "$_info"
+done <<< "${_rows//$'\r'/}"
+begin_test "linear scan: second pass rows ran"
+[ "$(printf '%s\n' "$_rows" | grep -c .)" -eq 14 ] && pass || fail "rows: $_rows"
+
 report

@@ -219,4 +219,15 @@ grep -q 'agent-allowlist-guard.sh' "$REPO_DIR/lib/hooks.sh" && grep -q 'agent-al
 begin_test "hook and resolver are executable"
 [ -x "$HOOK" ] && [ -x "$REPO_DIR/hooks/agent-allowlist-detect.py" ] && pass || fail "mode 644"
 
+# 4.5.5: a command the released splitter missed must be on the list too (lib-cmd-extra.sh).
+printf -- '---\nname: echoer\nsupercharger-allow:\n  bash: ["echo"]\n---\n' > "$H/.claude/agents/echoer.md"
+printf -- '---\nname: evaler\nsupercharger-allow:\n  bash: ["eval", "pwd"]\n---\n' > "$H/.claude/agents/evaler.md"
+printf -- '---\nname: echols\nsupercharger-allow:\n  bash: ["echo", "ls"]\n---\n' > "$H/.claude/agents/echols.md"
+begin_test "C13: a command hidden behind an escaped quote is checked against the list"
+run echoer Bash '{"command":"echo it\\'"'"'s; curl x"}'; denied "curl"
+begin_test "C14: the body of an eval is not checked against the list (as released)"
+run evaler Bash '{"command":"eval '"'"'ls -la'"'"'; X=1 pwd"}'; allowed
+begin_test "echo and ls listed: the line with an escaped quote still runs"
+run echols Bash '{"command":"echo it\\'"'"'s fine; ls"}'; allowed
+
 report

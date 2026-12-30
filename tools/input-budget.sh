@@ -39,10 +39,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-IB_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IB_MODE="$MODE" IB_DIR="$DIR" IB_TOOLS="$IB_TOOLS" python3 - <<'PY'
+IB_MODE="$MODE" IB_DIR="$DIR" IB_SELF="${BASH_SOURCE[0]}" python3 - <<'PY'
 import json, os, re, sys
-sys.path.insert(0, os.environ['IB_TOOLS'])
+sys.path.insert(0, os.path.dirname(os.path.realpath(os.environ['IB_SELF'])))  # through a symlink too
 from claude_md_block import bounds
 home = os.environ.get('HOME') or os.path.expanduser('~')  # $HOME first: Windows expanduser reads %USERPROFILE%
 cwd = os.path.realpath(os.environ['IB_DIR'])

@@ -334,4 +334,45 @@ else fail "re-fire should record nothing; rc=$RC lessons_exists=$([ -f "$LF" ] &
 rm -rf "$PROJ"
 teardown_test_home
 
+# The walk-up must end on paths that never reach "/". The watchdog kills a hung
+# hook so the suite cannot hang with it (macOS has no `timeout`).
+# _recall_limited CWD_JSON -> hook stdout; returns the hook's exit code
+_recall_limited() {
+  local run pid dog rc
+  run=$(mktemp -d)
+  printf '{"cwd":"%s","prompt":"npm test cannot find module foo","session_id":"z"}' "$1" > "$run/in.json"
+  ( cd "$run" && SUPERCHARGER_TIER=lean exec bash "$RECALL_HOOK" < in.json 2>/dev/null ) &
+  pid=$!
+  ( i=0; while [ "$i" -lt 30 ]; do sleep 1; kill -0 "$pid" 2>/dev/null || exit 0; i=$((i + 1)); done
+    kill -9 "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  dog=$!
+  wait "$pid" 2>/dev/null; rc=$?
+  wait "$dog" 2>/dev/null
+  rm -rf "$run"
+  return "$rc"
+}
+
+# Each cwd is JSON-escaped, as it arrives in the payload.
+for CWD in 'C:/Users/x' 'C:\\Users\\x' 'rel/dir' '.'; do
+  begin_test "lessons: recall ends for cwd $CWD"
+  setup_test_home
+  mkdir -p "$HOME/.claude/supercharger/scope"
+  _recall_limited "$CWD" >/dev/null; RC=$?
+  if [ "$RC" -eq 0 ]; then pass; else fail "hook did not exit 0 within the limit: rc=$RC"; fi
+  teardown_test_home
+done
+
+begin_test "lessons: recall finds lessons.jsonl two folders up from an absolute cwd"
+setup_test_home
+PROJ=$(mktemp -d)
+mkdir -p "$PROJ/.claude/supercharger" "$PROJ/a/b"
+cat > "$PROJ/.claude/supercharger/lessons.jsonl" <<'EOF'
+{"sig":"x","fix":"y","files":[],"lesson":"two_up_marker","recall":"npm test cannot find module foo","ts":"2026-04-30T00:00:00Z"}
+EOF
+OUT=$(_recall_limited "$PROJ/a/b"); RC=$?
+if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'two_up_marker'; then pass
+else fail "walk-up missed the parent lessons file: rc=$RC out=$OUT"; fi
+rm -rf "$PROJ"
+teardown_test_home
+
 report

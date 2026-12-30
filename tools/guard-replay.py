@@ -11,6 +11,8 @@ Hooks run from this checkout, as hooks/hooks.json registers them, against an
 isolated SUPERCHARGER_STATE, so the live ledger and counters are untouched.
 """
 import argparse, collections, glob, json, os, random, re, subprocess, sys, tempfile
+# Windows: do not look for programs in the current folder.
+os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

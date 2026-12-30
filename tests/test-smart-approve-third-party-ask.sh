@@ -33,8 +33,8 @@ reg() { printf '%b' "$1" > "$CC/hook-asks/S"; }
 clean() { rm -f "$CC/hook-asks/S" "$ST/scope/.autopilot-until" "$ST/scope/.autopilot-full" "$ST/scope/.disabled-hooks"; }
 FUTURE=$(( $(date +%s) + 3600 ))
 
-begin_test "control: no registry, in-project Write approved"
-clean
+begin_test "control: no registry, Write under an open window approved"
+clean; echo "$FUTURE" > "$ST/scope/.autopilot-until"
 [ "$(verdict "$(payload S $P)")" = approved ] && pass || fail "vacuous: baseline not approved"
 
 begin_test "1 registry line, default mode -> declined"
@@ -54,17 +54,17 @@ reg "keep${TAB}Write${TAB}${P}\n"
 [ "$(verdict "$(payload S $P)")" = declined ] && pass || fail "full approved a keep ask"
 
 begin_test "4a line for another session -> approved"
-clean; reg "Write${TAB}${P}\n"
+clean; reg "Write${TAB}${P}\n"; echo "$FUTURE" > "$ST/scope/.autopilot-until"
 [ "$(verdict "$(payload T $P)")" = approved ] && pass || fail "leaked across sessions"
 
 begin_test "4b line for another file -> approved"
 [ "$(verdict "$(payload S /work/p/tests/b.test.js)")" = approved ] && pass || fail "matched another file"
 
-begin_test "5 permission_mode acceptEdits / auto -> declined; bypass and plan -> approved"
+begin_test "5 permission_mode acceptEdits / auto / bypass / plan -> all declined"
 clean
 a=$(verdict "$(payload S $P acceptEdits)"); b=$(verdict "$(payload S $P auto)")
 c=$(verdict "$(payload S $P bypassPermissions)"); d=$(verdict "$(payload S $P plan)")
-[ "$a $b $c $d" = "declined declined approved approved" ] && pass || fail "got: $a $b $c $d"
+[ "$a $b $c $d" = "declined declined declined declined" ] && pass || fail "got: $a $b $c $d"
 
 begin_test "6 SUPERCHARGER_SMART_APPROVE=0 -> declined, notify-permission still notifies"
 clean
@@ -103,10 +103,10 @@ clean; reg "Write${TAB}/work/p//tests/a.test.js\n"
 
 begin_test "12 verbatim ~ spelling, cwd under HOME"
 clean; reg "Write${TAB}~/p/tests/a.test.js\n"
-pl=$(MSYS_NO_PATHCONV=1 python3 -c '
+tilde=$(MSYS_NO_PATHCONV=1 python3 -c '
 import json,sys
 print(json.dumps({"session_id":"S","cwd":sys.argv[1]+"/p","tool_name":"Write","tool_input":{"file_path":"~/p/tests/a.test.js"}}))' "$H")
-[ "$(verdict "$pl")" = declined ] && pass || fail "~ spelling approved"
+[ "$(verdict "$tilde")" = declined ] && pass || fail "~ spelling approved"
 
 begin_test "13 verbatim Windows drive spelling"
 clean; printf 'Write\tC:\\p\\a.test.js\n' > "$CC/hook-asks/S"
@@ -151,8 +151,27 @@ clean; reg "Write${TAB}${P}\n"
 [ "$(verdict_crlf "$(payload S tests/a.test.js)")" = declined ] && pass || fail "cwd CR broke the relative match"
 
 begin_test "19 CRLF jq: control, no registry still approves"
-clean
+clean; echo "$FUTURE" > "$ST/scope/.autopilot-until"
 [ "$(verdict_crlf "$(payload S $P)")" = approved ] && pass || fail "shim broke the baseline"
+
+
+# --- 2026-12-27: without a window every edit is declined, so rows 1 and 7-16 above no
+# longer reach the registry. The same checks under an open (not full) window.
+win() { clean; echo "$FUTURE" > "$ST/scope/.autopilot-until"; }
+declines() { [ "$(verdict "$1")" = declined ] && pass || fail "approved: $1"; }
+
+begin_test "window: registry line declines";            win; reg "Write${TAB}${P}\n";   declines "$(payload S $P)"
+begin_test "window: .disabled-hooks smart-approve";     win; printf 'smart-approve\n' > "$ST/scope/.disabled-hooks"; declines "$(payload S $P)"
+begin_test "window: CRLF registry";                     win; reg "Write${TAB}${P}\r\n"; declines "$(payload S $P)"
+begin_test "window: relative spelling";                 win; reg "Write${TAB}${P}\n";   declines "$(payload S tests/a.test.js)"
+begin_test "window: verbatim ./ spelling";              win; reg "Write${TAB}/work/p/./tests/a.test.js\n"; declines "$(payload S /work/p/./tests/a.test.js)"
+begin_test "window: verbatim // spelling";              win; reg "Write${TAB}/work/p//tests/a.test.js\n";  declines "$(payload S /work/p//tests/a.test.js)"
+begin_test "window: verbatim ~ spelling";               win; reg "Write${TAB}~/p/tests/a.test.js\n";       declines "$tilde"
+begin_test "window: verbatim Windows drive spelling";   win; printf 'Write\tC:\\p\\a.test.js\n' > "$CC/hook-asks/S"; declines "$(payload S 'C:\p\a.test.js')"
+begin_test "window: oversize registry";                 win; python3 -c 'print(("Write\t/x/y\n"*7000),end="")' > "$CC/hook-asks/S"; declines "$(payload S /work/p/other.js)"
+begin_test "window: folded src/../ spelling";           win; reg "Write${TAB}${P}\n";   declines "$(payload S src/../tests/a.test.js)"
+begin_test "window: CRLF jq, registry line";            win; reg "Write${TAB}${P}\n";   [ "$(verdict_crlf "$(payload S $P)")" = declined ] && pass || fail "approved under CRLF jq"
+begin_test "window: CRLF jq, relative payload";         win; reg "Write${TAB}${P}\n";   [ "$(verdict_crlf "$(payload S tests/a.test.js)")" = declined ] && pass || fail "approved under CRLF jq"
 
 rm -rf "$H" "$ST" "$CC" "$SHIM"
 report

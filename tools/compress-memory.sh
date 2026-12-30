@@ -16,7 +16,7 @@ set -euo pipefail
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
 
-TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOOLS_DIR="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ $# -lt 1 ]; then
   echo "Usage: supercharger compress <filepath>"
@@ -33,5 +33,7 @@ if [ ! -f "$FILEPATH" ]; then
   exit 1
 fi
 
+# Resolve before leaving the caller's folder, or a relative path points into tools/.
+ABS_PATH="$(CDPATH='' cd "$(dirname "$FILEPATH")" && pwd)/$(basename "$FILEPATH")"
 cd "$TOOLS_DIR"
-python3 -m compress "$(cd "$(dirname "$FILEPATH")" && pwd)/$(basename "$FILEPATH")"
+python3 -m compress "$ABS_PATH"

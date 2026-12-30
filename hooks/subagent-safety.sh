@@ -40,7 +40,7 @@ AGENT_TYPE=$(printf '%s\n' "$_INPUT" | jq -r '.agent_type // .subagent_type // e
 # scrapes the transcript on SubagentStop regardless. So we now tell the agent the
 # OPPOSITE — return findings inline, don't write a file — which fixes the common
 # case; the scraper + subagent-report-notify.sh handle the degraded-channel case.
-REPORT_PIN="[SUPERCHARGER] Your FINAL text message is your deliverable to the parent — return your COMPLETE findings there (all results, file paths, code references, in plain markdown). Do NOT write a report file, and do NOT end with a bare acknowledgement like \"Done\", \"Complete\", or a note about report files — the parent reads only your final message. Supercharger auto-saves your transcript as a backup, so a report file is never needed."
+REPORT_PIN="[SUPERCHARGER] Return your COMPLETE findings in your final report (all results, file paths, code references, in plain markdown). If you have a SubagentHandback tool, deliver it through that; otherwise your final message is the report. Do NOT write a report file, and do NOT end with a bare acknowledgement like \"Done\" or a note about report files. Supercharger auto-saves your transcript as a backup."
 
 # 2.21.7: inject the FULL rules on EVERY SubagentStart. The prior session-flag
 # dedup was wrong here — each subagent is an INDEPENDENT context that never saw

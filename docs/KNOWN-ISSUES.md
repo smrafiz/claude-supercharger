@@ -11,6 +11,9 @@ as outstanding work.
 Per-release history lives in [`../CHANGELOG.md`](../CHANGELOG.md); this file is only
 for what is currently broken.
 
+Entries written before 4.5.5 name a 15 s hook timeout. Since 4.5.5 the guards that
+block when they fail have 30 s; the other hooks still have 15 s.
+
 | # | Issue | Severity | Blocks |
 |---|---|---|---|
 | 5 | a sensitive path bound to a variable is not tracked (narrowed v4.0.31) | low | credential-read coverage |

@@ -26,5 +26,11 @@ begin_test "subagent-safety: no per-session injected-flag file is created"
 run >/dev/null
 ls "$D/scope"/.subagent-safety-injected-* >/dev/null 2>&1 && fail "stale injected-flag still written" || pass
 
+begin_test "subagent-safety: report goes through SubagentHandback when the agent has it"
+run | grep -qF "If you have a SubagentHandback tool, deliver it through that; otherwise your final message is the report." && pass || fail "no hand-back wording: $(run)"
+
+begin_test "subagent-safety: does not claim the parent reads only the final message"
+run | grep -qF "reads only your final message" && fail "still claims the parent reads only the final message" || pass
+
 rm -rf "$D"
 report

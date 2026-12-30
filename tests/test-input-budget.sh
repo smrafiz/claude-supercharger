@@ -63,5 +63,13 @@ SC=$(( $(printf '# --- Claude Supercharger v9 ---\nblock\n# --- End Claude Super
 printf '%s' "$OUT" | grep -q "Supercharger-managed .*(~$(( SC / 4 )) tok)" \
   && pass || fail "expected Supercharger $SC B: $OUT"
 
+begin_test "input-budget: runs through a symlink"
+(cd "$T" && python3 -c 'import os, sys; os.symlink(sys.argv[1], "ib-link")' "$TOOL") 2>/dev/null
+# Git Bash copies instead of linking unless symlinks are enabled: nothing to test there.
+if [ ! -L "$T/ib-link" ]; then pass; else
+  L=$(HOME="$H" bash "$T/ib-link" --dir "$P" --line 2>&1)
+  case "$L" in *"loaded every session"*) pass ;; *) fail "L=$L" ;; esac
+fi
+
 rm -rf "$T"
 report

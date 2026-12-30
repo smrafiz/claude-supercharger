@@ -202,9 +202,11 @@ for label, ha, ea, hb, eb in (("self", os.environ["HOOKS_NEW"], OFF, os.environ[
             # (1) space-only contract: new(c') == old(c') where c' = c with tab/CR/VT/FF turned into spaces (unchanged since 1b52e5d4);
             # (2) new(c raw) is never weaker than old(c raw) (pass < ask < deny). Raw tab forms are judged differently by normalize_cmd
             # in both hooks, so raw equality is not claimed.
+            # (1) runs without lib-cmd-extra.sh: the second reading (4.5.5) may only make a verdict stricter, so equality is a
+            # contract of the first reading alone. (2) runs the complete hook.
             def one(c):
                 c2 = c.translate({9: " ", 13: " ", 11: " ", 12: " "})
-                return run(ha, c2, lc, ea), run(hb, c2, lc, eb), run(ha, c, lc, ea), run(hb, c, lc, eb)
+                return run(ha, c2, lc, ea), run(os.environ["HOOKS_REL"], c2, lc, eb), run(ha, c, lc, ea), run(hb, c, lc, eb)
             with ThreadPoolExecutor(4) as ex: res4 = list(ex.map(one, cmds))
             diff = [(c, a, b) for c, (a, b, _, _) in zip(cmds, res4) if a != b]
             diff += weaker(cmds, [(o, n) for _, _, o, n in res4])
@@ -217,7 +219,8 @@ for label, ha, ea, hb, eb in (("self", os.environ["HOOKS_NEW"], OFF, os.environ[
         kinds = {k: sum(1 for a, _ in res if a == k) for k in ("deny", "ask", "pass")}
         print("E2E", label, lc, "cmds=%d diffs=%d verdicts=%s" % (len(cmds), len(diff), kinds), "bad:%r" % (diff[:3],) if diff else "")
 PY
-_e=$(HOOKS_NEW="$REPO_DIR/hooks" HOOKS_OLD="$_TMP/old" HAVE_OLD="$_HAVE_OLD" BASHBIN="$BASH" UTF="$_UTF" TMPD="$_TMP" E2E="$FUZZ_E2E" python3 -I "$_TMP/e2e.py" 2>&1)
+cp -R "$REPO_DIR/hooks" "$_TMP/rel" && rm -f "$_TMP/rel/lib-cmd-extra.sh"
+_e=$(HOOKS_REL="$_TMP/rel" HOOKS_NEW="$REPO_DIR/hooks" HOOKS_OLD="$_TMP/old" HAVE_OLD="$_HAVE_OLD" BASHBIN="$BASH" UTF="$_UTF" TMPD="$_TMP" E2E="$FUZZ_E2E" python3 -I "$_TMP/e2e.py" 2>&1)
 printf '%s\n' "$_e" | sed 's/^/    /'
 begin_test "e2e: collapse forced vs collapse disabled (same hook) give the same verdict in C and UTF-8"
 if [ "$(printf '%s\n' "$_e" | grep -c '^E2E self .* diffs=0 ')" = 2 ] && ! printf '%s\n' "$_e" | grep '^E2E self ' | grep -q 'diffs=[1-9]'; then pass; else fail "$(printf '%s' "$_e" | tail -c 400)"; fi

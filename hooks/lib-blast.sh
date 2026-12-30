@@ -13,6 +13,7 @@
 blast_summary() {
   BLAST=""; BLAST_UNSAVED=0
   local cmd="$1" n up dropped ci untracked t f u rest
+  _SC_BLAST_FOR="$1"   # sc_decision reuses BLAST for this command
   case "$cmd" in
     *"git push"*)
       git rev-parse --git-dir >/dev/null 2>&1 || return 0

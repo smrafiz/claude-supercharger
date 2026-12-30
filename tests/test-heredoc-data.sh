@@ -97,4 +97,15 @@ begin_test "git-safety.sh still blocks a destructive body fed to a shell"
 
 rm -rf "$HD"
 
+# 4.5.5: a heredoc fed to a shell is code however many assignments or wrappers stand before the shell.
+source "$(dirname "${BASH_SOURCE[0]}")/split-rows.sh"
+split_rows safety <<'PY'
+ROWS = [('B11', 'E="a b" bash <<\'X\'\nrm -rf /\nX', 'deny'),
+        ('B12', "E=$(date +%s) bash <<'X'\nrm -rf /\nX", 'deny'),
+        ('B13', 'env E="a b" bash <<\'X\'\nrm -rf /\nX', 'deny'),
+        ('B14', 'cat <<\'X\' | E="a b" bash\nrm -rf /\nX', 'deny'),
+        ('B15', 'E="a; b" bash <<\'X\'\nrm -rf /\nX', 'deny'),
+        ('B16', 'E="a b" cat <<\'X\'\nrm -rf /\nX', 'allow')]
+PY
+
 report

@@ -41,6 +41,9 @@
 : "${PYTHONUTF8:=1}"
 export PYTHONIOENCODING PYTHONUTF8
 
+# Windows: do not look for programs in the current folder.
+export NoDefaultCurrentDirectoryInExePath=1
+
 # --- python isolation ---------------------------------------------------------
 # Hooks run with the project directory as cwd. `python3 -c`, `python3 -` and
 # `python3 <<EOF` put the cwd first on sys.path, so a json.py in a cloned repo ran

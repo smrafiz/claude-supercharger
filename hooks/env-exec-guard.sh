@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Env Exec Guard
-# Event: PreToolUse | Matcher: Bash, Monitor, PowerShell
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash, Monitor, PowerShell
 #
 # Setting a code-injecting environment variable causes arbitrary code execution on
 # the NEXT process spawn — the `git status` / `npm test` that runs afterwards looks
@@ -134,11 +134,14 @@ _VAR="${_RESULT%%$'\t'*}"
 
 SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null || true); [ -z "$SID" ] && SID="${CLAUDE_CODE_SESSION_ID:-default}"
 _SEEN="${SUPERCHARGER_STATE:-$HOME/.claude/supercharger}/scope/.envexec-seen-${SID}"
-if [ -f "$_SEEN" ] && grep -qxF "$_VAR" "$_SEEN" 2>/dev/null; then
-  exit 0
+# Where no one can be asked (a loading skill) the memory is neither read nor written.
+if ! sc_no_one_can_answer; then
+  if [ -f "$_SEEN" ] && grep -qxF "$_VAR" "$_SEEN" 2>/dev/null; then
+    exit 0
+  fi
+  mkdir -p "$(dirname "$_SEEN")" 2>/dev/null || true
+  echo "$_VAR" >> "$_SEEN" 2>/dev/null || true
 fi
-mkdir -p "$(dirname "$_SEEN")" 2>/dev/null || true
-echo "$_VAR" >> "$_SEEN" 2>/dev/null || true
 
 _MSG="This sets the environment variable ${_VAR} to a code-loading value — the shell/interpreter will execute it on the NEXT process it spawns (a later git/npm/python command), which sidesteps command-level guards. Common exec/persistence vector (LD_PRELOAD, NODE_OPTIONS --require, BASH_ENV, GIT_SSH_COMMAND…). Confirm it's an intended, trusted value. (Disable: SUPERCHARGER_ENV_EXEC_GUARD=0)"
 sc_decision ask "$_MSG"

@@ -109,21 +109,63 @@ sc_record_blocked_file() {
   grep -qxF -- "$fp" "$f" 2>/dev/null || printf '%s\n' "$fp" >> "$f" 2>/dev/null || true
 }
 
+# A command a skill runs while loading (PreSkillShellCommand) has nobody to ask:
+# Claude Code blocks it on "ask", and an ask nobody saw must not count as answered.
+# The field is parsed, never searched for in the text: a command can contain the
+# word. When jq cannot read the payload, the first "hook_event_name" in the raw
+# text decides (Claude Code writes it before any tool data), and a payload without
+# the name counts as nobody to ask.
+# $_INPUT is the hook payload.
+sc_no_one_can_answer() {
+  local ev
+  if ! ev=$(printf '%s' "${_INPUT:-}" | jq -r '.hook_event_name // empty' 2>/dev/null); then
+    local LC_ALL=C _sc_re='"hook_event_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
+    [[ ${_INPUT:-} =~ $_sc_re ]] || return 0
+    [ "${BASH_REMATCH[1]}" = PreSkillShellCommand ]
+    return
+  fi
+  ev=${ev//$'\r'/}
+  [ "$ev" = PreSkillShellCommand ]
+}
+
+# A hook that runs a second pass (sc_extra_pass) sets _SC_HOLD=1 once its own reading is done: its answer is then kept
+# in _SC_HELD and printed at exit by sc_flush_held. Reset here, so the environment cannot swallow an answer.
+_SC_HOLD="" _SC_HELD="" _SC_HELD_D=""
+# Fails when the answer cannot be written (stdout closed): the caller must not then exit 0.
+sc_flush_held() { if [ -n "$_SC_HELD" ]; then printf '%s\n' "$_SC_HELD" || { echo "Supercharger: the answer for this command could not be written, so it was not allowed to run. Way through: retry the command." >&2; return 1; }; _SC_HELD=""; fi; }
+
 sc_decision() {
   local decision="$1" reason="$2" remedy="${3:-}" event="${4:-PreToolUse}" msg
   msg="Supercharger: $reason"
+  local _sc_skill=""
+  if [ "$decision" = ask ] && sc_no_one_can_answer; then decision=deny; _sc_skill=1; fi
   # On an ASK, say what the command touches (lib-blast.sh). The ask reason is the
   # one decision text Claude Code shows the user, so this is where it can be read.
-  if [ "$decision" = ask ] && [ -n "${CMD:-}" ] && [ "${SUPERCHARGER_BLAST:-1}" != 0 ]; then
-    BLAST=""
-    # shellcheck source=hooks/lib-blast.sh
-    . "${BASH_SOURCE[0]%/*}/lib-blast.sh" 2>/dev/null && blast_summary "$CMD"
+  # A guard that already measured this command (blast-radius) has the line: reuse
+  # it, a second count costs as much again. A skill deny never counts on its own.
+  if { [ "$decision" = ask ] || [ -n "$_sc_skill" ]; } && [ -n "${CMD:-}" ] && [ "${SUPERCHARGER_BLAST:-1}" != 0 ]; then
+    if ! { declare -F blast_summary >/dev/null && [ "${_SC_BLAST_FOR-}" = "$CMD" ]; }; then
+      BLAST=""
+      # shellcheck source=hooks/lib-blast.sh
+      [ -n "$_sc_skill" ] || { . "${BASH_SOURCE[0]%/*}/lib-blast.sh" 2>/dev/null && blast_summary "$CMD"; }
+    fi
     [ -n "$BLAST" ] && msg="$msg  Effect: $BLAST."
   fi
   [ -n "$remedy" ] && msg="$msg  Way through: $remedy"
+  if [ -n "$_sc_skill" ]; then
+    [ -n "$remedy" ] || msg="$msg  Way through:"
+    msg="$msg This command belongs to a skill that is loading, where nobody can be asked. If the user wants it, run it as a normal Bash call; that asks."
+  fi
   [ "$decision" = ask ] && sc_mark_guard_ask
   [ "$decision" = deny ] && sc_record_blocked_file
   _sc_json_escape "$msg"
+  # Only an ask waits: a deny exits 2 right after this and is final.
+  if [ -n "$_SC_HOLD" ] && [ "$1" = ask ]; then
+    _SC_HELD_D=$decision
+    printf -v _SC_HELD '{"hookSpecificOutput":{"hookEventName":"%s","permissionDecision":"%s","permissionDecisionReason":"%s"}}' \
+      "$event" "$decision" "$_SC_JSON"
+    return 0
+  fi
   printf '{"hookSpecificOutput":{"hookEventName":"%s","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' \
     "$event" "$decision" "$_SC_JSON"
 }

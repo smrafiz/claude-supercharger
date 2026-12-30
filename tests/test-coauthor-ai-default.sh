@@ -37,5 +37,18 @@ check "plain commit" "git commit -m \"fix: plain\"" ALLOW
 check "opt-out" "git commit -m \"x\" -m \"$TR: Claude <noreply@anthropic.com>\"" ALLOW SUPERCHARGER_COAUTHOR_GUARD=0
 check "strict mode denies a human too" "git commit -m \"x\" -m \"$TR: Jane <j@x.com>\"" DENY SUPERCHARGER_COAUTHOR_GUARD=1
 
+# A long -F file: the trailer sits in the last paragraph, past the first 64 KB.
+body=$(i=0; while [ "$i" -lt 700 ]; do printf 'body line\nbody line\nbody line\nbody line\nbody line\nbody line\nbody line\nbody line\nbody line\nbody line\n'; i=$((i+1)); done)
+printf 'fix: x\n\n%s\n\n%s: Claude <noreply@anthropic.com>\n' "$body" "$TR" > "$T/long-ai.txt"
+printf 'fix: x\n\n%s\n\n%s: Jane Doe <jane@example.com>\n' "$body" "$TR" > "$T/long-human.txt"
+cp "$T/msg-ai.txt" "$HOME/hm.txt"
+mkdir "$T/msg-dir"; : > "$T/msg-empty.txt"
+check "long -F file, AI trailer last" "git commit -F long-ai.txt" DENY
+check "long -F file, human co-author last" "git commit -F long-human.txt" ALLOW
+check "-F ~/ path" "git commit -F ~/hm.txt" DENY
+check "-F names a folder" "git commit -F msg-dir" ALLOW
+check "-F names a missing file" "git commit -F msg-none.txt" ALLOW
+check "-F names an empty file" "git commit -F msg-empty.txt" ALLOW
+
 rm -rf "$T" "$ST"
 report

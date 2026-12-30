@@ -107,7 +107,9 @@ _DEEP=$(MSYS_NO_PATHCONV=1 python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_in
 _run "$_DEEP"
 [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -q '"permissionDecision":"deny"' && pass || fail "rc=$RC out=$OUT"
 _DEEP2=$(MSYS_NO_PATHCONV=1 python3 -c 'print("{\"tool_name\":\"Agent\",\"tool_input\":{\"model\":\"opus\",\"x\":" + "["*300 + "]"*300 + "}}")')
-_expect_allow "300-deep nested payload without fable" "$_DEEP2"
+begin_test "ask: 300-deep nested payload without fable"
+_run "$_DEEP2"
+[ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"permissionDecision":"ask"' && pass || fail "rc=$RC out=$OUT"
 
 # cwd may arrive only as workspace.current_dir.
 _P=$(mktemp -d); mkdir -p "$_P/.claude/agents"

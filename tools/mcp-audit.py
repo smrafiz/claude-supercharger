@@ -19,6 +19,8 @@ you review it and run with --accept.
 Exit: 0 clean · 1 findings or unaccepted changes · 2 usage error.
 """
 import hashlib, json, os, queue, re, subprocess, sys, threading, urllib.request
+# Windows: do not look for programs in the current folder.
+os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'hooks'))
 try:

@@ -152,7 +152,8 @@ def _xt(cmd, sid, **env):
     r_ = pgrun([BASH, "-x", HOOKS.replace("\\", "/") + "/" + hk_], json.dumps({"tool_name": "Bash", "cwd": proj, "session_id": sid, "tool_input": {"command": cmd}}).encode(), e_, 120, proj)
     return r_, r_.stderr.decode("utf-8", "replace").splitlines()
 def _main_rx(lines):
-    return [l for l in lines if re.match(r"^\++\d+:main: ", l) and " =~ " in l]
+    # The segment rules of git-safety.sh live in _gs_judge (its exit trap runs them a second time): same lines, same limit.
+    return [l for l in lines if re.match(r"^\++\d+:(?:main|_gs_judge): ", l) and " =~ " in l]
 def _rxlen(name, cmd, need=(".hookspath[=", "include(if", "?alias")):
     r_, ls_ = _xt(cmd, "e2e" + name)
     mr = _main_rx(ls_)

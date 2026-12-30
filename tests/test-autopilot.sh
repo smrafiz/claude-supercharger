@@ -192,4 +192,28 @@ a=$(sl a1); b=$(sl b2)
 [ "$a" = "Autopilot:" ] && [ "$b" = "Autopilot (full):" ] && pass || fail "expired-full=[$a] full=[$b]"
 rm -rf "$D"
 
+
+# ---- 2026-12-27: autopilot is the only thing that approves a file edit, in every mode ----
+FUT=$(( $(date +%s) + 600 ))
+wj() { printf '{"session_id":"%s","cwd":"/proj","permission_mode":"%s","tool_name":"Write","tool_input":{"file_path":"%s"}}' "$1" "$2" "$3"; }
+ap() { begin_test "autopilot: $1 → $2"; [ "$(verdict "$D" "$3")" = "$2" ] && pass || fail "expected $2 for: $3"; }
+D=$(new_state); echo "$FUT" > "$D/scope/.autopilot-until-S"
+ap "P1 session window, Write, default" APPROVE "$(wj S default /proj/src/a.py)"
+ap "P2 session window, Write, plan"    APPROVE "$(wj S plan /proj/src/a.py)"
+ap "P3 session window, Write, dontAsk" APPROVE "$(wj S dontAsk /proj/src/a.py)"
+ap "P4 session window, .husky hook"    APPROVE "$(wj S default /proj/.husky/pre-commit)"
+ap "P6 other session's window"         DENY    "$(wj T default /proj/src/a.py)"
+ap "B8 window, npm run build, plan"    APPROVE '{"session_id":"S","cwd":"/proj","permission_mode":"plan","tool_name":"Bash","tool_input":{"command":"npm run build"}}'
+ap "window, curl -o, default"          APPROVE '{"session_id":"S","cwd":"/proj","permission_mode":"default","tool_name":"Bash","tool_input":{"command":"curl -o a https://example.com/a"}}'
+ap "window, git branch new, dontAsk"   APPROVE '{"session_id":"S","cwd":"/proj","permission_mode":"dontAsk","tool_name":"Bash","tool_input":{"command":"git branch new"}}'
+rm -rf "$D"
+D=$(new_state); echo $(( $(date +%s) - 5 )) > "$D/scope/.autopilot-until-S"
+ap "P5 expired window"                 DENY    "$(wj S default /proj/src/a.py)"
+rm -rf "$D"
+D=$(new_state); echo "$FUT" > "$D/scope/.autopilot-until"
+ap "P7 global window, plan"            APPROVE "$(wj S plan /proj/src/a.py)"
+echo "$FUT" > "$D/scope/.strict-until"
+ap "P8 strict beats an open window"    DENY    "$(wj S default /proj/src/a.py)"
+rm -rf "$D"
+
 report

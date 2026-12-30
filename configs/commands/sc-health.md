@@ -10,6 +10,8 @@ Show the Supercharger health check.
 !`python3 ~/.claude/supercharger/tools/command-context.py health`
 ```
 
+If the block says `not run`, run that one command yourself.
+
 Present the score table as-is. The Security line is behavioural: each core guard
 (safety, git-safety, path-guard, harness-tamper-guard) was run through the command
 `settings.json` registers, on a call it must stop. A ✗ there means that guard is
