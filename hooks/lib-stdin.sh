@@ -49,6 +49,34 @@ sc_fix_surrogates_into() {
   printf -v "$1" '%s' "$_sc_fx"
 }
 
+# sc_escaped_cr PAYLOAD: rc 0 = a shell command of this call holds a CR after an odd number of backslashes. To bash
+# that CR is escaped, so it is not a line continuation, but the guards would join the lines. Read from the raw JSON,
+# because Windows jq and python add CRs of their own; jq or python only say which field holds it, and when neither
+# can, the answer is yes. PowerShell is left alone. No fork unless a backslash stands before a CR escape.
+# Linear: `\\` is hidden as one byte, then pairs of that byte are dropped, so one is left only after an odd run.
+sc_escaped_cr() {
+  local LC_ALL=C _sc_n _sc_r=0
+  case "$1" in *'\\\r'*|*'\\\u000'[dD]*|*'\u005'[cC]'\r'*|*'\u005'[cC]'\u000'[dD]*) ;; *) return 1 ;; esac
+  case "$1" in *"$_sc_s1"*) return 0 ;; esac   # a raw control byte is not JSON and would upset the count
+  _sc_n=$(printf '%s' "$1" | LC_ALL=C sed -e "s/\\\\\\\\/$_sc_s1/g" -e "s/\\\\u005[cC]/$_sc_s1/g" \
+    -e "s/\\\\u000[dD]/\\\\r/g" -e "s/$_sc_s1$_sc_s1//g" 2>/dev/null) || return 0
+  [ -n "$_sc_n" ] || return 0
+  case "$_sc_n" in *"$_sc_s1"'\r'*) ;; *) return 1 ;; esac
+  # Mark each such CR, then ask which field has a mark.
+  _sc_n=$(printf '%s' "$_sc_n" | LC_ALL=C sed -e "s/$_sc_s1\\\\r/_SC_ECR_/g" -e "s/$_sc_s1/\\\\\\\\/g" 2>/dev/null) || return 0
+  # Only the printed word counts: a jq that fails also exits 1.
+  _sc_r=$(printf '%s' "$_sc_n" | jq '.tool_name != "PowerShell" and ([.tool_input | .command, .script, .code, .cmd]
+    | any(.[]; . != null and (tostring | contains("_SC_ECR_"))))' 2>/dev/null) || _sc_r=''
+  case "${_sc_r%$'\r'}" in true) return 0 ;; false) return 1 ;; esac
+  _sc_r=0
+  printf '%s' "$_sc_n" | python3 -I -c 'import sys, json
+d = json.loads(sys.stdin.buffer.read())
+t = d.get("tool_input") or {}
+hit = d.get("tool_name") != "PowerShell" and any("_SC_ECR_" in str(t.get(k) or "") for k in ("command", "script", "code", "cmd"))
+sys.exit(0 if hit else 3)' >/dev/null 2>&1 || _sc_r=$?
+  [ "$_sc_r" != 3 ]
+}
+
 # sc_payload_too_deep PAYLOAD: rc 0 = nested over 250 levels, where parsers start to reject the
 # whole text (jq 1.7 past 256) and a guard would read nothing. No fork unless there are over 250
 # opening brackets; then one jq (rc 2 or 5 = it could not parse). No jq or killed = rc 1.

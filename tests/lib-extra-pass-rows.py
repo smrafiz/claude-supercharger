@@ -370,9 +370,10 @@ if group == 'limits':
 
     # A waiting answer that cannot be written must not end as an allow.
     closed = shim_wrap('closed', 'unused', '#!/bin/sh\n', ' >&-')
-    for name, hook, cmd in (('a released ask', 'safety', 'rm -r /opt/data'),
+    asks = 'pkill vite' if NT else 'rm -r /opt/data'  # the outside-project check is off on Windows
+    for name, hook, cmd in (('a released ask', 'safety', asks),
                             ('a released ask', 'git-safety', 'git push -f origin foo'),
-                            ('a released ask with more behind it', 'safety', 'rm -r /opt/data; ' + E + 'ls'),
+                            ('a released ask with more behind it', 'safety', asks + '; ' + E + 'ls'),
                             ('an ask of the second pass', 'safety', 'ls; ' + E + 'rm -r /opt/data')):
         got = run(hook, cmd, wrap=closed)['v']
         report([('stdout closed, %s: %s exits 2' % (name, hook), [] if got == 'deny' else ['got %s' % got], None)])

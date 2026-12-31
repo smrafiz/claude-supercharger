@@ -57,7 +57,8 @@ def verdict(hook, cmd):
         if r.returncode not in (0, 2):
             got += '/rc%d' % r.returncode
         why = (r.stdout + b' ' + r.stderr).decode('utf-8', 'replace')
-        return got, ' '.join(why.split())[-160:]
+        why = ' '.join(why.split())
+        return got, why[max(why.find('Reason :'), 0):][:200]
 
 
 jobs = [(rid,) + windows_row(cmd, want[h] if isinstance(want, dict) else want) + (h,)

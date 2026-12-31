@@ -178,6 +178,12 @@ H="cp x .git/hooks/pre-commit; git config core.pager '!/tmp/x.sh'"
 want "hook write plus ask 1st"     "$(run "$H" h2)" ASK:0
 want "hook write plus ask 2nd"     "$(run "$H" h2)" ASK:0
 want "backslash-newline ask"       "$(run "git config core.pager \\${NL} '!/tmp/x.sh'" bn)" ASK:0
+# A CR of the command itself: bash ends the line after backslash-CR, so the next line is a command of its own.
+_CR=$'\r'
+deny2 "backslash-CR, next line fsmonitor"  "git config user.name\\${_CR}${NL}git config core.fsmonitor ./evil.sh"
+deny2 "backslash-CR, next line sshCommand" "git config user.name\\${_CR}${NL}git config core.sshCommand 'sh -c id'"
+want "backslash-CR, next line alias"      "$(run "git config user.name\\${_CR}${NL}git config alias.x '!id'" cr1)" ASK:0
+want "backslash-CR, next line hooksPath"  "$(run "git config user.name\\${_CR}${NL}git config core.hooksPath /tmp/h" cr2)" ASK:0
 # The same with a jq that writes CRLF, as native Windows jq does.
 mkdir -p "$TMP/crlf"; printf '#!/bin/bash\nset -o pipefail\n"%s" "$@" | sed $'"'"'s/$/\\r/'"'"'\n' "$(type -P jq)" > "$TMP/crlf/jq"; chmod +x "$TMP/crlf/jq"
 _oldpath=$PATH; PATH="$TMP/crlf:$PATH"
@@ -270,6 +276,7 @@ pad=""; for i in 1 2 3 4 5 6 7 8 9 10; do pad="${pad}echo 'a;b \"c' \"d;e\"; "; 
 pad="$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad$pad"
 pad="$pad$pad"
 want "long command, git -C other"   "$(run "${pad}git -C '$F' status" f1)" ASK:0
+want "backslash-CR, git -C other"   "$(run "echo hi\\"$'\r\n'"git -C '$F' status" f3)" ASK:0
 want "long command, cd other"       "$(run "${pad}cd \"$F\" && git status" f2)" ASK:0
 
 # review 3: a lone quote on the long path must not swallow the rest of the command

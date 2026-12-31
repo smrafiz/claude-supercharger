@@ -664,6 +664,8 @@ smart_approve_verdict() {
   # The guards ask about a payload nested too deeply to read (lib-stdin.sh). That is never approved here.
   declare -F sc_payload_too_deep >/dev/null || . "${BASH_SOURCE[0]%/*}/lib-stdin.sh" 2>/dev/null || return 1
   sc_payload_too_deep "$input" && return 1
+  # safety.sh denies a CR after a backslash in a command (lib-stdin.sh). That is never approved here.
+  sc_escaped_cr "$input" && return 1
 
   # Time-boxed modes, evaluated before any allow-list — tighten beats loosen:
   #   /sc-strict    → auto-approve NOTHING (return 1): every call falls through to the

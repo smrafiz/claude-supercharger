@@ -256,8 +256,8 @@ if "\n" in cmd:
     parts += re.split(r'(?<!\\)[;&|\n]', cmd)
     if "\\\n" in cmd:
         parts += re.split(r'(?<!\\)[;&|\n]', cmd.replace("\\\n", ""))
-    # Windows jq writes CRLF, so the join above does not match there. An added reading; the
-    # readings above stay as they are.
+    # Windows jq writes CRLF, so the join above does not match there. A reading of its own: in a command that
+    # holds this CR itself, bash ends the line here, and the readings above have to stay as they are.
     if "\\\r\n" in cmd:
         parts += re.split(r'(?<!\\)[;&|\n]', cmd.replace("\r\n", "\n").replace("\\\n", ""))
 # `config set <key>` and `config -f <file> <key>` write the same setting.

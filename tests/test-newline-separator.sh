@@ -73,8 +73,8 @@ BS1='\'; BS2='\\'; BS3='\\\'; BS4='\\\\'; CR=$'\r'; NL=$'\n'
 # holds a CR would arrive as CR CR LF. On MINGW/MSYS/CYGWIN the transport supplies the CR: CRNL is a bare LF there
 # and CR2 a single CR (still two CRs on the wire). On POSIX the bytes are exactly what the row says.
 case "$(uname -s 2>/dev/null)" in
-  MINGW*|MSYS*|CYGWIN*) CRNL="${NL}"; CR2="${CR}"; _WIN=1 ;;
-  *) CRNL="${CR}${NL}"; CR2="${CR}${CR}"; _WIN=0 ;;
+  MINGW*|MSYS*|CYGWIN*) CRNL="${NL}"; CR2="${CR}"; _WIN=1; ECR=ALLOW ;;
+  *) CRNL="${CR}${NL}"; CR2="${CR}${CR}"; _WIN=0; ECR=DENY ;;
 esac
 expect DENY  "even run (2): echo a BS2 LF rm"          "echo a ${BS2}${NL}${HOME_WIPE}/"
 expect DENY  "even run (2) with CR-LF"                 "echo a ${BS2}${CRNL}${HOME_WIPE}/"
@@ -83,7 +83,8 @@ expect DENY  "even then odd: r BS LF m"                "echo a ${BS2}${NL}r${BS1
 expect DENY  "heredoc to bash with an even run"        "bash <<'EOF'${NL}echo a ${BS2}${NL}${HOME_WIPE}/${NL}EOF"
 expect ALLOW "odd run (1) is a real continuation"      "echo a ${BS1}${NL}${HOME_WIPE}/"
 expect ALLOW "odd run (3)"                             "echo a ${BS3}${NL}${HOME_WIPE}/"
-expect ALLOW "odd run (3) with CR-LF (documented Windows-jq design: bash itself would run the rm)"                "echo a ${BS3}${CRNL}${HOME_WIPE}/"
+# The CR is escaped, so bash runs the rm (4.5.5: denied). On Windows this payload holds no CR: a real continuation.
+expect "$ECR" "odd run (3) with CR-LF"                "echo a ${BS3}${CRNL}${HOME_WIPE}/"
 expect DENY  "continuation inside rm still joins"      "rm ${BS1}${NL} -rf ~/"
 expect DENY  "continuation inside the word rm"         "r${BS1}${NL}m -rf ~/"
 expect DENY  "single-quoted BS2 then LF then rm"       "echo 'x${BS2}'${NL}${HOME_WIPE}/"

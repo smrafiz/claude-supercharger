@@ -39,6 +39,15 @@ trap _sc_fail_closed_exit EXIT
 # strip reproduces $(cat)'s newline handling so this is byte-identical.
 . "${BASH_SOURCE[0]%/*}/lib-stdin.sh"
 . "${BASH_SOURCE[0]%/*}/lib-deny.sh"; sc_read_input _INPUT
+# A CR after a backslash is not a line continuation, but the scan below would join the lines (lib-stdin.sh). Judged
+# before every other verdict, so no allow pattern or category switch reaches it. `|| true`: exit 2 with stdout closed.
+if sc_escaped_cr "$_INPUT"; then
+  sc_decision deny "this command has a CR (Windows line end) after a backslash. That is not a line continuation, so the command cannot be checked as written." "write the command again with plain line breaks (LF)." || true
+  # The ledger /sc-why reads; without the command, which is not redacted yet at this point.
+  _sc_bl="${SUPERCHARGER_STATE:-${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}/scope"
+  { mkdir -p "$_sc_bl" && printf '[%s] CR after a backslash — (command not logged)\n' "$(date '+%Y-%m-%d %H:%M')" >> "$_sc_bl/.blocked-commands"; } 2>/dev/null || true
+  exit 2
+fi
 # 2.22.11: also read PowerShell's field. safety.sh matches Bash AND PowerShell,
 # but the PowerShell tool may carry the body in .script/.code rather than
 # .command — without this the body would be empty and every check skipped.
