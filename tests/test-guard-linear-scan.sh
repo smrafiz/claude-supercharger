@@ -337,11 +337,12 @@ rows = [
 # The second reader must be linear: a long run of one character must cost seconds at most. On a quadratic one the
 # answer did not come at all (30000 digits: 24s). `limit` = CPU seconds over the released hooks.
 PUSH = 'git push -f origin foo; ' + E + 'echo '
+OUT = 'pkill vite; ' if os.name == 'nt' else 'rm -r /opt/data; '  # the outside-project check is off on Windows
 limit = {}
 for n in (16000, 30000):
     for label, hook, cmd, want, released in (
             ('digits %d behind a released ask' % n, 'git-safety', PUSH + '1' * n + ' >x', 'ask', 'ask'),
-            ('digits %d behind a released ask' % n, 'safety', 'rm -r /opt/data; ' + E + 'echo ' + '1' * n + ' >x', 'ask', 'ask'),
+            ('digits %d behind a released ask' % n, 'safety', OUT + E + 'echo ' + '1' * n + ' >x', 'ask', 'ask'),
             ('digits %d behind a new deny' % n, 'safety', 'ls; ' + E + 'rm -rf /etc; echo ' + '1' * n + ' >x', 'deny', 'allow')):
         rows.append(('%s: %s' % (label, hook), hook, cmd, want, released))
         limit[rows[-1][0]] = 3

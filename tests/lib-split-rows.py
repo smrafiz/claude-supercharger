@@ -21,6 +21,16 @@ exec(sys.stdin.buffer.read().decode('utf-8'), ns)
 # Forward slashes: a hook finds its own folder with ${BASH_SOURCE%/*}, and os.path.join gives backslashes on Windows.
 hookdir = (os.environ.get('SPLIT_HOOKS') or os.path.join(repo, 'hooks')).replace('\\', '/')
 wrap = os.environ.get('SPLIT_WRAP')
+# On Windows the check of an `rm -r` target is off (native python has other paths), `rm -rf` of a system folder is
+# matched by its text. The row then uses that form, which is denied. SPLIT_NT=1 shows the Windows rows elsewhere.
+NT = os.name == 'nt' or os.environ.get('SPLIT_NT')
+os.environ.pop('tmp', None)  # Windows sets it, and `rm -rf "$tmp"` is then read as the temp folder
+
+
+def windows_row(cmd, want):
+    if NT and want == 'ask' and 'rm -r /etc' in cmd:
+        return cmd.replace('rm -r /etc', 'rm -rf /etc'), 'deny'
+    return cmd, want
 
 
 def verdict(hook, cmd):
@@ -36,7 +46,7 @@ def verdict(hook, cmd):
         try:
             r = subprocess.run(argv, input=payload.encode(), capture_output=True, env=env, cwd=cwd, timeout=240)
         except subprocess.TimeoutExpired:
-            return 'timeout'
+            return 'timeout', ''
         out = r.stdout.replace(b'": "', b'":"')
         if r.returncode == 2 or b'"permissionDecision":"deny"' in out:
             got = 'deny'
@@ -44,11 +54,15 @@ def verdict(hook, cmd):
             got = 'ask'
         else:
             got = 'allow'
-        return got if r.returncode in (0, 2) else got + '/rc%d' % r.returncode
+        if r.returncode not in (0, 2):
+            got += '/rc%d' % r.returncode
+        why = (r.stdout + b' ' + r.stderr).decode('utf-8', 'replace')
+        return got, ' '.join(why.split())[-160:]
 
 
-jobs = [(rid, cmd, want[h] if isinstance(want, dict) else want, h)
+jobs = [(rid,) + windows_row(cmd, want[h] if isinstance(want, dict) else want) + (h,)
         for h in hooks for rid, cmd, want in ns['ROWS']]
 with ThreadPoolExecutor(2) as ex:
-    for rid, got, want, hook in ex.map(lambda j: (j[0], verdict(j[3], j[1]), j[2], j[3]), jobs):
-        sys.stdout.write('%s\t%s\t%s\t%s\n' % (got, want, hook, rid))
+    for rid, (got, why), want, hook in ex.map(lambda j: (j[0], verdict(j[3], j[1]), j[2], j[3]), jobs):
+        note = '' if got == want else ' [%s]' % why.encode('ascii', 'replace').decode()
+        sys.stdout.write('%s\t%s\t%s\t%s\n' % (got, want, hook, rid + note))
