@@ -133,9 +133,10 @@ OUT=$(SUPERCHARGER_COMMIT_SECRET_GUARD=0 SUPERCHARGER_FOCUSED_TEST_GUARD=0 _run 
 begin_test "code-scan: B8 1.2 MB ending in eval asks"
 case "$OUT" in *'"ask"'*'eval()'*|*'"ask"'*'not checked'*) pass ;; *) fail "$OUT" ;; esac
 
-python3 -c 'print("subprocess.run(" * 13400)' > "$D/f"; git -C "$D" add f
+# 13400 repeats took 5 s of CPU, which a fast runner finishes inside the 10 s limit. The time grows with the square.
+python3 -c 'print("subprocess.run(" * 40000)' > "$D/f"; git -C "$D" add f
 SECONDS=0; OUT=$(_run "$D" "git commit -m feat-x"); _S=$SECONDS
-_one "B9 a line the patterns cannot finish" 'not checked'
+_one "B9 a line the patterns cannot finish" 'insecure code not checked'
 case "${OSTYPE:-}" in msys*|cygwin*) ;; *)
   begin_test "code-scan: B9 answers inside the 15 s hook timeout"
   [ "$_S" -lt 15 ] && pass || fail "${_S}s" ;;

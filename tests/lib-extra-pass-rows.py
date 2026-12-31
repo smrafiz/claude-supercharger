@@ -135,7 +135,7 @@ Q = "echo it\\'s; "
 
 if group == 'asks':
     # M1: an allow list entry that matches only an extra segment must not drop the released ask.
-    m1 = [('M1a', 'pkill -f vite; ' + E + 'rm -rf ~/.config/foo', 'rm -rf ~/\\.config/foo\n'),
+    m1 = [('M1a', 'pkill vite; ' + E + 'rm -rf ~/.config/foo', 'rm -rf ~/\\.config/foo\n'),
           ('M1b', 'rm -r /opt/data; ' + E + 'rm -rf ~/.config/foo', '\\.config/foo\n'),
           ('M1c', PAY + '; ' + E + 'rm -rf ~/.config/foo', '\\.config/foo\n')]
     each(lambda r: check(r[0] + ' allow pattern keeps the released ask', 'safety', r[1], 'ask', released='ask',
