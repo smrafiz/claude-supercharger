@@ -1391,6 +1391,9 @@ for seg in segments:
     if seg:
         print(seg)
 " 2>/dev/null | while IFS= read -r _seg; do
+    # Windows python ends each line with CRLF. The CR counts in the length sc_extra_into sends to awk, which
+    # drops it, so the second reading lost the first characters of the command.
+    _seg="${_seg%$'\r'}"
     # The python splitter strips only sudo/command/env (its own historical copy).
     # Re-run every segment through the shared stripper so the separator path and
     # the fork-free path cannot drift apart again.

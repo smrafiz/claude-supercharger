@@ -65,6 +65,8 @@ rmx "$REPO_DIR" 'rm -rf /etc'   '' "rm -rf /etc; rm -rf /opt/x; echo '{}' > ~/.c
 # A deleted folder named by a variable matches no rule, so nothing is exempted there
 # and the question of a later command still comes.
 rmx "$REPO_DIR" 'make clean' '' 'make clean; rm -rf $BUILD; pkill next-server' ask
-rmx "$REPO_DIR" 'make clean' '' 'make clean; rm -rf $BUILD; rm -rf /opt/x'        ask
+# The outside-project check is off on Windows (as in test-hooks.sh).
+case "${OSTYPE:-}" in msys*|cygwin*) echo "    (skipped: the outside-project check is off on Windows)" ;; *)
+rmx "$REPO_DIR" 'make clean' '' 'make clean; rm -rf $BUILD; rm -rf /opt/x'        ask ;; esac
 
 report

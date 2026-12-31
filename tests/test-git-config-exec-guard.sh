@@ -7,7 +7,8 @@ export SUPERCHARGER_HOME="$REPO_DIR"
 
 echo "=== Git Config Exec Guard Tests ==="
 
-TMP=$(mktemp -d)
+# pwd -P: Git Bash's /tmp is a folder native python cannot find; this spells it /c/...
+TMP=$(cd "$(mktemp -d)" && pwd -P)
 mkin() { CMD="$2" SID="s$3" python3 - "$1" <<'PY'
 import json, os, sys
 open(sys.argv[1], "w").write(json.dumps({"tool_name": "Bash",
@@ -177,6 +178,12 @@ H="cp x .git/hooks/pre-commit; git config core.pager '!/tmp/x.sh'"
 want "hook write plus ask 1st"     "$(run "$H" h2)" ASK:0
 want "hook write plus ask 2nd"     "$(run "$H" h2)" ASK:0
 want "backslash-newline ask"       "$(run "git config core.pager \\${NL} '!/tmp/x.sh'" bn)" ASK:0
+# The same with a jq that writes CRLF, as native Windows jq does.
+mkdir -p "$TMP/crlf"; printf '#!/bin/bash\nset -o pipefail\n"%s" "$@" | sed $'"'"'s/$/\\r/'"'"'\n' "$(type -P jq)" > "$TMP/crlf/jq"; chmod +x "$TMP/crlf/jq"
+_oldpath=$PATH; PATH="$TMP/crlf:$PATH"
+deny2 "CRLF jq: backslash-newline value" "git config core.sshCommand \\${NL} 'sh -c id'"
+want "CRLF jq: backslash-newline ask" "$(run "git config core.pager \\${NL} '!/tmp/x.sh'" bnc)" ASK:0
+PATH=$_oldpath
 
 # the second held ask is shown once the first has been
 P="$A && git config core.hooksPath /tmp/h"
@@ -205,17 +212,18 @@ rm -rf "$RS"
 
 # Linear after a held ask: CPU seconds of the whole hook, so load does not flip it.
 cpu() { # $1 = command head, $2 = repeated unit, $3 = count -> "<VERDICT> <ok|slow Ns>"
-  python3 - "$HOOK" "$1" "$2" "$3" "$(mktemp -d)" "${4:-}" <<'PY'
+  python3 - "$HOOK" "$1" "$2" "$3" "$(mktemp -d)" "${4:-}" "$BASH" <<'PY'
 import json, os, subprocess, sys
-hook, head, unit, n, state, tail = sys.argv[1:7]
+hook, head, unit, n, state, tail, sh = sys.argv[1:8]
+unit = "/" if unit == "SLASH" else unit  # Git Bash turns a lone / argument into C:/Program Files/Git/
 data = json.dumps({"tool_name": "Bash", "session_id": "cpu",
                    "tool_input": {"command": head + "".join(unit.replace("@", str(i)) for i in range(int(n))) + tail}})
 a = os.times()
 try:
-    o = subprocess.run(["bash", hook], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60,
+    o = subprocess.run([sh, hook], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60,
                        universal_newlines=True, env=dict(os.environ, SUPERCHARGER_STATE=state)).stdout
 except subprocess.TimeoutExpired:
-    o = "timeout"
+    print("TIMEOUT 60s"); sys.exit()
 b = os.times()
 t = b[2] + b[3] - a[2] - a[3]
 print("ASK" if '"ask"' in o else "DENY" if '"deny"' in o else "ALLOW" if not o else "OTHER", "ok" if t < 6 else "slow %.1fs" % t)
@@ -290,8 +298,8 @@ long() { # $1 = label, $2 = verdict, $3 = head, $4 = unit (@ = index), $5 = coun
   [ "$r" = "$2 ok" ] && pass || fail "expected $2 ok got $r"
 }
 long "3500 held asks"                 ASK  "" "git config alias.a@ '!x'; " 3500
-long "slashes, then a deny"           DENY "git -c core.pager=" "/" 90000 " -c core.fsmonitor=./x status"
-long "hook write before slashes"      ASK  "cp x .git/hooks/pre-commit; git -c core.pager=" "/" 90000 " log"
+long "slashes, then a deny"           DENY "git -c core.pager=" SLASH 90000 " -c core.fsmonitor=./x status"
+long "hook write before slashes"      ASK  "cp x .git/hooks/pre-commit; git -c core.pager=" SLASH 90000 " log"
 long "a very long key"                ASK  "git config alias." "\\" 40000 " '!x'"
 long "many -ca glued flags"           ASK  "cp x .git/hooks/pre-commit; git log" " -ca" 22000
 long "many relative cd"               ASK  "git status; " "cd a;" 19000

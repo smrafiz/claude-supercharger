@@ -67,9 +67,12 @@ e "N1 empty stdin"                  silent/0 mcp-sql-guard ''
 e "N2 short text that is not JSON"  silent/0 mcp-sql-guard 'not json {'
 e "N3 tool_input is a string"       silent/0 mcp-sql-guard "$(pay $P '"x"')"
 e "N4 tool_input is an array"       silent/0 mcp-sql-guard "$(pay $P '["x"]')"
-e "N5 CRLF at the end"              deny/2   mcp-sql-guard "$(pay $P '{"sql":"'"$Q"'"}')"$'\r\n'
+CRLF=$'\r\n'  # inline, Git Bash cannot parse the row and it is lost
+e "N5 CRLF at the end"              deny/2   mcp-sql-guard "$(pay $P '{"sql":"'"$Q"'"}')$CRLF"
 e "N6 byte order mark"              deny/2   mcp-sql-guard $'\xef\xbb\xbf'"$(pay $P '{"sql":"'"$Q"'"}')"
-big=$(rep 1000000 x)
+# Git Bash reads a pipe byte by byte, about 1 MB in 30 s; there the row keeps the size above every argument limit only.
+_BIG=1000000; case "${OSTYPE:-}" in msys*|cygwin*) _BIG=100000 ;; esac
+big=$(rep "$_BIG" x)
 e "N7 1 MB of flat text"            deny/2   mcp-sql-guard "$(pay $P '{"sql":"'"$Q"'","z":"'"$big"'"}')"
 mkdir -p "$TMP/jqf" "$TMP/count"
 printf '#!/bin/sh\nexit 1\n' > "$TMP/jqf/jq"; chmod +x "$TMP/jqf/jq"

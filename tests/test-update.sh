@@ -180,7 +180,10 @@ esac
 CURL
 printf '#!/bin/sh\nexit 1\n' > "$FB/gh"
 chmod +x "$FB/curl" "$FB/gh"
-GPATH="$FB:$(dirname "$(command -v python3)"):/usr/bin:/bin"
+# Git Bash keeps jq and git outside /usr/bin, and the installer stops without them. Not on other systems: the
+# folder that holds jq there can hold a real claude too.
+_WINBIN=""; case "${OSTYPE:-}" in msys*|cygwin*) _WINBIN=":$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")" ;; esac
+GPATH="$FB:$(dirname "$(command -v python3)")$_WINBIN:/usr/bin:/bin"
 
 # cc <version | "" = no claude on PATH>
 cc() {

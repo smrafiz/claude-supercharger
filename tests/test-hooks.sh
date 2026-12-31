@@ -2663,8 +2663,8 @@ printf 'fix: ok\n' > "$_CC_T/w/good.txt"; printf 'wip\n' > "$_CC_T/w/my msg.txt"
 _cc() {
   local out rc v
   begin_test "commit-check: $1 -> $2"
-  out=$(printf '%s' "$3" | jq -Rs --arg d "$_CC_T/w" '{tool_name:"Bash",tool_input:{command:.},cwd:$d,session_id:"cc"}' \
-    | env SUPERCHARGER_DEFAULT_BRANCH_GUARD=0 ${4:+"$4"} bash "$COMMIT_CHECK" 2>/dev/null); rc=$?
+  out=$(printf '%s' "$3" | jq -Rs --arg d "$_CC_T/w" '{tool_name:"Bash",tool_input:{command:.},cwd:$d,session_id:"cc"}' > "$_CC_T/payload"
+    env SUPERCHARGER_DEFAULT_BRANCH_GUARD=0 ${4:+"$4"} bash "$COMMIT_CHECK" 2>/dev/null < "$_CC_T/payload"); rc=$?
   case "$rc:$out" in 2:*'"deny"'*) v=DENY ;; 0:*'"ask"'*) v=ASK ;; 0:) v=SILENT ;; *) v="rc=$rc" ;; esac
   _CC_OUT="$out"
   [ "$v" = "$2" ] && pass || fail "got $v"

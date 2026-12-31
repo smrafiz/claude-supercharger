@@ -250,6 +250,13 @@ xrow "$H1" "nothing to add: same bytes" 'ls -la' 'ls -la|'
 xrow "$H1" "nothing to add: quoted separators" 'git commit -m "don'\''t; rm -rf /" && git status' $'git commit -m "don\'t; rm -rf /"\ngit status|'
 xrow "$H1" "appends the command behind an escaped quote" "echo it\\'s; rm -r /etc" "echo it\\'s; rm -r /etc"$'\n'"echo it\\'s"$'\n''rm -r /etc|'
 xrow "$H1" "appends the command behind a wrapper" 'true; env E=1 rm -r /etc' $'true\nE=1 rm -r /etc\nrm -r /etc|'
+# Windows: python writes CRLF and awk drops the CR on input. The second reading keeps every character.
+mkdir -p "$X/crlf"
+printf '#!/bin/bash\nset -o pipefail\n"%s" "$@" | sed $'"'"'s/$/\\r/'"'"'\n' "$(type -P python3)" > "$X/crlf/python3"
+printf '#!/bin/bash\nset -o pipefail\ntr -d "\\r" | "%s" "$@"\n' "$(type -P awk)" > "$X/crlf/awk"; chmod +x "$X/crlf/python3" "$X/crlf/awk"
+_oldpath=$PATH; PATH="$X/crlf:$PATH"
+xrow "$H1" "CRLF python: the command behind a wrapper" 'true; env E=1 rm -r /etc' $'true\nE=1 rm -r /etc\nrm -r /etc|'
+PATH=$_oldpath
 
 # Anything wrong with awk: nothing is appended.
 for _b in 'no awk:return 127' 'awk crashes:return 2' 'awk prints nothing:return 0' 'awk prints garbage:echo hello; echo "rm -rf /"' \

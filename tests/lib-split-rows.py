@@ -18,18 +18,20 @@ from concurrent.futures import ThreadPoolExecutor
 repo, bash, hooks = sys.argv[1], sys.argv[2], sys.argv[3].split(',')
 ns = {}
 exec(sys.stdin.buffer.read().decode('utf-8'), ns)
-hookdir = os.environ.get('SPLIT_HOOKS') or os.path.join(repo, 'hooks')
+# Forward slashes: a hook finds its own folder with ${BASH_SOURCE%/*}, and os.path.join gives backslashes on Windows.
+hookdir = (os.environ.get('SPLIT_HOOKS') or os.path.join(repo, 'hooks')).replace('\\', '/')
 wrap = os.environ.get('SPLIT_WRAP')
 
 
 def verdict(hook, cmd):
     with tempfile.TemporaryDirectory() as st:
+        st = st.replace('\\', '/')
         cwd = os.environ.get('SPLIT_CWD') or st
         payload = json.dumps({"hook_event_name": "PreToolUse", "session_id": "split", "cwd": cwd,
                               "tool_name": "Bash", "tool_input": {"command": cmd}})
         env = dict(os.environ, HOME=st, SUPERCHARGER_STATE=st, SUPERCHARGER_NO_DEDUP='1',
                    SUPERCHARGER_STDIN_TIMEOUT_S='60')
-        path = os.path.join(hookdir, hook + '.sh')
+        path = hookdir + '/' + hook + '.sh'
         argv = [bash, wrap, path] if wrap else [bash, path]
         try:
             r = subprocess.run(argv, input=payload.encode(), capture_output=True, env=env, cwd=cwd, timeout=240)

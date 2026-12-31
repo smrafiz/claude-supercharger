@@ -18,13 +18,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 repo, bash, group = sys.argv[1], sys.argv[2], sys.argv[3]
-TMP = tempfile.mkdtemp(prefix='sc-extra-')
-HOOKS = os.path.join(repo, 'hooks')
+# Forward slashes: a hook finds its own folder with ${BASH_SOURCE%/*}, and os.path.join gives backslashes on Windows.
+TMP = tempfile.mkdtemp(prefix='sc-extra-').replace('\\', '/')
+HOOKS = repo.replace('\\', '/') + '/hooks'
 RANK = {'allow': 0, 'ask': 1, 'deny': 2}
 
 
 def tree(name, edit):
-    d = os.path.join(TMP, name)
+    d = TMP + '/' + name
     shutil.copytree(HOOKS, d)
     edit(d)
     return d
@@ -49,7 +50,7 @@ RELEASED = tree('released', unlink)
 
 
 def run(hook, cmd, hooks=HOOKS, state=None, wrap=None, ev='PreToolUse', cwd=None, env=None):
-    st = tempfile.mkdtemp(dir=TMP)
+    st = tempfile.mkdtemp(dir=TMP).replace('\\', '/')
     os.makedirs(os.path.join(st, 'scope'))
     for k, v in (state or {}).items():
         with open(os.path.join(st, 'scope', k), 'w', newline='\n') as f:
@@ -59,7 +60,7 @@ def run(hook, cmd, hooks=HOOKS, state=None, wrap=None, ev='PreToolUse', cwd=None
     e.update(env or {})
     payload = {"hook_event_name": ev, "session_id": "pass", "cwd": cwd or st, "tool_name": "Bash",
                "tool_input": {"command": cmd}}
-    path = os.path.join(hooks, hook + '.sh')
+    path = hooks + '/' + hook + '.sh'
     argv = [bash, wrap, path] if wrap else [bash, path]
     t = time.time()
     try:

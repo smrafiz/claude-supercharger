@@ -222,8 +222,11 @@ unrecorded "R16e no record: a forced variable still wins" "$GOOD" "" "0/34/onfai
 unset SUPERCHARGER_SKILL_SHELL
 
 fresh; bin_merge "$GOOD"; rm -f "$HOME/.claude/supercharger/.host-gates"
+# Git Bash keeps jq and git outside /usr/bin, and the installer stops without them. Not on other systems: the
+# folder that holds jq there can hold a real claude too.
+_WINBIN=""; case "${OSTYPE:-}" in msys*|cygwin*) _WINBIN=":$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")" ;; esac
 _b=$(mktemp -d)
-OUT=$(PATH="$_b:$(dirname "$(command -v python3)"):/usr/bin:/bin" bash "$REPO_DIR/install.sh" --mode full \
+OUT=$(PATH="$_b:$(dirname "$(command -v python3)")$_WINBIN:/usr/bin:/bin" bash "$REPO_DIR/install.sh" --mode full \
   --roles developer --config deploy --settings replace --economy lean 2>&1 </dev/null)
 got=$(kept); rm -rf "$_b"; done_home
 is "R16f no record: replacing settings.json keeps them too" "$got" "$ALL"

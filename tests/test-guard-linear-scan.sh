@@ -265,7 +265,7 @@ def run(d, hook, cmd):
     j = json.dumps({"tool_name": "Bash", "session_id": "gls4", "cwd": "/tmp", "tool_input": {"command": cmd}})
     t = cpu()
     try:
-        r = subprocess.run([sh, os.path.join(d, hook + '.sh')], input=j, capture_output=True, text=True,
+        r = subprocess.run([sh, d.replace('\\', '/') + '/' + hook + '.sh'], input=j, capture_output=True, text=True,
                            timeout=300, env=dict(os.environ, SUPERCHARGER_NO_DEDUP='1'))
     except subprocess.TimeoutExpired:
         return 'timeout', 999
@@ -361,7 +361,7 @@ def run(d, hook, cmd):
     j = json.dumps({"tool_name": "Bash", "session_id": "gls5","cwd": "/tmp", "tool_input": {"command": cmd}})
     t = cpu()
     try:
-        r = subprocess.run([sh, os.path.join(d, hook + '.sh')], input=j, capture_output=True, text=True,
+        r = subprocess.run([sh, d.replace('\\', '/') + '/' + hook + '.sh'], input=j, capture_output=True, text=True,
                            timeout=300, env=dict(os.environ, SUPERCHARGER_NO_DEDUP='1'))
     except subprocess.TimeoutExpired:
         return 'timeout', 999, ''

@@ -124,7 +124,7 @@ def one(k):
     open(log, 'w').close()
     # PATH is changed inside the shell, so Git Bash never rewrites it on the way through python.
     try:
-        r = subprocess.run([shell, '-c', 'PATH="$PWD/bin:$PATH"; FZLOG="$PWD/%s"; export PATH FZLOG; . ./p%d' % (log, i)],
+        r = subprocess.run([shell, '-c', 'D=$(pwd -P); PATH="$D/bin:$PATH"; FZLOG="$D/%s"; export PATH FZLOG; . ./p%d' % (log, i)],
                            capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         r = None
