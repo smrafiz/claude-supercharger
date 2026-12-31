@@ -107,12 +107,18 @@ try:
  # makes CC compact near that window, while the payload still reports the full
  # one: a 1M model compacted at 348K with the bar at 35 percent. Measure against
  # the effective window instead. Later files win: user, project, project local.
+ # 2.1.336+ already counts used_percentage against that window, so only older
+ # versions need the lookup.
+ try:
+     _cc_window = tuple(int(x) for x in str(data.get('version') or '').split('.')[:3]) >= (2, 1, 336)
+ except ValueError:
+     _cc_window = False
  acw = 0
  try:
      _mid = str((data.get('model') or {}).get('id') or '')
      _keys = [k for k in (_mid, _mid.split('[')[0]) if k]
      _home = os.environ.get('HOME') or os.path.expanduser('~')
-     for _f in (os.path.join(_home, '.claude', 'settings.json'),
+     for _f in () if _cc_window else (os.path.join(_home, '.claude', 'settings.json'),
                 os.path.join(cwd, '.claude', 'settings.json') if cwd else '',
                 os.path.join(cwd, '.claude', 'settings.local.json') if cwd else ''):
          if not _f or not os.path.isfile(_f):
@@ -189,6 +195,19 @@ try:
  # Fallback: derive max from percentage if not provided
  if ctx_max == 0 and pct > 0 and ctx_used > 0:
      ctx_max = int(ctx_used / (pct / 100))
+
+ # 2.1.336+: the percentage may be of a smaller auto-compact window that no field
+ # names. When it disagrees with the full size, work the window out from tokens
+ # and percentage, taking the roundest value the whole-number percentage allows.
+ if _cc_window and pct > 0 and ctx_used > 0 and ctx_max > 0 and abs(ctx_used * 100 / ctx_max - pct) >= 1:
+     if pct >= 100:      # clamped: the window cannot be recovered
+         ctx_max = 0
+     else:
+         _est = ctx_used * 100 / pct
+         _lo = ctx_used * 100 / (pct + 1)
+         _hi = min(ctx_max, ctx_used * 100 / (pct - 1) if pct > 1 else ctx_max)
+         ctx_max = next((w for w in (round(_est / s) * s for s in (100000, 50000, 25000, 10000, 5000, 1000))
+                         if _lo <= w <= _hi), min(ctx_max, int(_est)))
 
  cache_saved = int(cache_read * 0.9) if cache_read > 0 else 0
 

@@ -46,7 +46,8 @@ while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
     LESSONS_FILE="$DIR/.claude/supercharger/lessons.jsonl"
     break
   fi
-  DIR=$(dirname "$DIR")
+  # "." and a drive root are their own parent and never reach "/".
+  PARENT=$(dirname "$DIR"); [ "$PARENT" = "$DIR" ] && break; DIR="$PARENT"
 done
 [ -z "$LESSONS_FILE" ] && exit 0
 

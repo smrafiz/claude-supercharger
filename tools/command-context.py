@@ -13,6 +13,8 @@ Rules for anything a slash command runs through `!` (measured 2026-10-12):
 Every value is read-only and missing data prints as '—'.
 """
 import glob, json, os, re, subprocess, sys, time
+# Windows: do not look for programs in the current folder.
+os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'hooks'))
 try:

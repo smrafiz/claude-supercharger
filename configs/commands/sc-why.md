@@ -13,6 +13,8 @@ Live context, gathered when this command loaded — the newest entry of each sou
 !`python3 ~/.claude/supercharger/tools/command-context.py why`
 ```
 
+If the block says `not run`, run that one command yourself.
+
 Explain from that block first; read a source file yourself only for more detail (e.g. the audit trail, source 5, which is not in the block, or a hook named in `$ARGUMENTS`).
 
 **Sources to consult (read in order, stop at first match).** Scope files gained

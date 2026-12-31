@@ -11,6 +11,8 @@ List Trust Receipts: every outward action recorded on this machine. Options: $AR
 !`python3 ~/.claude/supercharger/tools/receipts.py today`
 ```
 
+If the block says `not run`, run that one command yourself.
+
 Only if `$ARGUMENTS` asks for another span (`session`, `7d`, `all`) or `--here`, run it yourself:
 
 ```bash

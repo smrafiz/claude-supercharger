@@ -554,6 +554,13 @@ if [[ "$SETTINGS_ACTION" != "skip" ]]; then
   deploy_hook_scripts "$SCRIPT_DIR"
 
   if [[ "$SETTINGS_ACTION" == "replace" ]] && [ -f "$HOME/.claude/settings.json" ]; then
+    # No gate record yet (4.5.4 or older): keep what this file holds, in case claude
+    # gives no version below.
+    # Read first, then write: the redirect alone would create an empty record.
+    if [ ! -e "$HOME/.claude/supercharger/.host-gates" ]; then
+      _sc_gates=$(sc_host_gates "" 2>/dev/null || true)
+      printf '%s\n' "$_sc_gates" > "$HOME/.claude/supercharger/.host-gates" 2>/dev/null || true
+    fi
     rm "$HOME/.claude/settings.json"
   fi
 

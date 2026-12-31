@@ -148,4 +148,17 @@ if [[ "$OSTYPE" == darwin* ]]; then
   [ -f "$m/n" ] && pass || fail "override to 3s should notify a 5s turn"; rm -rf "$h" "$m"
 else pass; fi
 
+
+begin_test "notify-permission: N1 a Write in Manual notifies once"
+_setup
+(cd "$HOME/.claude/supercharger" && rm -f .no-desktop-notify .sound-only-notify)
+MOCK=$(mktemp -d)
+for b in osascript notify-send; do printf '#!/bin/sh\necho fired >> "%s/notified"\n' "$MOCK" > "$MOCK/$b"; chmod +x "$MOCK/$b"; done
+printf '{"tool_name":"Write","tool_input":{"file_path":"/proj/a.py"},"cwd":"/proj","permission_mode":"default","session_id":"N1"}' \
+  | env PATH="$MOCK:$PATH" bash "$NP" >/dev/null 2>&1
+sleep 1
+N=$(grep -c fired "$MOCK/notified" 2>/dev/null || true)
+rm -rf "$MOCK"; teardown_test_home
+[ "${N:-0}" = 1 ] && pass || fail "notifications=${N:-0}"
+
 report

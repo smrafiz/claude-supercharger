@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Harness Tamper Guard
-# Event: PreToolUse | Matcher: Bash
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash
 #
 # Self-defense on the BASH channel. path-guard protects .claude/settings.json and
 # the hooks on the Write/Edit channel; safety.sh's `selfmod` category blocks Bash

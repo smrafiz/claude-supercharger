@@ -66,7 +66,7 @@ if [ -z "$JSONL_FILES" ]; then
   exit 1
 fi
 
-SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
+SC_HOOKS="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
 SUPERCHARGER_JSONL_FILES="$JSONL_FILES" python3 << 'PYEOF'
 import os, json
 from datetime import datetime

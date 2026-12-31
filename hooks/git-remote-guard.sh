@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Git Remote Exfil Guard
-# Event: PreToolUse | Matcher: Bash (git *)
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash (git *)
 #
 # git-safety.sh polices HOW you push (force, --no-verify, protected branch) but
 # never WHERE. This closes that gap: pushing the whole repo (source + history +

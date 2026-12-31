@@ -213,7 +213,7 @@ eq "$(grep -c '#supercharger' "$SJ" 2>/dev/null) $(ran)" "0 clean"
 begin_test "no tool, installer or command starts python3 outside the isolated function"
 o=$(python3 -I "$REPO_DIR/tests/lib-python-start-scan.py" "$REPO_DIR" user 2>&1); eq "$? $o" "0 "
 found() { # REL-PATH TEXT : findings the scanner reports for one file
-  rm -rf "$B/u"; mkdir -p "$B/u/tools" "$B/u/lib" "$B/u/hooks" "$B/u/commands" "$B/u/configs/commands"
+  rm -rf "$B/u"; mkdir -p "$B/u/tools/compress" "$B/u/lib" "$B/u/hooks" "$B/u/commands" "$B/u/configs/commands"
   printf '%b\n' "$2" > "$B/u/$1"
   python3 -I "$REPO_DIR/tests/lib-python-start-scan.py" "$B/u" user | wc -l | tr -d ' '
 }
@@ -237,5 +237,50 @@ begin_test "the compress exemption is for that one file"
 eq "$(found tools/c.sh 'python3 -m compress x') $(found tools/compress-memory.sh 'python3 -m compress x')" "1 0"
 begin_test "the scanner sees a python block in a command"
 eq "$(found commands/x.md "\`\`\`bash\npython3 << 'EOF'\nEOF\n\`\`\`")" "1"
+
+# --- Windows: do not look for programs in the current folder --------------------
+# Claude Code sets this variable in the shell that runs the suite, so each row unsets it.
+NV=NoDefaultCurrentDirectoryInExePath
+shown='import os; print(os.environ.get("NoDefaultCurrentDirectoryInExePath"))'
+after_lib() { # [env args...] : the value a python started after lib-paths.sh sees
+  env -u $NV "$@" bash -c '. "$1/hooks/lib-paths.sh"; python3 -c "$2"' _ "$REPO_DIR" "$shown" | tr -d '\r'
+}
+plant none
+begin_test "lib-paths.sh sets $NV for python"
+eq "$(after_lib)" "1"
+begin_test "lib-paths.sh replaces an empty $NV"
+eq "$(after_lib $NV=)" "1"
+begin_test "lib-paths.sh replaces $NV=0"
+eq "$(after_lib $NV=0)" "1"
+begin_test "lib-paths.sh sets $NV for programs that are not python"
+eq "$(env -u $NV bash -c '. "$1/hooks/lib-paths.sh"; bash -c '\''printf %s "$NoDefaultCurrentDirectoryInExePath"'\''' _ "$REPO_DIR")" "1"
+begin_test "every tools/*.py that imports subprocess sets $NV first"
+o=$(python3 -I "$REPO_DIR/tests/lib-python-start-scan.py" "$REPO_DIR" user 2>&1); rc=$?
+eq "$rc $(printf '%s\n' "$o" | grep -c 'current folder')" "0 0"
+begin_test "the scanner sees a tool that starts a program without setting it"
+eq "$(found tools/x.py 'import subprocess\nsubprocess.run(["git"])') $(found tools/x.py "import os, subprocess\nos.environ['$NV'] = '1'\nsubprocess.run(['git'])")" "1 0"
+begin_test "the scanner sees every way a tool can start a program"
+o=""; S="os.environ['$NV'] = '1'"
+for l in 'import json, subprocess as sp\nsp.run(["git"])' 'import os\nos.system("git")' 'import os\nos.popen("git")' \
+  '__import__("subprocess").run(["git"])' 'import asyncio\nasyncio.create_subprocess_exec("git")' \
+  "import os\nfrom subprocess import run\nrun(['git'])\n$S" "import os, subprocess as sp\nsp.run(['git'])\n$S"; do
+  o="$o$(found tools/x.py "$l")"
+done
+eq "$o$(found tools/compress/x.py 'import subprocess')" "11111111"
+begin_test "the scanner passes a tool that sets it first, and the named exemptions"
+eq "$(found tools/x.py "import os, subprocess as sp\n$S\nsp.run(['git'])")$(found tools/x.py "import os\nfrom subprocess import run\n$S\nrun(['git'])")$(found tools/compress/compress.py 'import subprocess')$(found tools/fp-triage.py 'import subprocess')" "0000"
+# On Windows a bare "bash" or "sh" from python is not Git Bash; test-windows-exe-lookup.sh covers these two there.
+case "$OSTYPE" in
+  msys*|cygwin*) echo "  SKIP command-context.py and mcp-audit.py rows: POSIX only" ;;
+  *)
+    begin_test "command-context.py health: the program it starts sees $NV=1"
+    mkdir -p "$B/cc/tools"; printf 'printf %%s "${%s:-none}"\n' $NV > "$B/cc/tools/config-health.sh"
+    eq "$(env -u $NV SUPERCHARGER_STATE="$B/cc" python3 -I "$REPO_DIR/tools/command-context.py" health 2>&1)" "1"
+    begin_test "mcp-audit.py: the server it starts sees $NV=1"
+    mkdir -p "$B/h8"
+    printf '{"mcpServers":{"s":{"command":"sh","args":["-c","printf %%s \\"${%s:-none}\\" > \\"$OUT\\""]}}}' $NV > "$B/h8/.claude.json"
+    env -u $NV HOME="$B/h8" OUT="$B/mcp-out" python3 -I "$REPO_DIR/tools/mcp-audit.py" --timeout 5 >/dev/null 2>&1
+    eq "$(cat "$B/mcp-out" 2>/dev/null)" "1" ;;
+esac
 cd / || exit 1
 report

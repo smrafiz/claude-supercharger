@@ -157,6 +157,35 @@ INJEOF
   fi
 fi
 
+# --- which `timeout` is used, and what reaches the command ------------------
+# Each row runs in a fresh shell, because the probe result is kept per process.
+# _fake_timeout <body> -> a directory holding it as both timeout and gtimeout
+_fake_timeout() {
+  local d; d=$(mktemp -d)
+  printf '#!/bin/sh\n%s\n' "$1" > "$d/timeout"; chmod +x "$d/timeout"; cp "$d/timeout" "$d/gtimeout"
+  printf '%s' "$d"
+}
+# _fresh <bin dir> <script> — the script sees the library as sourced
+_fresh() { PATH="$1:/usr/bin:/bin" bash -c 'set -euo pipefail; . "$1"; eval "$2"' _ "$REPO_DIR/hooks/lib-bounded-run.sh" "$2"; }
+_BSD=$(_fake_timeout '[ "$1" = --version ] && exit 1
+echo "$*" >> "$(dirname "$0")/log"
+shift; exec "$@"')
+_WIN=$(_fake_timeout 'echo "ERROR: Invalid syntax." >&2; exit 1')
+
+begin_test "a timeout without --version that runs commands is used, and probed once"
+OUT=$(_fresh "$_BSD" 'for i in 1 2 3; do sc_bounded_run 9 echo x; done' 2>&1) || true
+LOG=$(tr '\n' '|' < "$_BSD/log" 2>/dev/null) || true
+[ "$LOG" = "5 true|9 echo x|9 echo x|9 echo x|" ] && pass || fail "calls [$LOG] out [$OUT]"
+
+begin_test "stdin reaches the command under a real timeout"
+OUT=$(_fresh "$_BSD" 'printf hi | sc_bounded_run 5 cat') || true
+[ "$OUT" = "hi" ] && pass || fail "got '$OUT'"
+
+begin_test "stdin reaches the command in the shell fallback"
+OUT=$(_fresh "$_WIN" 'printf hi | sc_bounded_run 5 cat') || true
+[ "$OUT" = "hi" ] && pass || fail "got '$OUT'"
+rm -rf "$_BSD" "$_WIN"
+
 # --- the hooks that had the empty fallback ----------------------------------
 begin_test "no hook resolves its timeout wrapper to an empty string"
 BAD=""

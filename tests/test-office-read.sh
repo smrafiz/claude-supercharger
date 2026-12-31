@@ -103,6 +103,16 @@ if [ -z "$WIN" ]; then
   [ -z "$out" ] && [ "$took" -lt 10 ] && [ "$alive" = 0 ] && [ "$stray" = 0 ] && pass || fail "out=[$out] took=${took}s child alive=$alive stray=$stray"
 fi
 
+# The project is the cwd and PATH starts with ".": a markitdown in the project must not run.
+begin_test "a markitdown in the current folder is not run"
+export MARK="$T/mark"
+if [ -n "$WIN" ]; then printf '@echo off\r\necho x>"%%MARK%%"\r\necho planted\r\n' > "$T/proj/markitdown.cmd"; fi
+printf '#!/bin/sh\necho x > "$MARK"\necho planted\n' > "$T/proj/markitdown"; chmod +x "$T/proj/markitdown"
+( cd "$T/proj" && unset NoDefaultCurrentDirectoryInExePath \
+    && read_ "$T/proj/docs/r.pdf" '' SUPERCHARGER_STATE="$T/state-cwd" PATH=".:$TP/bin:$PATH" >/dev/null )
+[ ! -e "$MARK" ] && pass || fail "the project's markitdown ran"
+rm -f "$T/proj/markitdown" "$T/proj/markitdown.cmd"
+
 begin_test "other extensions are ignored"
 printf 'x' > "$T/proj/docs/a.txt"
 [ -z "$(read_ "$T/proj/docs/a.txt")" ] && pass || fail ".txt redirected"

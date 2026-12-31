@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Smart Approve
 # Event: PermissionRequest | Matcher: (none)
-# Auto-approves known-safe tool calls to reduce user prompts.
+# Auto-approves reads and known commands, never file edits (except under autopilot).
 # Emits a PermissionRequest decision (hookSpecificOutput.decision.behavior=allow).
 #
 # RELATIONSHIP TO CC's BUILT-IN AUTO-MODE CLASSIFIER:

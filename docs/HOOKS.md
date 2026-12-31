@@ -28,14 +28,14 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `auto-compact` | PostToolUse | (none) | Injects /compact reminders during agentic runs when context climbs. |
 | `bash-injection-scanner` | PostToolUse | Bash | Scans Bash command OUTPUT for prompt-injection / instruction-override markers. |
 | `bash-output-compactor` | PostToolUse | Bash,PowerShell | Compresses verbose Bash output (git log, pytest/vitest/jest, npm install) |
-| `blast-radius-guard` | PreToolUse | Bash,Monitor,PowerShell | Asks before a recursive rm that would delete UNSAVED work: files that are neither |
+| `blast-radius-guard` | PreToolUse, PreSkillShellCommand | Bash,Monitor,PowerShell | Asks before a recursive rm that would delete UNSAVED work: files that are neither |
 | `block-workaround-check` | PreToolUse | Bash,Monitor,PowerShell,Write,Edit,MultiEdit,NotebookEdit | After a guard denies a file (lib-deny.sh records its name for the session), a |
 | `budget-cap` | PostToolUse (accumulator) | (none) | Modes: |
-| `bulk-exfil-guard` | PreToolUse | Bash | safety-detect.py's upload arms (_NETWORK_UPLOADS / _CLOUD_UPLOADS) only fire when |
+| `bulk-exfil-guard` | PreToolUse, PreSkillShellCommand | Bash | safety-detect.py's upload arms (_NETWORK_UPLOADS / _CLOUD_UPLOADS) only fire when |
 | `cache-health` | PostToolUse | * | Flags: async | Samples cache hit rate every 5th call. Warns when degraded (<50% for 3 consecutive readings). |
 | `citation-gate` | Stop | * | CLAUDE.md says never fabricate sources; that is a prompt rule. This is the |
 | `claim-evidence-gate` | Stop | * | Checks a stated test result against what actually ran. CLAUDE.md's Verification |
-| `cloud-cli-destructive-guard` | PreToolUse | Bash | Cross-channel parity with mcp-destructive-guard: that hook ASKS before a |
+| `cloud-cli-destructive-guard` | PreToolUse, PreSkillShellCommand | Bash | Cross-channel parity with mcp-destructive-guard: that hook ASKS before a |
 | `code-security-scanner` | PreToolUse | Write,Edit | Scans content Claude is about to write for common security vulnerabilities. |
 | `comment-replacement-check` | PostToolUse | Edit, MultiEdit | Detects when Claude replaces working code with comments. Advisory — injects |
 | `commit-guard` | PreToolUse | Bash | ONE hook, three independent self-gating checks on `git commit`. Merged from the |
@@ -63,7 +63,7 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `elicitation-discovery` | Elicitation, ElicitationResult | * | Elicitation lets MCP servers solicit structured input from the user — a |
 | `elicitation-guard` | Elicitation | * | SYNC (blocking) | MCP servers can solicit structured input from the user via Elicitation forms — |
 | `enforce-pkg-manager` | PreToolUse | Bash | Detects lockfiles and blocks the wrong package manager. |
-| `env-exec-guard` | PreToolUse | Bash, Monitor, PowerShell | Setting a code-injecting environment variable causes arbitrary code execution on |
+| `env-exec-guard` | PreToolUse, PreSkillShellCommand | Bash, Monitor, PowerShell | Setting a code-injecting environment variable causes arbitrary code execution on |
 | `env-file-guard` | PreToolUse | Bash, Read, Grep, Glob | Blocks reading/editing .env and other credential files. Grep/Glob are covered |
 | `event-logger` | PermissionDenied | (none) | Logs to ~/.claude/supercharger/events.log (async, no output to Claude) |
 | `exitworktree-guard` | PreToolUse | ExitWorktree | Asks before ExitWorktree deletes a worktree together with its uncommitted work. |
@@ -73,13 +73,13 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `file-lease` | PreToolUse | Write,Edit,MultiEdit,NotebookEdit | Advisory guard for the concurrent-edit half of the scope-file-session-scoping |
 | `file-watcher` | FileChanged | .env .envrc package.json settings*.json .mcp.json .supercharger.json CLAUDE.md .vscode/tasks.json | Notifies Claude when watched files change so it doesn't act on stale assumptions. |
 | `generated-file-guard` | PreToolUse | Write, Edit, MultiEdit | Editing a GENERATED/derived file instead of its source is wasted work — the edit |
-| `git-config-exec-guard` | PreToolUse | Bash | the next ordinary git command into arbitrary shell execution — core.fsmonitor, |
-| `git-remote-guard` | PreToolUse | Bash (git *) | git-safety.sh polices HOW you push (force, --no-verify, protected branch) but |
-| `git-safety` | PreToolUse | Bash (git *) | shellcheck source=hooks/lib-suppress.sh |
+| `git-config-exec-guard` | PreToolUse, PreSkillShellCommand | Bash | the next ordinary git command into arbitrary shell execution — core.fsmonitor, |
+| `git-remote-guard` | PreToolUse, PreSkillShellCommand | Bash (git *) | git-safety.sh polices HOW you push (force, --no-verify, protected branch) but |
+| `git-safety` | PreToolUse, PreSkillShellCommand | Bash (git *) | shellcheck source=hooks/lib-suppress.sh |
 | `guard-drift-alarm` | SessionStart | # Event: SessionStart | A registered guard whose script is missing or not executable never runs: Claude |
 | `guard-registration-check` | SessionStart | (none) | Verifies that Supercharger's hooks are actually REGISTERED, because an install |
-| `harness-tamper-guard` | PreToolUse | Bash | Self-defense on the BASH channel. path-guard protects .claude/settings.json and |
-| `human-approval-gate` | PreToolUse | Bash,PowerShell | Soft gate: denies high-risk commands with an approval code; only the user's prompt grants. |
+| `harness-tamper-guard` | PreToolUse, PreSkillShellCommand | Bash | Self-defense on the BASH channel. path-guard protects .claude/settings.json and |
+| `human-approval-gate` | PreToolUse, PreSkillShellCommand | Bash,PowerShell | Soft gate: denies high-risk commands with an approval code; only the user's prompt grants. |
 | `install-script-guard` | PreToolUse | Write, Edit, MultiEdit | npm/pnpm/yarn/bun run lifecycle scripts automatically on `install` |
 | `install-surface-gate` | PreToolUse | Bash, Monitor, PowerShell | install-script-guard and pth-persistence-guard fire when the session WRITES a manifest. |
 | `lazy-refactor-check` | PostToolUse | Edit, MultiEdit | Detects when Claude renames a parameter `foo` to `_foo` instead of properly |
@@ -107,7 +107,7 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `office-read` | PreToolUse | Read | Opt-in: redirects a Read of a PDF or Office file to a cached markitdown conversion. |
 | `output-secrets-scanner` | PostToolUse | Bash,Read | Scans tool output for leaked secrets and warns Claude not to repeat them. |
 | `package-credibility-guard` | PreToolUse | Bash,Monitor,PowerShell | Slopsquatting. An LLM asked for a package name that does not exist, someone |
-| `package-source-guard` | PreToolUse | Write, Edit, MultiEdit, Bash | Supply-chain: flags a dependency added/changed to point at a NON-REGISTRY |
+| `package-source-guard` | PreToolUse, PreSkillShellCommand | Write, Edit, MultiEdit, Bash | Supply-chain: flags a dependency added/changed to point at a NON-REGISTRY |
 | `path-guard` | PreToolUse | Write,Edit | Hardens Write/Edit against path-based attacks: |
 | `peer-message-scanner` | UserPromptSubmit | (none) | Text from ANOTHER session, machine or agent (SendMessage, Remote Control, subagent |
 | `permission-denied-advisor` | PermissionDenied | (none) | Injects context when user denies a permission, so Claude stops retrying |
@@ -125,12 +125,12 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `pth-persistence-guard` | PreToolUse | Write, Edit, MultiEdit | CPython executes any line in a `.pth` file that starts with `import ` — every |
 | `quality-gate` | PostToolUse | Write,Edit | Stage 1: Run linter → Stage 2: Auto-fix → Stage 3: Re-check |
 | `rate-limit-advisor` | UserPromptSubmit | (none) | Flags: async | (no description) |
-| `readonly-guard` | PreToolUse | Write,Edit,MultiEdit,NotebookEdit,Bash | While a read-only window is active (/sc-readonly), blocks every file edit and every |
+| `readonly-guard` | PreToolUse, PreSkillShellCommand | Write,Edit,MultiEdit,NotebookEdit,Bash | While a read-only window is active (/sc-readonly), blocks every file edit and every |
 | `redirect-clobber-guard` | PreToolUse | Bash | The Write/Edit review path is guarded (path-guard, confidence-gate, scope-guard), |
 | `reentry-detector` | UserPromptSubmit | (none) | Detects when system output (hook messages, [MEM], [CTX]) gets pasted back |
 | `remote-trigger-guard` | PreToolUse | RemoteTrigger | RemoteTrigger had NO guards at all — found by the coverage-diff sweep that also |
 | `repetition-detector` | PostToolUse | Bash,PowerShell,Read | Merged from loop-detector.sh + reread-detector.sh |
-| `safety` | PreToolUse | Bash, PowerShell | Per-category toggles: disable specific security categories via |
+| `safety` | PreToolUse, PreSkillShellCommand | Bash, PowerShell | Per-category toggles: disable specific security categories via |
 | `sc-toggle-notice` | UserPromptSubmit | (none) | Announces a /sc off or /sc on that happened MID-SESSION, once. |
 | `scope-guard` | PostToolUse (check) | Write,Edit (check) | Modes: |
 | `sendmessage-guard` | PreToolUse | SendMessage | SendMessage had NO guards at all — found by the coverage diff on 2026-08-09, |
@@ -144,7 +144,7 @@ Global: add hook name to `~/.claude/supercharger/scope/.disabled-hooks` (one per
 | `skill-integrity-guard` | PreToolUse | Skill | skill-poisoning-scanner asks "does this look malicious?" — a fixed pattern |
 | `skill-poisoning-scanner` | PreToolUse | Skill | Scans skill content for hidden shell commands, encoded payloads, |
 | `slow-tool-detector` | PostToolUse | (none) | Warns Claude when a tool takes unusually long, with tool-specific thresholds. |
-| `smart-approve` | PermissionRequest | (none) | Auto-approves known-safe tool calls to reduce user prompts. |
+| `smart-approve` | PermissionRequest | (none) | Auto-approves reads and known commands, never file edits (except under autopilot). |
 | `standards-inject` | SessionStart | (none) | Detects project stack via lib/detect_stack.py and injects matching standards |
 | `statusline` | — | — | Helper: not a registered hook — Rendered by Claude Code as statusLine.command, not by a hook event. |
 | `stop-failure` | StopFailure | (none) | Logs API errors (rate limits, auth failures) to errors.log for diagnosis. |

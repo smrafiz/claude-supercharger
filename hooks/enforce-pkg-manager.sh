@@ -72,7 +72,8 @@ source "${BASH_SOURCE[0]%/*}/cmd-normalize.sh"
 CMD=$(normalize_cmd "$COMMAND")
 
 # Per-segment view — protects against `safe && npm install` bypass.
-SEGMENTS=$(split_segments "$CMD")
+# No python: the splitter fails and set -e ended the hook unchecked (rc 127). Read on instead.
+SEGMENTS=$(split_segments "$CMD") || SEGMENTS=""
 [ -z "$SEGMENTS" ] && SEGMENTS="$CMD"
 
 block() {
@@ -86,6 +87,7 @@ block() {
   exit 2
 }
 
+_ep_judge() {
 while IFS= read -r seg; do
   [ -z "$seg" ] && continue
 
@@ -119,5 +121,12 @@ while IFS= read -r seg; do
     fi
   fi
 done <<< "$SEGMENTS"
+}
+_ep_judge
+# Segments the reading above missed, after its own verdict. This hook only denies, so nothing can be lost.
+if declare -F sc_extra_into >/dev/null; then
+  sc_extra_into "$COMMAND" "$SEGMENTS" "$CMD"
+  if [ -n "$_SC_XS" ]; then SEGMENTS=$_SC_XS; _ep_judge; fi
+fi
 
 exit 0

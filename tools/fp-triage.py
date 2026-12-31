@@ -9,7 +9,8 @@ BASH = os.environ.get('FPT_BASH') or 'bash'
 GUARDS = ['safety.sh', 'git-safety.sh', 'harness-tamper-guard.sh']
 # Ledger writers that are not Bash command guards: nothing to replay.
 NOT_BASH = ('completion claimed', 'secret in staged commit', 'ambiguous secret pattern',
-            'credentials — secret in', 'skills —', 'sendmessage —', 'ALLOWED by allowPatterns')
+            'credentials — secret in', 'skills —', 'sendmessage —', 'ALLOWED by allowPatterns',
+            'CR after a backslash —')
 
 # The shared patterns are POSIX ERE (for grep). Python has no [:space:]-style
 # classes: it read `[^:@/[:space:]]` as a set of literal characters and masked

@@ -219,4 +219,75 @@ begin_test "normalize_cmd: xargs -aFILE and -0a FILE keep FILE as input"
 OUT=$(normalize_cmd "xargs -alist.txt cat"); OUT2=$(normalize_cmd "xargs -0a list.txt cat")
 [ "$OUT|$OUT2" = "cat < list.txt|cat < list.txt" ] && pass || fail "got: '$OUT' '$OUT2'"
 
+
+# --- 4.5.5: sc_extra_into, the add-only second reading (lib-cmd-extra.sh) ------------------------
+X=$(mktemp -d)
+cp -R "$REPO_DIR/hooks" "$X/nolib"; rm -f "$X/nolib/lib-cmd-extra.sh"
+# both <hooks folder> <command> -> released segments, the missed ones on lines of their own, then _SC_XC
+both() {
+  ( . "$1/cmd-normalize.sh"
+    c=$(normalize_cmd "$2"); s=$(split_segments "$c")
+    sc_extra_into "$2" "$s" "$c"
+    printf '%s%s|%s' "$s" "${_SC_XS:+$'\n'$_SC_XS}" "$_SC_XC" )
+}
+xrow() { # hooks folder, name, command, literal expected
+  begin_test "second reading: $2"
+  local got; got=$(both "$1" "$3")
+  [ "$got" = "$4" ] && pass || fail "got: $(printf '%q' "$got")"
+}
+H1="$REPO_DIR/hooks"
+
+# Helper missing: byte for byte what the released splitter gives.
+xrow "$X/nolib" "no helper file: plain command" 'ls -la' 'ls -la|'
+xrow "$X/nolib" "no helper file: wrapper after a separator" 'true; env E=1 rm -r /etc' $'true\nE=1 rm -r /etc|'
+xrow "$X/nolib" "no helper file: escaped quote" "echo it\\'s; rm -r /etc" "echo it\\'s; rm -r /etc|"
+xrow "$X/nolib" "no helper file: backtick value" 'E=`date +%s`; git reset --hard' $'+%s`; git reset --hard ; date +%s|'
+xrow "$X/nolib" "no helper file: quoted separators" 'git commit -m "don'\''t; rm -rf /" && git status' $'git commit -m "don\'t; rm -rf /"\ngit status|'
+xrow "$X/nolib" "no helper file: loop" 'for f in a b; do echo "$f"; done' $'f in a b\necho "$f"\ndone|'
+
+# Helper present: the released segments come first and unchanged, the missed ones follow.
+xrow "$H1" "nothing to add: same bytes" 'ls -la' 'ls -la|'
+xrow "$H1" "nothing to add: quoted separators" 'git commit -m "don'\''t; rm -rf /" && git status' $'git commit -m "don\'t; rm -rf /"\ngit status|'
+xrow "$H1" "appends the command behind an escaped quote" "echo it\\'s; rm -r /etc" "echo it\\'s; rm -r /etc"$'\n'"echo it\\'s"$'\n''rm -r /etc|'
+xrow "$H1" "appends the command behind a wrapper" 'true; env E=1 rm -r /etc' $'true\nE=1 rm -r /etc\nrm -r /etc|'
+# Windows: python writes CRLF and awk drops the CR on input. The second reading keeps every character.
+mkdir -p "$X/crlf"
+printf '#!/bin/bash\nset -o pipefail\n"%s" "$@" | sed $'"'"'s/$/\\r/'"'"'\n' "$(type -P python3)" > "$X/crlf/python3"
+printf '#!/bin/bash\nset -o pipefail\ntr -d "\\r" | "%s" "$@"\n' "$(type -P awk)" > "$X/crlf/awk"; chmod +x "$X/crlf/python3" "$X/crlf/awk"
+_oldpath=$PATH; PATH="$X/crlf:$PATH"
+xrow "$H1" "CRLF python: the command behind a wrapper" 'true; env E=1 rm -r /etc' $'true\nE=1 rm -r /etc\nrm -r /etc|'
+PATH=$_oldpath
+
+# Anything wrong with awk: nothing is appended.
+for _b in 'no awk:return 127' 'awk crashes:return 2' 'awk prints nothing:return 0' 'awk prints garbage:echo hello; echo "rm -rf /"' \
+          'awk is killed:return 137' 'awk prints part and fails:echo K; echo ls; return 1'; do
+  begin_test "second reading: ${_b%%:*}: nothing appended, returns 0"
+  got=$( . "$H1/cmd-normalize.sh"
+         eval "awk() { ${_b#*:}; }"
+         sc_extra_into "echo it\\'s; rm -r /etc" "echo it\\'s; rm -r /etc" "echo it\\'s; rm -r /etc"; printf '%s|%s|%s' $? "$_SC_XS" "$_SC_XC" )
+  [ "$got" = '0||' ] && pass || fail "got: $(printf '%q' "$got")"
+done
+
+# Caps: _SC_XC says the reading is incomplete.
+cap() { # command -> "<_SC_XC>:<number of appended segments>"
+  ( . "$H1/cmd-normalize.sh"; sc_extra_into "$1" "$1" "$1"
+    n=0; while IFS= read -r l; do [ -n "$l" ] && n=$((n + 1)); done <<< "$_SC_XS"; printf '%s:%s' "$_SC_XC" "$n" )
+}
+many() { local i=0; while [ "$i" -lt "$2" ]; do printf "$1" "$i"; i=$((i + 1)); done; }
+crow() { # name, command, literal expected
+  begin_test "second reading cap: $1"
+  local got; got=$(cap "$2")
+  [ "$got" = "$3" ] && pass || fail "got $got"
+}
+_H="echo it\\'s; "
+crow "16 rm segments are kept" "$_H$(many 'rm f%d; ' 16)" ':17'
+crow "the 17th rm is a cap" "$_H$(many 'rm f%d; ' 17)" '1:17'
+crow "the 81st git is a cap" "$_H$(many 'git log -%d; ' 81)" '1:81'
+crow "the 301st segment is a cap" "$_H$(many 'true a%d; ' 301)" '1:300'
+crow "over 32768 characters: not read, the cap flag is set (git-safety.sh asks)" "$_H$(printf '%033000d' 0)" '1:0'
+begin_test "second reading cap: a raised SUPERCHARGER_GUARD_MAX_WORK is read to that size"
+got=$(SUPERCHARGER_GUARD_MAX_WORK=40000 cap "$_H$(printf '%033000d' 0); ls")
+[ "$got" = ':3' ] && pass || fail "got $got"
+rm -rf "$X"
+
 report

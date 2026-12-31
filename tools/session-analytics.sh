@@ -95,7 +95,10 @@ if [ -z "$FILE_LIST" ] && [ "$SHOW_SUBAGENTS" = false ]; then
 fi
 
 if [ -n "$FILE_LIST" ]; then
-SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
+# A list that starts with a dash-led slug (-x-proj|C:/...) is rewritten by Git
+# Bash on its way to native python. The paths are already native: leave it alone.
+SC_HOOKS="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
+MSYS2_ENV_CONV_EXCL="SUPERCHARGER_FILE_LIST${MSYS2_ENV_CONV_EXCL:+;$MSYS2_ENV_CONV_EXCL}" \
 SUPERCHARGER_FILE_LIST="$FILE_LIST" SUPERCHARGER_DAYS="$DAYS" python3 << 'PYEOF'
 import os, json, sys, time
 from datetime import datetime

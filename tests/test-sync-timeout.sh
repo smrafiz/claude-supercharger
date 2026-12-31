@@ -44,9 +44,9 @@ print(','.join(str(x) for x in sorted(sync))+' | '+','.join(str(x) for x in sort
 
 echo "=== Sync Hook Timeout Tests ==="
 
-begin_test "non-Windows keeps the 15s blocking cap"
+begin_test "non-Windows caps: 15s, 30s for blocking guards"
 R=$(emit "macos" "")
-[ "${R%% *}" = "15" ] && pass || fail "expected sync=15, got: $R"
+[ "${R%% *}" = "15,30" ] && pass || fail "expected sync=15,30, got: $R"
 
 begin_test "Windows raises the blocking cap to 60s"
 R=$(emit "windows" "")
@@ -76,5 +76,53 @@ case "${R%% *}" in
   *,*) fail "mixed sync timeouts on windows: ${R%% *}" ;;
   *)   pass ;;
 esac
+
+# Blocking guards (registered with `block`) get 30s; see them through onFailure.
+emit_tiers() { # platform, override, onfailure -> "block=<set> other=<set> safety=<n>"
+  local plat="$1" override="$2" onf="$3" out
+  setup_test_home >/dev/null 2>&1
+  mkdir -p "$HOME/.claude"; echo '{}' > "$HOME/.claude/settings.json"
+  (
+    PLATFORM="$plat"
+    [ -n "$override" ] && SUPERCHARGER_SYNC_TIMEOUT="$override"
+    SUPERCHARGER_ONFAILURE="$onf"
+    export PLATFORM SUPERCHARGER_SYNC_TIMEOUT SUPERCHARGER_ONFAILURE
+    source "$REPO_DIR/lib/hooks.sh"
+    merge_hooks_into_settings "full" "true"
+  ) >/dev/null 2>&1
+  out=$(python3 -c "
+import json, sys
+d=json.load(open(sys.argv[1]))['hooks']
+blk=set(); oth=set(); saf=set()
+for ev,entries in d.items():
+    for e in entries:
+        for h in e.get('hooks',[]):
+            if '/safety.sh' in h.get('command',''):
+                saf.add(h.get('timeout'))
+            if h.get('async') or h.get('asyncRewake'):
+                continue
+            (blk if h.get('onFailure') == 'block' else oth).add(h.get('timeout'))
+j=lambda s: ','.join(str(x) for x in sorted(s))
+print('block='+j(blk)+' other='+j(oth)+' safety='+j(saf))
+" "$HOME/.claude/settings.json" 2>/dev/null)
+  teardown_test_home >/dev/null 2>&1
+  printf '%s' "$out"
+}
+
+begin_test "non-Windows: blocking guards get 30s, other sync hooks keep 15s"
+R=$(emit_tiers "macos" "" "1")
+[ "$R" = "block=30 other=15 safety=30" ] && pass || fail "got: $R"
+
+begin_test "non-Windows without onFailure support: safety.sh still gets 30s"
+R=$(emit_tiers "macos" "" "0")
+[ "$R" = "block= other=15,30 safety=30" ] && pass || fail "got: $R"
+
+begin_test "Windows: both sync tiers stay at 60s"
+R=$(emit_tiers "windows" "" "1")
+[ "$R" = "block=60 other=60 safety=60" ] && pass || fail "got: $R"
+
+begin_test "SUPERCHARGER_SYNC_TIMEOUT overrides the blocking guards too"
+R=$(emit_tiers "macos" "45" "1")
+[ "$R" = "block=45 other=45 safety=45" ] && pass || fail "got: $R"
 
 report

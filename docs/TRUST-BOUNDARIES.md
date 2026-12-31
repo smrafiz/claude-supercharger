@@ -33,6 +33,22 @@ Once loaded, a skill is instructions Claude follows; the normal guards still jud
 tool call those instructions lead to. Turn the integrity check off with
 `SUPERCHARGER_SKILL_LOCK=0`.
 
+### Commands a skill runs while it loads
+
+A skill or slash command can carry shell commands (`` !`cmd` ``) that Claude Code runs
+while loading it, before Claude reads the result. These do not fire `PreToolUse`. On Claude
+Code 2.1.332 or later, the installer puts the Bash guards on the event that does fire
+(`PreSkillShellCommand`): 12 in full mode, 8 in safe mode. Advice and bookkeeping hooks
+stay off it.
+
+Nobody can be asked while a skill loads, so a command a guard would ask about is blocked.
+The skill still loads, and Claude can run the command as a normal Bash call, where you get
+the prompt.
+
+After a Claude Code upgrade, run `/sc-update` so the entries are added. `claude-check`
+says whether they are there. `SUPERCHARGER_SKILL_SHELL=0` leaves them out. The plugin
+edition does not register this event.
+
 ## Agent definitions and subagents
 
 - `agent-poisoning-scanner` scans `~/.claude/agents/<name>.md` when the `Agent` tool

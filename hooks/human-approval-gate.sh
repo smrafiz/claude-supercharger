@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Human Approval Gate
-# Event: PreToolUse | Matcher: Bash,PowerShell
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash,PowerShell
 # Soft gate: denies high-risk commands with an approval code; only the user's prompt grants.
 # Also runs on UserPromptSubmit (the user's grant). Unlike safety.sh (permanent
 # block), the user can allow it, but only by typing `approve <code> [30m|2h]` in a

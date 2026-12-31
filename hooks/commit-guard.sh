@@ -10,6 +10,7 @@
 # conventional-format parse, then the staged-diff secret scan which forks git).
 # Disable: SUPERCHARGER_COMMIT_SECRET_GUARD=0  |  SUPERCHARGER_FOCUSED_TEST_GUARD=0  |  SUPERCHARGER_COMMIT_CODE_SCAN=0
 #          SUPERCHARGER_DEFAULT_BRANCH_GUARD=0
+# The "Effect:" line of an ask: SUPERCHARGER_BLAST=0
 set -uo pipefail
 HOOKS_DIR="${BASH_SOURCE[0]%/*}"
 # shellcheck source=hooks/lib-suppress.sh
@@ -43,8 +44,33 @@ _cg_has() {  # TEXT GREP-ARGS... ; call it from this shell, not a subshell: it s
   case $? in 0) return 0 ;; 1) return 1 ;; esac
   _CG_BLIND=1; return 1
 }
+# Every ask of this hook goes through here. The effect line (lib-blast.sh) counts files
+# with no deadline of its own, so it runs apart: 3 s at most, none from 8 s on, and the
+# ask never waits longer for it.
+_cg_ask() {  # REASON [REMEDY] ; returns the status of printing the ask
+  local why="$1" tmp pid end=$((SECONDS + 3)) effect=""
+  # Time and switch first: matching a very long command costs time too.
+  if [ "${SUPERCHARGER_BLAST:-1}" != 0 ] && [ "$SECONDS" -lt 8 ]; then case "$CMD" in *"git push"*|*rm\ -*[rR]*|*rm\ --recursive*)
+    if tmp=$(mktemp 2>/dev/null); then
+      # No stdio of its own: whatever outlives the kill must not hold the pipe.
+      ( . "$HOOKS_DIR/lib-blast.sh" && blast_summary "$CMD" && printf '%s' "$BLAST" > "$tmp" ) >/dev/null 2>&1 </dev/null &
+      pid=$!
+      while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+      else
+        effect=$(cat "$tmp" 2>/dev/null)
+      fi
+      rm -f "$tmp" 2>/dev/null
+    fi ;;
+  esac; fi
+  [ -z "$effect" ] || why="$why  Effect: $effect."
+  # sc_decision must not run the summary again.
+  SUPERCHARGER_BLAST=0
+  sc_decision ask "$why" "${2:-}"
+}
 _cg_blind_ask() {
-  sc_decision ask "grep could not run, so this command, which may be a commit, has NOT been fully checked (secrets, amend, commit trailers).${_CG_AMEND:+ Also: $_CG_AMEND}" "check that grep works in this shell, or confirm if you know the commit is safe."
+  _cg_ask "grep could not run, so this command, which may be a commit, has NOT been fully checked (secrets, amend, commit trailers).${_CG_AMEND:+ Also: $_CG_AMEND}" "check that grep works in this shell, or confirm if you know the commit is safe."
   exit 0
 }
 _cg_has "$CMD" -E '(^|[^a-zA-Z0-9_-])git[[:space:]]+commit([[:space:]]|$)' || {
@@ -59,6 +85,40 @@ init_hook_suppress "$PROJECT_DIR"
 _deny() {  # $1 = reason (plain text) → emit PreToolUse deny + exit 2
   sc_decision deny "$1"
   exit 2
+}
+
+# Staged diff for Check 3 and Check 4. Repo config (external diff, textconv,
+# diff.relative) must not change what is scanned.
+_CG_DIFF=(git -c diff.relative=false diff --cached --unified=0 --no-color --no-ext-diff)
+
+# A configured textconv (UTF-16 is only readable that way) is a second diff, run after
+# the raw one has been scanned, once per commit, under the scan deadline.
+# GIT_CONFIG is unset because `git config` obeys it and `git diff` does not.
+_CG_CONVD=""
+( unset GIT_CONFIG; git -C "$PROJECT_DIR" config --get-regexp '^diff\..*\.textconv$' >/dev/null 2>&1 )
+if [ $? -ne 1 ]; then
+  _CG_CONVD=$(mktemp -d 2>/dev/null) || { _CG_CONVD="${TMPDIR:-/tmp}/commit-conv.$$"; mkdir "$_CG_CONVD" 2>/dev/null; }
+  # Replaces the timing trap of lib-suppress, so it calls that too.
+  trap 'rm -rf "$_CG_CONVD" 2>/dev/null; _emit_hook_timing' EXIT
+  # shellcheck source=hooks/lib-bounded-run.sh
+  . "$HOOKS_DIR/lib-bounded-run.sh"
+fi
+# Writes $_CG_CONVD/conv on the first call. Returns git's status, 124 when out of time.
+_cg_convert() {
+  local left=$((9 - SECONDS)) rc=124
+  if [ ! -f "$_CG_CONVD/rc" ]; then
+    : > "$_CG_CONVD/conv"
+    if [ "$left" -gt 0 ]; then
+      rc=0
+      sc_bounded_run "$left" "${_CG_DIFF[@]}" --textconv > "$_CG_CONVD/conv" 2>/dev/null || rc=$?
+    fi
+    echo "$rc" > "$_CG_CONVD/rc"
+  fi
+  return "$(cat "$_CG_CONVD/rc")"
+}
+# `+++ ` is a file header only between `diff ` and `@@`; inside a hunk it is content.
+_cg_added() {
+  LC_ALL=C awk '/^diff /{h=1; next} /^@@/{h=0; next} !h && /^\+/{print substr($0, 2)}'
 }
 
 # ─── Amend of a commit a remote branch already holds ─────────────────────────
@@ -94,8 +154,9 @@ if ! check_hook_disabled "commit-coauthor-guard"; then
       # -F <file> / --file=<file>: the message lives in the file.
       if [[ "$CMD" =~ (^|[[:space:]])(-F|--file)[=[:space:]]+[\"\']?([^\"\'[:space:];&|]+) ]]; then
         _ca_f="${BASH_REMATCH[3]}"
-        case "$_ca_f" in /*) ;; *) _ca_f="$PROJECT_DIR/$_ca_f" ;; esac
-        [ -f "$_ca_f" ] && _ca_msg="$_ca_msg"$'\n'"$(head -c 65536 "$_ca_f" 2>/dev/null)"
+        case "$_ca_f" in /*) ;; \~/*) _ca_f="${HOME:-}/${_ca_f#??}" ;; *) _ca_f="$PROJECT_DIR/$_ca_f" ;; esac
+        # Both ends: trailers sit last, and a long message is not read whole.
+        [ -f "$_ca_f" ] && _ca_msg="$_ca_msg"$'\n'"$(head -c 65536 "$_ca_f" 2>/dev/null)"$'\n'"$(tail -c 65536 "$_ca_f" 2>/dev/null)"
       fi
       _ca_ai='co-authored-by:[^[:cntrl:]]*(claude|anthropic|openai|chatgpt|gpt-?[0-9]|copilot|cursor|codeium|windsurf|gemini|codex|devin|aider|sourcegraph|cody|tabnine|codewhisperer|amazon q|jules|kiro|\[bot\]|noreply@(anthropic|openai)\.com)'
       if { [ "$_ca_mode" = all ] && _cg_has "$_ca_msg" -iE 'co-authored-by:'; } \
@@ -109,70 +170,27 @@ fi
 
 # ─── Check 2: Conventional Commit format (opt-in via .conventional-commits) ──
 if [ -f "$SUPERCHARGER_STATE/.conventional-commits" ] && ! check_hook_disabled "commit-check"; then
-  # shellcheck source=hooks/cmd-normalize.sh
-  source "$HOOKS_DIR/cmd-normalize.sh"
-  _CC_CMD=$(normalize_cmd "$CMD")
-
-  # Find the first `git commit` segment (handles `safe && git commit ...`).
-  _CC_SEGS=$(split_segments "$_CC_CMD"); [ -z "$_CC_SEGS" ] && _CC_SEGS="$_CC_CMD"
-  _CC_SEG=""
-  while IFS= read -r _seg; do
-    if printf '%s\n' "$_seg" | grep -qE '^git commit([[:space:]]|$)'; then _CC_SEG="$_seg"; break; fi
-  done <<< "$_CC_SEGS"
-
-  # Only validate when we found a real commit segment that isn't --amend.
-  if [ -n "$_CC_SEG" ] && ! printf '%s\n' "$_CC_SEG" | grep -qE '(^|[[:space:]])--amend([[:space:]]|$)'; then
-    # The line-based iterator cuts a heredoc or a multi-line -m message at its first
-    # newline, which left MSG empty and skipped the check. Parse the full command from
-    # its first `git commit` on.
-    # The subject can also come from a file: -F/--file <path>, or -m "$(cat <path>)".
-    # -F was never read, so any subject passed (2026-11-06, real). Any other $( ) or
-    # backtick is computed at run time and unknowable here: skipped, not checked as
-    # the literal "$(...)", which blocked valid commits.
-    MSG=$(COMMIT_CMD="$CMD" COMMIT_CWD="$PROJECT_DIR" python3 -c "
-import os, re
-cmd = os.environ['COMMIT_CMD']
-def readmsg(p):
-    # ~ from \$HOME, not expanduser (which reads %USERPROFILE% on Windows).
-    if p == '~' or p.startswith('~/'):
-        p = os.environ.get('HOME', '') + p[1:]
-    try:
-        with open(os.path.join(os.environ.get('COMMIT_CWD') or '.', p)) as fh:
-            return fh.read(65536)
-    except Exception:
-        return ''
-
-g = re.search(r'\bgit\s+commit\b', cmd)
-cmd = cmd[g.start():] if g else cmd
-heredoc = re.search(r\"<<'?EOF'?\s*\n(.+?)\nEOF\b\", cmd, re.DOTALL)
-if heredoc:
-    lines = [l.strip() for l in heredoc.group(1).splitlines() if l.strip()]
-    print(lines[0] if lines else '')
-else:
-    # -m may be bundled with other short flags: -qm, -am, -qam (all real).
-    m = re.search(r\"(?:^|\s)-[a-zA-Z]*m\s+([\\\"'])(.+?)\\1\", cmd, re.DOTALL)
-    f = re.search(r\"(?:^|\s)(?:-[a-zA-Z]*F\s*|--file[=\s]+)([\\\"']?)([^\s\\\"']+)\\1\", cmd)
-    body = ''
-    if m:
-        body = m.group(2)
-        c = re.fullmatch(r\"\\\$\(\s*cat\s+([\\\"']?)([^\s\\\"'()]+)\\1\s*\)\", body.strip())
-        if c:
-            body = readmsg(c.group(2))
-        elif '\$(' in body or '\`' in body:
-            body = ''
-    elif f and f.group(2) != '-':
-        body = readmsg(f.group(2))
-    first = [l.strip() for l in body.splitlines() if l.strip()]
-    print(first[0] if first else '')
-" 2>/dev/null || echo "")
+  # One parser call: normalising and splitting the command cost a fork per segment, and
+  # a long chain outlasted the hook timeout before the secret scan ran.
+  # The parser may take 3 s and the secret scan needs the rest of the 15 s: with 5 s
+  # already gone, do not start it, and treat the subject as unknown.
+  MSG=""
+  if [ "$SECONDS" -lt 5 ]; then
+    MSG=$(printf '%s\n' "$CMD" | python3 "$HOOKS_DIR/commit-message-detect.py" "$PROJECT_DIR" 2>/dev/null) || MSG=""
+  fi
+  if [ -n "$MSG" ]; then
     # Per-repo: `git config supercharger.commitTypes "words notes"` adds types for
     # this repo; the value `off` turns the check off for it. Tokens outside
     # [a-z0-9-] are dropped, so the value can't reshape the regex.
     _CC_REPO=$(git -C "$PROJECT_DIR" config --get supercharger.commitTypes 2>/dev/null || true)
-    _CC_EXTRA=$(printf '%s\n' "$_CC_REPO" | tr ',|' '  ' | tr ' ' '\n' | grep -xE '[a-z0-9-]+' | grep -vx off | paste -sd'|' -)
-    if [ -n "$MSG" ] && [ "$_CC_REPO" != off ] && ! printf '%s\n' "$MSG" | grep -qE '^Merge '; then
+    _CC_EXTRA=""; set -f
+    for _t in ${_CC_REPO//[,|]/ }; do
+      case "$_t" in off|*[!a-z0-9-]*) ;; *) _CC_EXTRA="${_CC_EXTRA:+$_CC_EXTRA|}$_t" ;; esac
+    done
+    set +f
+    if [ "$_CC_REPO" != off ] && [[ "$MSG" != "Merge "* ]]; then
       _CC_TYPES="feat|fix|chore|docs|style|refactor|test|perf|ci|build|revert${_CC_EXTRA:+|$_CC_EXTRA}"
-      if ! printf '%s\n' "$MSG" | grep -qE "^(${_CC_TYPES})(\([^)]+\))?!?: .+"; then
+      if ! _cg_has "$MSG" -E "^(${_CC_TYPES})(\([^)]+\))?!?: .+" && [ -z "$_CG_BLIND" ]; then
         echo "" >&2
         echo "Supercharger blocked this commit (conventional-commit format)." >&2
         echo "  Command: $CMD" >&2
@@ -189,6 +207,9 @@ else:
 fi
 
 # ─── Check 3: secret in the staged diff (default ON) ─────────────────────────
+# An ask ends the hook, so what is found here that does not end the scan is only noted,
+# and one ask at the end names all of it.
+_CG_FOCUSED=""
 if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ] || [ "${SUPERCHARGER_FOCUSED_TEST_GUARD:-1}" != "0" ]; then
   ( [ -n "$PROJECT_DIR" ] && [ -d "$PROJECT_DIR" ] && cd "$PROJECT_DIR" 2>/dev/null || exit 0
     git rev-parse --git-dir >/dev/null 2>&1 || exit 0
@@ -200,41 +221,55 @@ if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ] || [ "${SUPERCHARGER_FOCU
     # A failed git or awk is "not scanned", never "nothing staged". What it did print is
     # still scanned: a secret found there is a deny.
     _part=0
-    DIFF=$(git diff --cached --unified=0 --no-color 2>/dev/null) || _part=43
-    [ -z "$DIFF" ] && exit "$_part"
-    ADDED=$(printf '%s\n' "$DIFF" | awk '/^\+\+\+ /{next} /^\+/{sub(/^\+/,""); print}') || _part=43
-    [ -z "$ADDED" ] && exit "$_part"
-    # shellcheck source=hooks/lib-secret-patterns.sh
-    . "$HOOKS_DIR/lib-secret-patterns.sh"
-    _CP=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
-    # An empty pattern is not "no secrets", it is "no patterns" — and
-    # `grep -qE ""` matches EVERY line, so a failed source would deny every
-    # commit in the repo. The load failure is invisible here because the
-    # command substitution above swallows it. Neither verdict is honest:
-    # say the scan did not happen. (write-secret-guard takes `|| exit 0` on
-    # the same lib and fails OPEN — noted, tracked separately.)
-    if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ]; then
-      [ -n "$_CP" ] || exit 43
-      if [ "${#ADDED}" -le 1000000 ]; then
-        sc_text_grep "$ADDED" -E "$_CP"
-      else
-        # About 0.5 s per MB. Past the hook timeout (15 s) the hook is killed and says
-        # nothing at all, so stop at 9 s and ask.
-        printf '%s\n' "$ADDED" 2>/dev/null | grep -qE "$_CP" >/dev/null 2>&1 &
-        _gp=$!
-        while kill -0 "$_gp" 2>/dev/null; do
-          [ "$SECONDS" -lt 9 ] || { kill "$_gp" 2>/dev/null; exit 45; }
-          sleep 0.1
-        done
-        wait "$_gp"
+    _cg_scan() {  # DIFF-TEXT [timed] -> exits this subshell on a secret or an unfinished scan
+      ADDED=$(printf '%s\n' "$1" | _cg_added) || _part=43
+      [ -n "$ADDED" ] || return 0
+      # shellcheck source=hooks/lib-secret-patterns.sh
+      . "$HOOKS_DIR/lib-secret-patterns.sh"
+      _CP=$(IFS='|'; echo "${SECRET_PATTERNS[*]}")
+      # An empty pattern is not "no secrets", it is "no patterns" — and
+      # `grep -qE ""` matches EVERY line, so a failed source would deny every
+      # commit in the repo. The load failure is invisible here because the
+      # command substitution above swallows it. Neither verdict is honest:
+      # say the scan did not happen. (write-secret-guard takes `|| exit 0` on
+      # the same lib and fails OPEN — noted, tracked separately.)
+      if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ]; then
+        [ -n "$_CP" ] || exit 43
+        if [ "${#ADDED}" -le 1000000 ] && [ -z "${2:-}" ]; then
+          sc_text_grep "$ADDED" -E "$_CP"
+        else
+          # About 0.5 s per MB. Past the hook timeout (15 s) the hook is killed and says
+          # nothing at all, so stop at 9 s and ask.
+          printf '%s\n' "$ADDED" 2>/dev/null | grep -qE "$_CP" >/dev/null 2>&1 &
+          _gp=$!
+          while kill -0 "$_gp" 2>/dev/null; do
+            [ "$SECONDS" -lt 9 ] || { kill "$_gp" 2>/dev/null; exit 45; }
+            sleep 0.1
+          done
+          wait "$_gp"
+        fi
+        case $? in 0) exit 42 ;; 1) ;; *) exit 43 ;; esac
       fi
-      case $? in 0) exit 42 ;; 1) ;; *) exit 43 ;; esac
+    }
+    DIFF=$("${_CG_DIFF[@]}" --no-textconv 2>/dev/null) || _part=43
+    [ -z "$DIFF" ] && exit "$_part"
+    _cg_scan "$DIFF"
+    if [ -n "$_CG_CONVD" ]; then
+      _cg_convert
+      case $? in 0) ;; 124) exit 45 ;; *) _part=43 ;; esac
+      _conv=$(cat "$_CG_CONVD/conv")
+      if [ -n "$_conv" ] && [ "$_conv" != "$DIFF" ]; then
+        _cg_scan "$_conv" timed   # little of the deadline may be left
+        DIFF="$DIFF"$'\n'"$_conv"
+      fi
     fi
     [ "$_part" -eq 0 ] || exit "$_part"
     [ "${SUPERCHARGER_FOCUSED_TEST_GUARD:-1}" = "0" ] && exit 0
     # A focused test (it.only, describe.only, fit, fdescribe) left in a JS/TS test file
     # makes the runner skip every other test, and CI still goes green.
-    printf '%s\n' "$DIFF" | awk '/^\+\+\+ /{f=($2 ~ /(test|spec)[^\/]*\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/ || $2 ~ /__tests__\//); next} f && /^\+/' \
+    # The path is the whole rest of the header: git appends a TAB to a name with a
+    # space and quotes an unusual one.
+    printf '%s\n' "$DIFF" | awk '/^diff /{h=1; f=0; next} /^@@/{h=0; next} h && /^\+\+\+ /{p=substr($0, 5); sub(/\t$/, "", p); sub(/"$/, "", p); f=(p ~ /(test|spec)[^\/]*\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/ || p ~ /__tests__\//); next} !h && f && /^\+/' \
       | LC_ALL=C grep -qE '(^|[^A-Za-z0-9_.$])((describe|it|test|context|suite)(\.describe)?\.only|f(it|describe))[[:space:]]*\('
     # Decided by grep's own status.
     case "${PIPESTATUS[2]}" in 0) exit 44 ;; 1) exit 0 ;; *) exit 43 ;; esac )
@@ -246,16 +281,15 @@ if [ "${SUPERCHARGER_COMMIT_SECRET_GUARD:-1}" != "0" ] || [ "${SUPERCHARGER_FOCU
 Committing is not reversible once pushed. Confirm the diff carries no credentials, or re-run once the installation is repaired.${_CG_AMEND:+
 
 Also: $_CG_AMEND}"
-    sc_decision ask "$_CG_R"
+    _cg_ask "$_CG_R"
     exit 0
   fi
   if [ "$_CG_RC" -eq 45 ]; then
-    sc_decision ask "the staged changes are too large to scan in time, so they have NOT been fully checked for secrets or focused tests.${_CG_AMEND:+ Also: $_CG_AMEND}" "commit large data files on their own and check them for credentials, or confirm if you know the content is safe."
+    _cg_ask "the staged changes are too large to scan in time, so they have NOT been fully checked for secrets or focused tests.${_CG_AMEND:+ Also: $_CG_AMEND}" "commit large data files on their own and check them for credentials, or confirm if you know the content is safe."
     exit 0
   fi
   if [ "$_CG_RC" -eq 44 ]; then
-    sc_decision ask "the staged changes add a focused test (.only, fit or fdescribe). The runner then skips every other test and CI still passes.${_CG_AMEND:+ Also: $_CG_AMEND}" "remove the .only (or the f prefix) before committing, or confirm if it is deliberate."
-    exit 0
+    _CG_FOCUSED="the staged changes add a focused test (.only, fit or fdescribe). The runner then skips every other test and CI still passes."
   fi
   if [ "$_CG_RC" -eq 42 ]; then
     echo "[Supercharger] commit-secret-guard: SECRET in staged diff — blocking commit" >&2
@@ -265,13 +299,6 @@ Also: $_CG_AMEND}"
     echo "secrets" > "$SUPERCHARGER_STATE/scope/.scan-alert-${SID}" 2>/dev/null || true
     _deny 'The staged changes introduce a value matching a known secret/credential format (API key, token, private key, or wallet key). Blocking this commit to prevent leaking it into git history. Remove the secret from the staged files (use an env var or a secrets manager), re-stage, and commit again. If this is a false positive, run the commit yourself in the terminal.'
   fi
-fi
-
-[ -n "$_CG_BLIND" ] && _cg_blind_ask
-
-if [ -n "$_CG_AMEND" ]; then
-  sc_decision ask "$_CG_AMEND" "make a new commit instead, or confirm the amend if that remote branch is yours alone"
-  exit 0
 fi
 
 # ─── Check 2b (runs AFTER the secret scan — see below) ───────────────────────
@@ -308,6 +335,7 @@ fi
 #
 # The fork is paid ONLY here, after the `git commit` gate has already matched,
 # so ordinary Bash calls are untouched.
+_CG_BRANCH=""; _DB_ACK=""
 if [ "${SUPERCHARGER_DEFAULT_BRANCH_GUARD:-1}" != "0" ] \
    && ! check_hook_disabled "commit-default-branch"; then
   _db_allow=false
@@ -330,13 +358,10 @@ if [ "${SUPERCHARGER_DEFAULT_BRANCH_GUARD:-1}" != "0" ] \
       _DB_SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null || true)
       _DB_ACK="$SUPERCHARGER_STATE/scope/.default-branch-ack-${_DB_SID:-nosession}${_DB_KEY}"
       if [ ! -f "$_DB_ACK" ]; then
-        mkdir -p "$SUPERCHARGER_STATE/scope" 2>/dev/null || true
-        : > "$_DB_ACK" 2>/dev/null || true
         # v4.1.10: the `if [ -n "$_RSN" ]` this replaces was a fail-open — when
         # the escaping fork failed the guard asked nothing at all and the commit
-        # went to the default branch unremarked. sc_ask cannot fail that way.
-        sc_ask "$(printf 'this commit lands directly on %s, the default branch. Asked once per session per repo.' "$_DB_BRANCH")" \
-          'if deliberate (trunk-based repo, release commit) go ahead; otherwise branch first with `git switch -c <name>`. Silence per project: "allowDefaultBranchCommits": true in .supercharger.json, or SUPERCHARGER_DEFAULT_BRANCH_GUARD=0 everywhere'
+        # went to the default branch unremarked. No fork builds this note.
+        _CG_BRANCH="this commit lands directly on $_DB_BRANCH, the default branch. Asked once per session per repo."
       fi
     fi
   fi
@@ -349,35 +374,78 @@ fi
 # SAME patterns (lib_code_patterns.py) so the two enforcement points can't drift.
 # ASKS (not deny) — like the write-time scanner it may be intentional in a test or
 # security tool. Disable: SUPERCHARGER_COMMIT_CODE_SCAN=0.
+# The content goes to python on stdin: Linux caps one environment string at 128 KB and
+# python then did not start. A scan that crashes or runs out of time is asked about.
+_CV=""; _CG_LATE=""
 if [ "${SUPERCHARGER_COMMIT_CODE_SCAN:-1}" != "0" ]; then
   _CV_TMP=$(mktemp 2>/dev/null) || _CV_TMP="${TMPDIR:-/tmp}/commit-codescan.$$"
+  # In the background: git and awk have no deadline of their own, and a hook killed at
+  # 15 s loses every note above. No stdio of its own, so nothing left over holds the pipe.
   ( [ -n "$PROJECT_DIR" ] && [ -d "$PROJECT_DIR" ] && cd "$PROJECT_DIR" 2>/dev/null || exit 0
     git rev-parse --git-dir >/dev/null 2>&1 || exit 0
-    DIFF=$(git diff --cached --unified=0 --no-color 2>/dev/null || true)
+    DIFF=$("${_CG_DIFF[@]}" --no-textconv 2>/dev/null || true)
     [ -z "$DIFF" ] && exit 0
-    ADDED=$(printf '%s\n' "$DIFF" | awk '/^\+\+\+ /{next} /^\+/{sub(/^\+/,""); print}')
+    if [ -n "$_CG_CONVD" ]; then
+      _cg_convert
+      _conv=$(cat "$_CG_CONVD/conv")
+      [ "$_conv" = "$DIFF" ] || DIFF="$DIFF"$'\n'"$_conv"
+    fi
+    ADDED=$(printf '%s\n' "$DIFF" | _cg_added)
     [ -z "$ADDED" ] && exit 0
-    ADDED_CODE="$ADDED" HOOKS_DIR="$HOOKS_DIR" python3 > "$_CV_TMP" 2>/dev/null <<'PYEOF'
-import os, sys
-sys.path.insert(0, os.environ.get('HOOKS_DIR', ''))
-try:
-    import lib_code_patterns
-except Exception:
-    sys.exit(0)
-hits = lib_code_patterns.scan_content(os.environ.get('ADDED_CODE', ''))
+    _left=$((10 - SECONDS))
+    [ "$_left" -gt 0 ] || exit 47
+    # The deadline is a C thread: it ends a regex that holds the GIL.
+    printf '%s\n' "$ADDED" 2>/dev/null | HOOKS_DIR="$HOOKS_DIR" CV_LIMIT="$_left" python3 -c '
+import faulthandler, os, sys
+faulthandler.dump_traceback_later(float(os.environ["CV_LIMIT"]), exit=True, file=open(os.devnull, "w"))
+sys.path.insert(0, os.environ.get("HOOKS_DIR", ""))
+import lib_code_patterns
+hits = lib_code_patterns.scan_content(sys.stdin.buffer.read().decode("utf-8", "replace"))
 if hits:
-    print(' | '.join(hits[:3]))
-PYEOF
-  )
+    sys.stdout.buffer.write((" | ".join(hits[:3]) + "\n").encode("utf-8"))
+' > "$_CV_TMP" 2>/dev/null
+    # 126, 127 and 49 (the Windows Store stub, 9009): no python here to run it. Asking
+    # would ask on every commit.
+    case "${PIPESTATUS[1]}" in 0|49|126|127) exit 0 ;; *) exit 47 ;; esac ) >/dev/null 2>&1 </dev/null &
+  _cv_pid=$!
+  while kill -0 "$_cv_pid" 2>/dev/null; do
+    # An ignored TERM is inherited from the caller; KILL follows so the wait ends.
+    [ "$SECONDS" -lt 11 ] || { kill "$_cv_pid" 2>/dev/null; sleep 0.2; kill -9 "$_cv_pid" 2>/dev/null; break; }
+    sleep 0.1
+  done
+  wait "$_cv_pid" 2>/dev/null \
+    || _CG_LATE="insecure code not checked: the code scan crashed or ran out of time."
   _CV=$(cat "$_CV_TMP" 2>/dev/null); rm -f "$_CV_TMP" 2>/dev/null
-  if [ -n "$_CV" ]; then
-    SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null || true); [ -z "$SID" ] && SID="default"
-    mkdir -p "$SUPERCHARGER_STATE/scope" 2>/dev/null || true
-    echo "code" > "$SUPERCHARGER_STATE/scope/.scan-alert-${SID}" 2>/dev/null || true
-    echo "[Supercharger] commit-guard: code-vuln pattern in staged diff — ask" >&2
-    _MSG="The staged changes introduce potentially insecure code pattern(s): ${_CV}. These may be intentional (test fixtures, a security tool) — if so, confirm and commit. Otherwise review before it lands in git history. (Disable: SUPERCHARGER_COMMIT_CODE_SCAN=0)"
-    sc_decision ask "$_MSG"
-    exit 0
+  # Reached only with Check 3 off: it asks about a failed or slow textconv itself.
+  _rc=""; [ -z "$_CG_CONVD" ] || _rc=$(cat "$_CG_CONVD/rc" 2>/dev/null)
+  if [ -n "$_rc" ] && [ "$_rc" != 0 ]; then
+    _CG_LATE="the staged changes could not be converted (textconv failed or took too long), so they have NOT been fully checked for insecure code."
+  fi
+fi
+
+# ─── One ask: the most severe finding leads, every other one is appended ──────
+_CG_ASK=""; _CG_WAY=""
+_cg_note() {  # REASON REMEDY ; an empty reason is no finding
+  [ -n "$1" ] || return 0
+  if [ -z "$_CG_ASK" ]; then _CG_ASK="$1"; _CG_WAY="$2"; else _CG_ASK="$_CG_ASK Also: $1"; fi
+}
+if [ -n "$_CV" ]; then
+  SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null || true); [ -z "$SID" ] && SID="default"
+  mkdir -p "$SUPERCHARGER_STATE/scope" 2>/dev/null || true
+  echo "code" > "$SUPERCHARGER_STATE/scope/.scan-alert-${SID}" 2>/dev/null || true
+  echo "[Supercharger] commit-guard: code-vuln pattern in staged diff — ask" >&2
+  _cg_note "The staged changes introduce potentially insecure code pattern(s): ${_CV}. These may be intentional (test fixtures, a security tool) — if so, confirm and commit. Otherwise review before it lands in git history. (Disable: SUPERCHARGER_COMMIT_CODE_SCAN=0)" ""
+fi
+_cg_note "$_CG_FOCUSED" "remove the .only (or the f prefix) before committing, or confirm if it is deliberate."
+_cg_note "${_CG_BLIND:+grep could not run, so this command, which may be a commit, has NOT been fully checked (secrets, amend, commit trailers).}" "check that grep works in this shell, or confirm if you know the commit is safe."
+_cg_note "$_CG_AMEND" "make a new commit instead, or confirm the amend if that remote branch is yours alone"
+_cg_note "$_CG_BRANCH" 'if deliberate (trunk-based repo, release commit) go ahead; otherwise branch first with `git switch -c <name>`. Silence per project: "allowDefaultBranchCommits": true in .supercharger.json, or SUPERCHARGER_DEFAULT_BRANCH_GUARD=0 everywhere'
+_cg_note "$_CG_LATE" "confirm if you know the content is safe."
+if [ -n "$_CG_ASK" ]; then
+  [ -z "$_CG_BRANCH" ] || mkdir -p "$SUPERCHARGER_STATE/scope" 2>/dev/null || true
+  # Recorded as asked only once the ask is out: a hook killed before that asks again.
+  if _cg_ask "$_CG_ASK" "$_CG_WAY" && [ -n "$_CG_BRANCH" ]; then
+    : > "$_DB_ACK" 2>/dev/null || true
   fi
 fi
 

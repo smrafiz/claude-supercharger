@@ -46,9 +46,16 @@ if [ -z "$UNQUOTED" ]; then pass; else fail "unquoted plugin-root: $UNQUOTED"; f
 begin_test "hooks.json: registration count matches get_hooks_for_mode (no drift)"
 # shellcheck source=lib/hooks.sh
 . "$REPO_DIR/lib/hooks.sh"
-TUPLES=$(SUPERCHARGER_EMIT_ALL=1 get_hooks_for_mode "full" "true" '"${CLAUDE_PLUGIN_ROOT}"/hooks' | grep -c .)
+# The installer-only PreSkillShellCommand entries are not part of the plugin file.
+TUPLES=$(SUPERCHARGER_EMIT_ALL=1 get_hooks_for_mode "full" "true" '"${CLAUDE_PLUGIN_ROOT}"/hooks' | grep -v '^PreSkillShellCommand|' | grep -c .)
 ENTRIES=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print(sum(len(v) for v in d['hooks'].values()))" "$HOOKS_JSON")
 if [ "$TUPLES" = "$ENTRIES" ]; then pass; else fail "tuples=$TUPLES json=$ENTRIES"; fi
+
+begin_test "R10 hooks.json has no PreSkillShellCommand entry and equals the generator's output"
+# One fixed file cannot be version-gated, so the plugin edition leaves the event out.
+if ! grep -q 'PreSkillShellCommand' "$REPO_DIR/hooks/hooks.json" \
+   && bash "$REPO_DIR/tools/gen-plugin-hooks.sh" --check >/dev/null 2>&1; then pass
+else fail "event present or hooks.json stale"; fi
 
 begin_test "hooks.json: async / asyncRewake flags survive the emit"
 if python3 -c "
@@ -112,10 +119,23 @@ import json, sys
 d=json.load(open(sys.argv[1]))
 flat=[h for es in d['hooks'].values() for e in es for h in e.get('hooks',[])]
 for h in flat:
-    want = 120 if (h.get('async') or h.get('asyncRewake')) else 15
+    want = 120 if (h.get('async') or h.get('asyncRewake')) else (30 if h.get('onFailure') == 'block' else 15)
     assert h.get('timeout') == want, (h['command'], h.get('timeout'), want)
 assert any(h['timeout'] == 15 for h in flat) and any(h['timeout'] == 120 for h in flat)
 " "$HOOKS_JSON" 2>/dev/null; then pass; else fail "timeout tier wrong for at least one hook"; fi
+
+begin_test "hooks.json: onFailure block guards get 30s, other sync hooks 15s, async 120s"
+if python3 -c "
+import json, sys
+d=json.load(open(sys.argv[1]))
+flat=[h for es in d['hooks'].values() for e in es for h in e.get('hooks',[])]
+sync=[h for h in flat if not (h.get('async') or h.get('asyncRewake'))]
+assert set(h.get('timeout') for h in sync if h.get('onFailure') == 'block') == {30}
+assert set(h.get('timeout') for h in sync if h.get('onFailure') != 'block') == {15}
+assert set(h.get('timeout') for h in flat if h not in sync) == {120}
+saf=[h.get('timeout') for h in flat if '/safety.sh' in h.get('command','')]
+assert saf and set(saf) == {30}, saf
+" "$HOOKS_JSON" 2>/dev/null; then pass; else fail "blocking guard tier is not 30/15/120"; fi
 
 # The real CLI validator only runs where it is installed — but the ASSERTION is
 # always emitted. v2.24.11: `begin_test` used to live inside the `if`, so on a

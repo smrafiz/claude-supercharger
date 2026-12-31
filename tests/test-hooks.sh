@@ -2655,6 +2655,64 @@ git -C "$_CC_REPO" config supercharger.commitTypes off
 assert_exit_code 0 $? && pass
 rm -rf "$_CC_REPO"
 
+# Command-text rows: the subject is read from the commit itself, not from other text in
+# the command (a heredoc elsewhere, a later -m, a comment).
+_CC_T=$(mktemp -d); mkdir -p "$_CC_T/w" "$_CC_T/bin"
+printf 'fix: ok\n' > "$_CC_T/w/good.txt"; printf 'wip\n' > "$_CC_T/w/my msg.txt"; : > "$_CC_T/w/zz"
+# _cc ID WANT(DENY|ASK|SILENT) COMMAND [NAME=VALUE for the hook]
+_cc() {
+  local out rc v
+  begin_test "commit-check: $1 -> $2"
+  out=$(printf '%s' "$3" | jq -Rs --arg d "$_CC_T/w" '{tool_name:"Bash",tool_input:{command:.},cwd:$d,session_id:"cc"}' > "$_CC_T/payload"
+    env SUPERCHARGER_DEFAULT_BRANCH_GUARD=0 ${4:+"$4"} bash "$COMMIT_CHECK" 2>/dev/null < "$_CC_T/payload"); rc=$?
+  case "$rc:$out" in 2:*'"deny"'*) v=DENY ;; 0:*'"ask"'*) v=ASK ;; 0:) v=SILENT ;; *) v="rc=$rc" ;; esac
+  _CC_OUT="$out"
+  [ "$v" = "$2" ] && pass || fail "got $v"
+}
+_cc "C1 heredoc in a later command" SILENT $'git commit -m "fix: a" && gh pr create --body "$(cat <<\'EOF\'\nSummary of work\nEOF\n)"'
+_cc "C2 commit text inside an earlier heredoc" SILENT $'cat > n.md <<\'EOF\'\nrun git commit -m "wip" now\nEOF\ngit commit -m "fix: a"'
+_cc "C3 -F, then a heredoc" SILENT $'git commit -F good.txt && cat > x <<\'EOF\'\nNotes\nEOF'
+_cc "C4 --message, then a heredoc" SILENT $'git commit --message "fix: x" && cat > x <<\'EOF\'\nNotes\nEOF'
+_cc "C5 -m of a later git tag" SILENT 'git commit --no-edit && git tag -a v1 -m "v1"'
+_cc "C6 -m inside a comment" SILENT 'git commit -F good.txt # -m "wip"'
+_cc "C7 -m \$MSG" SILENT 'git commit -m "$MSG"'
+_cc "C8 type from a variable" SILENT 'git commit -m "${T}: x"'
+_cc "C9 bad subject, later heredoc with a good one" DENY $'git commit -m "wip" && cat > x <<\'EOF\'\nfix: y\nEOF'
+_cc "C10 --message=" DENY 'git commit --message="wip"'
+_cc "C11 -m with no space" DENY 'git commit -m"wip"'
+_cc "C12 heredoc marker other than EOF" DENY $'git commit -m "$(cat <<\'MSG\'\nwip\nMSG\n)"'
+_cc "C13 <<- heredoc" DENY $'git commit -m "$(cat <<-EOF\n\twip\n\tEOF\n)"'
+_cc "C14 -F with a quoted name" DENY 'git commit -F "my msg.txt"'
+_cc "C15 quotes in a heredoc subject" SILENT $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s "q"\n\nbody\nEOF\n)"'
+_cc "C16 -F - heredoc with a good subject" SILENT $'git commit -F - <<\'EOF\' && git push\nfix: x\nEOF'
+_cc "C17 -F - heredoc with a bad subject" DENY $'git commit -F - <<\'EOF\'\nwip\nEOF'
+_cc "C18 CRLF line ends" DENY $'git commit -F - <<\'EOF\'\r\nwip\r\nEOF\r\n'
+_CC_GREP=$(type -P grep)
+printf '#!/bin/sh\ncase "$*" in *"feat|fix"*) exit 2 ;; esac\nexec "%s" "$@"\n' "$_CC_GREP" > "$_CC_T/bin/grep"; chmod +x "$_CC_T/bin/grep"
+_cc "C19 grep fails on the types regex" ASK "git commit -m 'fix: x'" "PATH=$_CC_T/bin:$PATH"
+begin_test "commit-check: C19 says grep could not run, not a format finding"
+case "$_CC_OUT" in *conventional*) fail "$_CC_OUT" ;; *"grep could not run"*) pass ;; *) fail "$_CC_OUT" ;; esac
+git -C "$_CC_T/w" init -q; git -C "$_CC_T/w" config supercharger.commitTypes words
+printf '#!/bin/sh\ncase "$*" in *a-z0-9-*) exit 2 ;; esac\nexec "%s" "$@"\n' "$_CC_GREP" > "$_CC_T/bin/grep"
+_cc "C20 a repo type does not need grep to be read" SILENT "git commit -m 'words: x'" "PATH=$_CC_T/bin:$PATH"
+rm -f "$_CC_T/bin/grep"
+git -C "$_CC_T/w" config supercharger.commitTypes '* words'
+_cc "C21 commitTypes is not glob-expanded" DENY "git commit -m 'zz: x'"
+# One environment string is capped at 128 KB on Linux; the shim gives macOS the same cap.
+printf '#!/bin/sh\n[ "${#COMMIT_CMD}" -le 131070 ] || exit 126\nexec "%s" "$@"\n' "$(type -P python3)" > "$_CC_T/bin/python3"; chmod +x "$_CC_T/bin/python3"
+_cc "C22 140 KB command" DENY "git commit -m 'wip"$'\n\n'"$(head -c 140000 /dev/zero | tr '\0' a)'" "PATH=$_CC_T/bin:$PATH"
+rm -f "$_CC_T/bin/python3"
+git -C "$_CC_T/w" config --unset supercharger.commitTypes
+printf 'k = "%s%s"\n' AKIA IOSFODNN7EXAMPLE > "$_CC_T/w/k.py"; git -C "$_CC_T/w" add k.py
+SECONDS=0
+_cc "C23 500 chained commands, staged key" DENY "$(printf 'true; %.0s' {1..500})git commit -m \"fix: x\""
+_CC_S=$SECONDS
+case "${OSTYPE:-}" in msys*|cygwin*) ;; *)
+  begin_test "commit-check: C23 answers inside the 15 s hook timeout"
+  [ "$_CC_S" -lt 15 ] && pass || fail "${_CC_S}s" ;;
+esac
+rm -rf "$_CC_T"
+
 begin_test "commit-check: opt-out — invalid commit passes when flag absent"
 rm -f "$HOME/.claude/supercharger/.conventional-commits"
 run_hook "$COMMIT_CHECK" "git commit -m 'fixed stuff'"

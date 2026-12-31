@@ -200,4 +200,72 @@ _CK_OUT=$(_ck_setting '{"maxEffortLevel":')
 printf '%s' "$_CK_OUT" | grep -q 'Paste this if you are asking for help' && pass \
   || fail "doctor did not reach its verdict on malformed settings"
 
+# The installer copies this tool to ~/.claude/claude-check.sh (lib/extras.sh), so
+# there is no ../lib beside it: the version comes from the installed library.
+begin_test "claude-check: the installed copy reports the installed version"
+H=$(_mkinstall 154 0 154)
+mkdir -p "$H/.claude/supercharger/lib"
+printf 'VERSION="9.8.7"\n' > "$H/.claude/supercharger/lib/utils.sh"
+cp "$TOOL" "$H/.claude/claude-check.sh"
+HOME="$H" bash "$H/.claude/claude-check.sh" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' \
+  | grep -q '^Version: 9\.8\.7$' && pass || fail "summary did not report 9.8.7"
+rm -rf "$H"
+
+# With CDPATH set, `cd` to a relative folder prints it, which doubled the script
+# and hooks paths: the tool exited early, or priced every response at the flat
+# rate ($3, not Opus 4.1's $15).
+begin_test "claude-check: CDPATH does not break model pricing"
+H=$(_mkinstall 154 0 154)
+mkdir -p "$H/.claude/projects/p"
+printf '%s\n' '{"type":"assistant","message":{"id":"a","model":"claude-opus-4-1","usage":{"input_tokens":1000000,"output_tokens":0}}}' \
+  > "$H/.claude/projects/p/s.jsonl"
+OUT=$(cd "$REPO_DIR" && HOME="$H" CDPATH="$REPO_DIR" bash tools/claude-check.sh 2>&1)
+printf '%s' "$OUT" | grep -qF '$15.00 across 1 session' && pass \
+  || fail "wrong price: $(printf '%s' "$OUT" | grep 'across')"
+rm -rf "$H"
+
+# --- R14: the event for commands a skill runs while loading (2.1.332+) ---
+# _skill <claude version> <with event: 1|""> -> "<line>|errors <n>"
+_skill() {
+  local h bin out
+  h=$(_mkinstall 3 0 "")
+  if [ -n "$2" ]; then
+    python3 - "$h/.claude/settings.json" "$TAG" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["hooks"]["PreSkillShellCommand"] = [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "/h/safety.sh " + sys.argv[2]}]}]
+json.dump(d, open(sys.argv[1], "w"))
+PY
+  fi
+  bin=$(mktemp -d)
+  printf '#!/bin/sh\n%s\necho "%s (Claude Code)"\n' "${3:-:}" "$1" > "$bin/claude"; chmod +x "$bin/claude"
+  [ -z "${4:-}" ] || { printf '#!/bin/sh\n%s\n' "$4" > "$bin/timeout"; chmod +x "$bin/timeout"; cp "$bin/timeout" "$bin/gtimeout"; }
+  out=$(PATH="$bin:$PATH" _run "$h")
+  printf '%s|errors %s' "$(printf '%s\n' "$out" | grep -o 'Skill shell guards: .*')" \
+    "$(printf '%s\n' "$out" | grep -o ' errors [0-9]*' | tail -1 | tr -dc '0-9')"
+  rm -rf "$h" "$bin"
+}
+D=$(_skill 2.1.358 "" "sleep 60")
+begin_test "R14d claude-check: a claude that does not answer within 5 s is unknown"
+[[ "$D" == "Skill shell guards: not checked"* ]] && pass || fail "got: $D"
+
+E=$(_skill 2.1.358 1 "" 'echo "ERROR: Invalid syntax." >&2; exit 1')
+begin_test "R14e claude-check: a timeout that is not coreutils does not hide the version"
+[[ "$E" == "Skill shell guards: active|"* ]] && pass || fail "got: $E"
+
+F=$(_skill 2.1.358 1 'echo "error: needs glibc 2.0.17"; exit 1')
+begin_test "R14f claude-check: a version-like number in an error is not a version"
+[[ "$F" == "Skill shell guards: not checked"* ]] && pass || fail "got: $F"
+
+A=$(_skill 2.1.358 1); B=$(_skill 2.1.358 ""); C=$(_skill 2.1.331 "")
+
+begin_test "R14a claude-check: registered on a new enough Claude Code is active"
+[[ "$A" == "Skill shell guards: active|"* ]] && pass || fail "got: $A"
+
+begin_test "R14b claude-check: missing on a new enough Claude Code is an error"
+[[ "$B" == "Skill shell guards: not registered"*"run /sc-update|"* ]] && [ "${B##* }" -eq $(( ${A##* } + 1 )) ] && pass || fail "active: $A missing: $B"
+
+begin_test "R14c claude-check: an older Claude Code is information, not an error"
+[[ "$C" == "Skill shell guards: not supported by Claude Code 2.1.331 (needs 2.1.332)|"* ]] && [ "${C##* }" = "${A##* }" ] && pass || fail "active: $A old: $C"
+
 report

@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         # The pin is the version the cases were last read against by hand; bump it on purpose.
-        version: ${{ fromJSON(contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && '["stable","latest"]' || '["2.1.319"]') }}
+        version: ${{ fromJSON(contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && '["stable","latest"]' || '["2.1.358"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4

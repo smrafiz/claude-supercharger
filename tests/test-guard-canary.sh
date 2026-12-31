@@ -44,6 +44,32 @@ begin_test "GAP CHECK: a guard missing from settings fails"
 OUT=$(canary "$(settings 'Bash' 'Read' "$H/safety.sh")"); RC=$?
 [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -q 'path-guard.sh: registered, but its matcher does not select Write' && pass || fail "rc=$RC: $OUT"
 
+# --- the event for commands a skill runs while loading ---
+with_skill() { # command for safety.sh on PreSkillShellCommand, matcher -> canary output
+  local f
+  f=$(settings 'Bash' 'Write|Edit' "$H/safety.sh #supercharger")
+  C="$1" M="$2" python3 -c '
+import json, os, sys
+d = json.load(open(sys.argv[1]))
+d["hooks"]["PreSkillShellCommand"] = [{"matcher": os.environ["M"], "hooks": [{"type": "command", "command": os.environ["C"]}]}]
+json.dump(d, open(sys.argv[1], "w"))' "$f"
+  canary "$f"
+}
+
+begin_test "skill shell: the registered safety guard stops its canary"
+OUT=$(with_skill "$H/safety.sh #supercharger" 'Bash|PowerShell'); RC=$?
+[ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q 'safety.sh on PreSkillShellCommand: stopped a Bash canary' && pass || fail "rc=$RC: $OUT"
+
+begin_test "skill shell: GAP CHECK, a registration that lets everything through fails"
+OUT=$(with_skill "true /x/supercharger/safety.sh" 'Bash|PowerShell'); RC=$?
+[ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -q 'safety.sh on PreSkillShellCommand: let it through' && pass || fail "rc=$RC: $OUT"
+
+begin_test "skill shell: the installer recorded the event but settings lost it: fails"
+mkdir -p "$TMP/gh/.claude/supercharger"; echo 'onfail=1 skillshell=1' > "$TMP/gh/.claude/supercharger/.host-gates"
+F=$(settings 'Bash' 'Write|Edit' "$H/safety.sh #supercharger")
+OUT=$(HOME="$TMP/gh" canary "$F"); RC=$?
+[ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -q 'safety.sh on PreSkillShellCommand: not registered for PreSkillShellCommand' && pass || fail "rc=$RC: $OUT"
+
 begin_test "canary calls do not reach the real block ledger"
 LEDGER_HOME="$TMP/home"; mkdir -p "$LEDGER_HOME/.claude/supercharger/scope"
 HOME="$LEDGER_HOME" bash "$REPO_DIR/tools/guard-canary.sh" --settings "$(settings 'Bash' 'Write' "$H/safety.sh")" >/dev/null 2>&1

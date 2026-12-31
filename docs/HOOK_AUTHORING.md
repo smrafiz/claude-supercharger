@@ -1335,9 +1335,19 @@ catch `SystemExit`, and call the handler directly.
   13.00 / 13.72 s → 7.22 / 7.69 / 8.13 s at load 21–55, and 123.57 / 94.05 / 46.34 s →
   62.29 / 24.97 / 24.70 s at load ≈115, on a 63,386-byte `$( )` payload. One idle number
   would have hidden how much the spread moves.
-- **A skill's `` !`command` `` is not a bypass on current Claude Code.** Live probe: the harness
-  rewrites it into a "run this first" instruction and the model runs it through the Bash tool,
-  where PreToolUse guards see it. Re-probe if skill rendering changes.
+- **A skill's `` !`command` `` does not fire PreToolUse.** Claude Code runs it while the skill
+  loads and fires `PreSkillShellCommand` (2.1.332+) instead. In auto mode, a command that needs
+  approval is left for Claude to run as a Bash call, which does fire PreToolUse; a live probe that
+  saw only that case read it as "PreToolUse sees these", which is wrong in other modes. On this
+  event:
+  - `ask`, `defer` and `updatedInput` block, like `deny`. Nobody can be asked, so
+    `sc_decision` turns an ask into a deny with a way through, and an ask made here must not
+    count as answered (no once-per-session memory).
+  - The payload carries the same `tool_name` and `tool_input.command` as PreToolUse, and a JSON
+    answer that names `PreToolUse` is accepted, so one script serves both events.
+  - Register through the list at the end of `get_hooks_for_mode`. The installer drops the
+    entries below 2.1.332, where an unknown event shows a warning at every session start;
+    `tools/gen-plugin-hooks.sh` drops them because `hooks.json` cannot be version-gated.
 - **Some Claude Code settings count only from managed files.** `allowManagedHooksOnly` in user or
   project settings does nothing; in managed settings it stops every user and plugin hook. Read
   the docs' scope column before adding a health check, or it reports a value that has no effect.

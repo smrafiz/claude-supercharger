@@ -10,6 +10,8 @@ Live context, gathered when this command loaded (read-only; `—` = not availabl
 !`python3 ~/.claude/supercharger/tools/command-context.py status`
 ```
 
+If the block says `not run`, run that one command yourself.
+
 Build the dashboard from that block. Do not re-read the files it came from. `session_cost` is summed from this session's transcript (ground truth); `subagents_all_sessions` is deduped by agent id across every session on this machine; `block:` lines are the last 3 entries of the block log — show their reason, not the raw command. If the block says `context unavailable`, fall back to reading `~/.claude/supercharger/scope/` yourself.
 
 Output format (no other text before/after):

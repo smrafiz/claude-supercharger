@@ -49,6 +49,60 @@ sc_fix_surrogates_into() {
   printf -v "$1" '%s' "$_sc_fx"
 }
 
+# sc_escaped_cr PAYLOAD: rc 0 = a shell command of this call holds a CR after an odd number of backslashes. To bash
+# that CR is escaped, so it is not a line continuation, but the guards would join the lines. Read from the raw JSON,
+# because Windows jq and python add CRs of their own; jq or python only say which field holds it, and when neither
+# can, the answer is yes. PowerShell is left alone. No fork unless a backslash stands before a CR escape.
+# Linear: `\\` is hidden as one byte, then pairs of that byte are dropped, so one is left only after an odd run.
+sc_escaped_cr() {
+  local LC_ALL=C _sc_n _sc_r=0
+  case "$1" in *'\\\r'*|*'\\\u000'[dD]*|*'\u005'[cC]'\r'*|*'\u005'[cC]'\u000'[dD]*) ;; *) return 1 ;; esac
+  case "$1" in *"$_sc_s1"*) return 0 ;; esac   # a raw control byte is not JSON and would upset the count
+  _sc_n=$(printf '%s' "$1" | LC_ALL=C sed -e "s/\\\\\\\\/$_sc_s1/g" -e "s/\\\\u005[cC]/$_sc_s1/g" \
+    -e "s/\\\\u000[dD]/\\\\r/g" -e "s/$_sc_s1$_sc_s1//g" 2>/dev/null) || return 0
+  [ -n "$_sc_n" ] || return 0
+  case "$_sc_n" in *"$_sc_s1"'\r'*) ;; *) return 1 ;; esac
+  # Mark each such CR, then ask which field has a mark.
+  _sc_n=$(printf '%s' "$_sc_n" | LC_ALL=C sed -e "s/$_sc_s1\\\\r/_SC_ECR_/g" -e "s/$_sc_s1/\\\\\\\\/g" 2>/dev/null) || return 0
+  # Only the printed word counts: a jq that fails also exits 1.
+  _sc_r=$(printf '%s' "$_sc_n" | jq '.tool_name != "PowerShell" and ([.tool_input | .command, .script, .code, .cmd]
+    | any(.[]; . != null and (tostring | contains("_SC_ECR_"))))' 2>/dev/null) || _sc_r=''
+  case "${_sc_r%$'\r'}" in true) return 0 ;; false) return 1 ;; esac
+  _sc_r=0
+  printf '%s' "$_sc_n" | python3 -I -c 'import sys, json
+d = json.loads(sys.stdin.buffer.read())
+t = d.get("tool_input") or {}
+hit = d.get("tool_name") != "PowerShell" and any("_SC_ECR_" in str(t.get(k) or "") for k in ("command", "script", "code", "cmd"))
+sys.exit(0 if hit else 3)' >/dev/null 2>&1 || _sc_r=$?
+  [ "$_sc_r" != 3 ]
+}
+
+# sc_payload_too_deep PAYLOAD: rc 0 = nested over 250 levels, where parsers start to reject the
+# whole text (jq 1.7 past 256) and a guard would read nothing. No fork unless there are over 250
+# opening brackets; then one jq (rc 2 or 5 = it could not parse). No jq or killed = rc 1.
+sc_payload_too_deep() {
+  [ "${#1}" -gt 250 ] || return 1
+  local IFS='[{' _sc_f=1 _sc_d _sc_r=0
+  case $- in *f*) _sc_f= ;; esac
+  # Unquoted on purpose: the words are the text between brackets. Linear; ${1//[^[{]/} is not.
+  set -f
+  # shellcheck disable=SC2086
+  set -- "$1" $1
+  [ -z "$_sc_f" ] || set +f
+  [ "$#" -gt 252 ] || return 1
+  _sc_d=$( { printf '%s\n' "$1" | jq -r 'def d($n): $n > 250 or any(.[]?; d($n + 1)); d(0)'; } 2>/dev/null) || _sc_r=$?
+  case "$_sc_r:${_sc_d%$'\r'}" in 0:true|2:*|5:*) return 0 ;; esac
+  return 1
+}
+
+# sc_other_event PAYLOAD: rc 0 = the payload names an event on which no guard verdict applies (not
+# PreToolUse, not PreSkillShellCommand, where an ask blocks). The first such key counts: Claude Code
+# writes it before any tool data.
+sc_other_event() {
+  local LC_ALL=C _sc_re='"hook_event_name"[[:space:]]*:[[:space:]]*"([A-Za-z]*)"'
+  [[ $1 =~ $_sc_re ]] && [ "${BASH_REMATCH[1]}" != PreToolUse ] && [ "${BASH_REMATCH[1]}" != PreSkillShellCommand ]
+}
+
 # sc_read_input VARNAME — read the hook payload into VARNAME.
 # On the -t timeout: emit a PreToolUse ask and exit 0. Never returns blank
 # because the read timed out.
@@ -85,6 +139,26 @@ sc_read_input() {
     # (No key matches for a lone HIGH surrogate, which jq rejects; for the rest it does.)
     # Subshell: nothing leaks to the caller.
     ( _INPUT=$_sc_val; . "${BASH_SOURCE[0]%/*}/lib-deny.sh" && sc_mark_guard_ask ) >/dev/null 2>&1 || true
+    exit 0
+  fi
+  # The re-run below is marked with the payload length, so a value set from outside does not match.
+  # Under /sc off nothing is said: some hooks source lib-suppress only after this read.
+  if [ "${_SC_DEEP_RERUN:-}" != "${#_sc_val}" ] \
+     && { [ -n "${SUPERCHARGER_TOGGLE:-}" ] || [ ! -f "${SUPERCHARGER_STATE:-${CLAUDE_PLUGIN_DATA:-$HOME/.claude/supercharger}}/scope/.supercharger-disabled" ]; } \
+     && sc_payload_too_deep "$_sc_val"; then
+    # Some hooks also run on other events: no PreToolUse answer there.
+    if sc_other_event "$_sc_val"; then printf -v "$_sc_var" '%s' "$_sc_val"; return 0; fi
+    # Parts of a guard can still read such a call: run this hook once without this check and keep
+    # its deny or ask. Ask here only when it gives neither.
+    local _sc_o _sc_r=0
+    _sc_o=$(printf '%s' "$_sc_val" | _SC_DEEP_RERUN=${#_sc_val} "$BASH" "$0") || _sc_r=$?
+    case "$_sc_r:$_sc_o" in
+      2:*|0:*'"permissionDecision":"deny"'*|0:*'"permissionDecision": "deny"'*|0:*'"permissionDecision":"ask"'*|0:*'"permissionDecision": "ask"'*)
+        [ -z "$_sc_o" ] || printf '%s\n' "$_sc_o"; exit "$_sc_r" ;;
+    esac
+    # smart_approve_verdict makes the same check, so autopilot does not answer this prompt.
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Supercharger could not read this tool call: its input is too deeply nested (over 250 levels), so it has NOT been checked for anything: secrets, destructive commands, protected paths. Approve only if you already know this call is safe."}}\n'
+    echo "[Supercharger] payload nested over 250 levels: call NOT checked" >&2
     exit 0
   fi
   printf -v "$_sc_var" '%s' "$_sc_val"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Bulk Exfiltration Guard
-# Event: PreToolUse | Matcher: Bash
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash
 #
 # safety-detect.py's upload arms (_NETWORK_UPLOADS / _CLOUD_UPLOADS) only fire when
 # the command ALSO names a sensitive path (_SENSITIVE_PATHS: .env, id_rsa, .aws …).
@@ -94,11 +94,14 @@ fi
 SID=$(printf '%s\n' "$_INPUT" | jq -r '.session_id // empty' 2>/dev/null || true); [ -z "$SID" ] && SID="${CLAUDE_CODE_SESSION_ID:-default}"
 _SEEN="${SUPERCHARGER_STATE:-$HOME/.claude/supercharger}/scope/.bulkexfil-seen-${SID}"
 _KEY=$(printf '%s' "$CMD" | cksum 2>/dev/null | cut -d' ' -f1 || echo "$CMD")
-if [ -f "$_SEEN" ] && grep -qxF "$_KEY" "$_SEEN" 2>/dev/null; then
-  exit 0
+# Where no one can be asked (a loading skill) the memory is neither read nor written.
+if ! sc_no_one_can_answer; then
+  if [ -f "$_SEEN" ] && grep -qxF "$_KEY" "$_SEEN" 2>/dev/null; then
+    exit 0
+  fi
+  mkdir -p "$(dirname "$_SEEN")" 2>/dev/null || true
+  echo "$_KEY" >> "$_SEEN" 2>/dev/null || true
 fi
-mkdir -p "$(dirname "$_SEEN")" 2>/dev/null || true
-echo "$_KEY" >> "$_SEEN" 2>/dev/null || true
 
 _MSG="Possible bulk exfiltration: ${REASON}. If this is an intended backup/deploy, confirm and continue. Otherwise cancel — this pattern moves large amounts of local data off the machine. (Disable: SUPERCHARGER_BULK_EXFIL_GUARD=0)"
 sc_decision ask "$_MSG"

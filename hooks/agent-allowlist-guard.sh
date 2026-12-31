@@ -138,6 +138,7 @@ _aa_match() { # segment -> 0 when some pattern allows it
   return 1
 }
 
+_aa_judge() {
 while IFS= read -r _seg; do
   _sc_ltrim_into "$_seg"; _sc_rtrim_into "$_SC_LT"; _seg=$_SC_RT
   [ -z "$_seg" ] && continue
@@ -148,5 +149,13 @@ while IFS= read -r _seg; do
   sc_deny "subagent '$_agent' may only run commands on the supercharger-allow.bash list in $_file: $_shown. \`${_seg:0:200}\` is not on it." \
     "stay inside the list, or hand this step back to the parent session in your report. Only the user widens the list."
 done <<< "$_segs"
+}
+_aa_judge
+# Segments the reading above missed: each must be on the list too. Not the body of an eval, trap or
+# -c: an agent whose list has `eval` may run it today, and the eval itself is still checked.
+if declare -F sc_extra_into >/dev/null; then
+  sc_extra_into "$_cmd" "$_segs" "$_norm" 1
+  if [ -n "$_SC_XS" ]; then _segs=$_SC_XS; _aa_judge; fi
+fi
 
 exit 0

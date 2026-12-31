@@ -1391,10 +1391,135 @@ for seg in segments:
     if seg:
         print(seg)
 " 2>/dev/null | while IFS= read -r _seg; do
+    # Windows python ends each line with CRLF. The CR counts in the length sc_extra_into sends to awk, which
+    # drops it, so the second reading lost the first characters of the command.
+    _seg="${_seg%$'\r'}"
     # The python splitter strips only sudo/command/env (its own historical copy).
     # Re-run every segment through the shared stripper so the separator path and
     # the fork-free path cannot drift apart again.
     _sc_wrapper_prelude_into "$_seg"; _seg="$_SC_WP"
     [ -n "$_seg" ] && printf '%s\n' "$_seg"
   done
+}
+
+# Second reading (hooks/lib-cmd-extra.sh). $1 = the raw command, $2 = split_segments output,
+# $3 = the normalized command (equal to $2 when the splitter gave nothing: no python).
+# $4 = 1: only the commands of the line itself, not text run by eval, trap or -c (the allow list).
+# _SC_XS = the segments $2 misses, one per line, or empty. _SC_XC = 1: a cap was hit, the reading is incomplete.
+# Never append _SC_XS to the segments of a hook that asks: judge it apart, after the verdict (sc_extra_pass).
+# Missing file, missing awk, a crash: _SC_XS stays empty. Always returns 0.
+_SC_XS="" _SC_XC="" _SC_XS_AWK="" _SC_XV="" _SC_XO=""
+# $1, $2, $3 as for sc_extra_into. 0 = a second reading can differ.
+_sc_extra_gate() {
+  local LC_ALL=C _x_q="" _x_go=""
+  # Gate, no fork: a second reading can only differ when one of these is present.
+  case "$1" in *[\'\"]*) _x_q=1 ;; esac
+  case "$1" in
+    *\`*|*=*|*\\[\'\"\`]*|*' do '*|*' do'$'\n'*) _x_go=1 ;;
+    *'#'*) case "$_x_q$1" in 1*|*\\*) _x_go=1 ;; esac ;;
+    *'$('*|*'${'*|*'(('*) _x_go=$_x_q ;;
+    *$'\n'*) case "$1" in *trap*) _x_go=1 ;; esac ;;
+  esac
+  # The splitter gave nothing back but the whole line (no python): read it here.
+  if [ -z "$_x_go" ] && [ "$2" = "${3:-}" ]; then case "$1" in *[\;\&\|]*|*$'\n'*) _x_go=1 ;; esac; fi
+  [ -n "$_x_go" ]
+}
+sc_extra_into() {
+  _SC_XS=""; _SC_XC=""
+  # Characters, as safety.sh counts them, so before the C locale below.
+  local _x_c=${#1} _x_t=$SECONDS
+  _sc_extra_gate "$1" "$2" "${3:-}" || return 0
+  local LC_ALL=C _x_o _x_l _x_h _x_n=0 _x_max=32768
+  # Longer than safety.sh reads at all.
+  case "${SUPERCHARGER_GUARD_MAX_WORK:-}" in ''|*[!0-9]*|??????????*) ;; *) if [ "$SUPERCHARGER_GUARD_MAX_WORK" -gt "$_x_max" ]; then _x_max=$SUPERCHARGER_GUARD_MAX_WORK; fi ;; esac
+  if [ "$_x_c" -gt "$_x_max" ]; then _SC_XC=1; return 0; fi
+  if [ -z "$_SC_XS_AWK" ]; then
+    # Read as text, not sourced: a half-written file must not be a syntax error inside an exit trap.
+    _x_o=""; [ ! -r "${BASH_SOURCE[0]%/*}/lib-cmd-extra.sh" ] || _x_o=$(<"${BASH_SOURCE[0]%/*}/lib-cmd-extra.sh") || return 0
+    case "$_x_o" in *"_SC_XS_AWK='"*"'") ;; *) return 0 ;; esac
+    _x_o="${_x_o#*_SC_XS_AWK=\'}"; _SC_XS_AWK="${_x_o%\'}"
+  fi
+  _x_o=$(printf '%s\n%s%s' "${#2}" "$2" "$1" | LC_ALL=C awk -v noq="${4:-}" "$_SC_XS_AWK" 2>/dev/null) || return 0
+  case "$_x_o" in K) return 0 ;; C*) _SC_XC=1 ;; K$'\n'*) ;; *) return 0 ;; esac
+  while IFS= read -r _x_l; do
+    _x_n=$((_x_n + 1)); [ "$_x_n" -gt 1 ] || continue
+    if [ $((SECONDS - _x_t)) -ge 4 ]; then _SC_XC=1; break; fi
+    # The shared stripper does what is left (script -c, git options, `chroot`), on the head only: one
+    # long segment must not cost a second full pass.
+    _x_h="${_x_l:0:2048}"; _sc_wrapper_prelude_into "$_x_h"; _x_l="$_SC_WP${_x_l:2048}"
+    [ "${#_x_l}" -gt 1024 ] || while [[ "$_x_l" == *"  "* ]]; do _x_l="${_x_l//  / }"; done
+    [ -n "$_x_l" ] || continue
+    if [ "${#2}" -le 8192 ]; then case $'\n'"$2"$'\n' in *$'\n'"$_x_l"$'\n'*) continue ;; esac; fi
+    _SC_XS="${_SC_XS:+$_SC_XS$'\n'}$_x_l"
+  done <<< "$_x_o"
+  return 0
+}
+
+# The extra pass of a hook that can ask (safety.sh, git-safety.sh). Called from its EXIT trap, only when the hook
+# ends with rc 0, so the verdict of the released reading is complete: a deny never gets here, and an ask is held in
+# _SC_HELD (lib-deny.sh), already recorded. $1 = the function that judges $_SC_XS, $2 = $SECONDS at hook start.
+# The reader and $1 run in a killed-on-time subshell: no variable, trap or exit of it reaches the hook. Returns 2 when
+# the hook has to deny, or when a waiting answer cannot be written. An ask of the hook can only stay or become a deny.
+sc_extra_pass() {
+  local _p_r=0 _p_n
+  # An ask that nobody can answer became a deny (a skill that is loading): final.
+  if [ "$_SC_HELD_D" = deny ]; then sc_flush_held || return 2; return 0; fi
+  # No fork for a command the reader has nothing to say about.
+  if ! _sc_extra_gate "$COMMAND" "$SEGMENTS" "$CMD"; then sc_flush_held || return 2; return 0; fi
+  _SC_XV=""; _SC_XO=""; _SC_XC=""
+  # Only safety.sh and git-safety.sh call this, both registered with 30 s, so everything ends by about 24 s.
+  _p_n=$((24 - (SECONDS - $2))); [ "$_p_n" -le 8 ] || _p_n=8
+  if [ "$_p_n" -lt 1 ]; then _SC_XV=late; else
+    _SC_XO=$(_sc_extra_run "$1" "$_p_n") || _p_r=$?
+    # First line: `X`, or `X1` when a cap was hit. Missing: the reading did not finish.
+    case "$_SC_XO" in X1*) _SC_XC=1 ;; esac
+    case "$_p_r:$_SC_XO" in
+      2:*|*'"permissionDecision":"'deny'"'*) _SC_XV=deny ;;
+      0:*'"permissionDecision":"'ask'"'*) _SC_XV=ask ;;
+      # Killed: by the timer, or by one that could not wait (no `sleep`). Either way not checked.
+      137:*) _SC_XV=late ;;
+    esac
+    case "$_SC_XO" in *$'\n'*) _SC_XO=${_SC_XO#*$'\n'} ;; *) _SC_XO="" ;; esac
+  fi
+  if [ "$_SC_XV" = deny ]; then [ -z "$_SC_XO" ] || printf '%s\n' "$_SC_XO"; return 2; fi
+  if [ -z "$_SC_HELD_D" ]; then
+    if [ "$_SC_XV" = ask ]; then _SC_HELD=$_SC_XO
+    elif [ -n "$_SC_XC" ] || [ "$_SC_XV" = late ]; then
+      # No blast count here: it walks directories, and this is outside the timer.
+      [ "${_ALLOW_HIT:-0}" = 1 ] || SUPERCHARGER_BLAST=0 SC_ASK_KEEP=1 sc_decision ask "this command holds commands that could not all be checked in time (too many, too deeply nested, or the machine is busy), so part of it was NOT checked." "split the command into smaller ones"
+    fi
+  fi
+  sc_flush_held || return 2
+  return 0
+}
+# What runs under the timer: the reading, then the rules of the hook on what it found.
+_sc_extra_body() {
+  sc_extra_into "$COMMAND" "$SEGMENTS" "$CMD"
+  printf 'X%s\n' "$_SC_XC"
+  [ -n "$_SC_XS" ] || return 0
+  # shellcheck disable=SC2034
+  if [ -n "$_SC_XC" ]; then SC_ASK_KEEP=1; fi
+  "$1"
+}
+# _sc_extra_body $1 in a process group of its own, killed after $2 seconds (rc 137).
+_sc_extra_run() {
+  local _r_p _r_k _r_c=0
+  trap - EXIT ERR; set +e
+  exec 3>&2 2>/dev/null
+  set -m
+  ( _SC_HOLD=""
+    # The verdict of the hook is an ask: nothing here may record or word another one.
+    # shellcheck disable=SC2034
+    if [ -n "$_SC_HELD_D" ]; then SUPERCHARGER_BLAST=0; sc_mark_guard_ask() { :; }; fi
+    _sc_extra_body "$1" ) 2>&3 3>&- &
+  _r_p=$!
+  ( sleep "$2"; kill -KILL -- "-$_r_p" || kill -KILL "$_r_p" ) >/dev/null </dev/null 3>&- &
+  _r_k=$!
+  set +m
+  wait "$_r_p" || _r_c=$?
+  kill -KILL -- "-$_r_k" || kill -KILL "$_r_k"
+  wait "$_r_k"
+  # Again: a `sleep` that was being forked at the first kill was not in the group yet (1 run in 10).
+  kill -KILL -- "-$_r_k"
+  exit "$_r_c"
 }

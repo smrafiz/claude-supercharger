@@ -60,15 +60,16 @@ CANARIES = [
 
 try:
     with open(settings) as f:
-        hooks = json.load(f).get('hooks', {}).get('PreToolUse', [])
+        events = json.load(f).get('hooks', {})
+    hooks = events.get('PreToolUse', [])
 except (OSError, ValueError) as e:
     print(f'cannot read {settings}: {e}')
     sys.exit(1)
 
-def registered(guard, tool):
+def registered(guard, tool, groups=None):
     """Commands for `guard` whose matcher selects `tool` (matchers are anchored)."""
     found, unmatched = [], False
-    for g in hooks:
+    for g in hooks if groups is None else groups:
         m = g.get('matcher') or ''
         for h in g.get('hooks', []):
             c = h.get('command', '')
@@ -87,14 +88,28 @@ def registered(guard, tool):
 env = dict(os.environ, SUPERCHARGER_STATE=st, CLAUDE_CODE_SESSION_ID='canary')
 env.pop('CLAUDE_PLUGIN_DATA', None)
 bad = 0
-for guard, tool, tin in CANARIES:
-    cmds, unmatched = registered(guard, tool)
+# Commands a skill runs while loading have their own event, registered only on a
+# new enough Claude Code. Canary it when it is there, or when the installer
+# recorded that it wrote it.
+rows = [('PreToolUse', hooks, g, t, i) for g, t, i in CANARIES]
+skill = events.get('PreSkillShellCommand', [])
+try:
+    with open(os.path.join(home, '.claude', 'supercharger', '.host-gates')) as f:
+        expected = 'skillshell=1' in f.read()
+except OSError:
+    expected = False
+if expected or any('supercharger' in h.get('command', '') for g in skill for h in g.get('hooks', [])):
+    rows.append(('PreSkillShellCommand', skill) + CANARIES[0])
+
+for event, groups, guard, tool, tin in rows:
+    label = guard if event == 'PreToolUse' else f'{guard} on {event}'
+    cmds, unmatched = registered(guard, tool, groups)
     if not cmds:
-        why = f'registered, but its matcher does not select {tool}' if unmatched else 'not registered for PreToolUse'
-        print(f'  ✗ {guard}: {why}')
+        why = f'registered, but its matcher does not select {tool}' if unmatched else f'not registered for {event}'
+        print(f'  ✗ {label}: {why}')
         bad += 1
         continue
-    payload = json.dumps({'session_id': 'canary', 'cwd': proj, 'hook_event_name': 'PreToolUse',
+    payload = json.dumps({'session_id': 'canary', 'cwd': proj, 'hook_event_name': event,
                           'tool_name': tool, 'tool_input': tin})
     verdict = ''
     for c in cmds:
@@ -110,9 +125,9 @@ for guard, tool, tin in CANARIES:
         verdict = f'let it through (exit {r.returncode})'
     if verdict == 'ok':
         if not quiet:
-            print(f'  ✓ {guard}: stopped a {tool} canary')
+            print(f'  ✓ {label}: stopped a {tool} canary')
     else:
-        print(f'  ✗ {guard}: {verdict}')
+        print(f'  ✗ {label}: {verdict}')
         bad += 1
 
 # Liveness: every other registered PreToolUse command must RUN. The canaries above

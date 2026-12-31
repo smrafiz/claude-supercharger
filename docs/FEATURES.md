@@ -24,7 +24,7 @@
 - **Rules & memory poisoning guard** — write-time protection on `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `AGENTS.md`, persistent-memory files, and editor auto-run configs (`.vscode/tasks.json` `folderOpen`, `mcp.json`, `.gemini/settings.json`)
 - **Elicitation credential guard** — an MCP server can solicit input via a form; a malicious one uses that to phish an "API token" in a routine-looking dialog. This **declines** any elicitation whose schema asks for a credential-style field (`password`, `token`, `api_key`, `secret`, `private_key`) or whose prompt text asks for one in prose — unless the server is trusted via `trustedElicitationServers` or `/sc-trust-mcp <server>`. Since an elicitation carries no in-session message, a declined form raises a desktop notification so the block isn't silent
 - **Test-integrity guard** — asks when an edit to a test file adds a skip or `.only`, removes assertions, or weakens one (`toBe(5)` → `toBeTruthy()`, `assert x == 5` → `assert True`), and when a lint config is loosened. Making the suite pass by editing the test is not a fix
-- **Smart auto-approve** — read-only tools (`Read`, `Glob`, `Grep`, `git status`, test runners) skip confirmation automatically
+- **Smart auto-approve** — reads (`Read`, `Glob`, `Grep`) and known commands (`git status`, test runners, `npm run …`, `make`, `tsc`, `node`/`python` scripts) skip confirmation. `curl` and `git branch` only in plain read forms. File edits are never auto-approved outside `/sc-autopilot`, and nothing is in plan or dontAsk mode
 
 ### Cost & context control
 

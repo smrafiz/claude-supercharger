@@ -41,9 +41,12 @@ if [ "${CLAUDE_CODE_SAFE_MODE:-}" = "1" ]; then
   echo ""
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-VERSION=$(grep -m1 '^VERSION=' "$REPO_DIR/lib/utils.sh" 2>/dev/null | tr -d '"' | cut -d= -f2 || echo "?")
+_utils="$REPO_DIR/lib/utils.sh"
+# Installed as ~/.claude/claude-check.sh there is no ../lib: use the installed one.
+[ -f "$_utils" ] || _utils="$_DOC_STATE/lib/utils.sh"
+VERSION=$(grep -m1 '^VERSION=' "$_utils" 2>/dev/null | tr -d '"' | cut -d= -f2 || echo "?")
 
 ERRORS=0
 
@@ -150,6 +153,44 @@ print(count, inert)
   else
     HOOK_COUNT=${HOOK_COUNT:-0}; HOOK_INERT=${HOOK_INERT:-0}
     echo -e "  ${GREEN}✓${NC} settings.json valid — ${HOOK_COUNT} Supercharger hook(s) registered"
+  fi
+
+  # Commands a skill runs while loading have their own event (Claude Code 2.1.332+),
+  # registered only when the install saw a new enough version.
+  if [ "$HOOK_COUNT" -gt 0 ]; then
+    # Bounded: a claude that does not answer within 5 s counts as unknown. The copy
+    # at ~/.claude/claude-check.sh has no ../hooks, so fall back to the install.
+    for _br in "${BASH_SOURCE[0]%/*}/../hooks/lib-bounded-run.sh" "$HOME/.claude/supercharger/hooks/lib-bounded-run.sh"; do
+      [ -f "$_br" ] && { . "$_br"; break; }
+    done
+    declare -F sc_bounded_run >/dev/null || sc_bounded_run() { shift; "$@"; }
+    _cc_rc=0
+    _cc_out=$(sc_bounded_run 5 claude --version 2>/dev/null) || _cc_rc=$?
+    # A non-zero exit counts only with the version line itself (as sc_host_version).
+    [ "$_cc_rc" = 0 ] || _cc_out=$(printf '%s\n' "$_cc_out" | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+ \(Claude Code\)' || true)
+    _cc_ver=$(printf '%s\n' "$_cc_out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+    _cc_new=""
+    [ -n "$_cc_ver" ] && [ "$(printf '%s\n2.1.332\n' "$_cc_ver" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = 2.1.332 ] && _cc_new=1
+    _skill_on=$(SETTINGS_PATH="$HOME/.claude/settings.json" python3 -c "
+import json, os
+with open(os.environ['SETTINGS_PATH']) as f:
+    es = json.load(f).get('hooks', {}).get('PreSkillShellCommand', [])
+print(1 if any('#supercharger' in h.get('command', '') for e in es for h in e.get('hooks', [])) else 0)
+" 2>/dev/null | tr -d '\r' || echo 0)
+    if [ -z "$_cc_ver" ]; then
+      echo -e "  ${YELLOW}○${NC} Skill shell guards: not checked (no Claude Code version from 'claude --version')"
+    elif [ "$_skill_on" = 1 ] && [ -n "$_cc_new" ]; then
+      echo -e "  ${GREEN}✓${NC} Skill shell guards: active"
+    elif [ "$_skill_on" = 1 ]; then
+      echo -e "  ${YELLOW}○${NC} Skill shell guards: registered, but Claude Code ${_cc_ver} does not support them. Run /sc-update"
+    elif [ -z "$_cc_new" ]; then
+      echo -e "  ${YELLOW}○${NC} Skill shell guards: not supported by Claude Code ${_cc_ver} (needs 2.1.332)"
+    elif [ "${SUPERCHARGER_SKILL_SHELL:-}" = 0 ]; then
+      echo -e "  ${YELLOW}○${NC} Skill shell guards: turned off (SUPERCHARGER_SKILL_SHELL=0)"
+    else
+      echo -e "  ${RED}✗${NC} Skill shell guards: not registered, so commands a skill runs while loading are not checked. Fix: run /sc-update"
+      ERRORS=$((ERRORS + 1))
+    fi
   fi
 
   # Compare against what install.sh recorded leaving behind. Without a baseline
@@ -623,7 +664,7 @@ echo ""
 echo -e "${BLUE}Analytics (7d):${NC}"
 PROJECTS_BASE="$HOME/.claude/projects"
 if [ -d "$PROJECTS_BASE" ]; then
-  ANALYTICS_SUMMARY=$(SC_HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
+  ANALYTICS_SUMMARY=$(SC_HOOKS="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" 2>/dev/null && pwd || printf %s "$HOME/.claude/supercharger/hooks")" \
     SUPERCHARGER_PROJECTS_DIR="$PROJECTS_BASE" python3 << 'PYEOF'
 import os, json, time
 

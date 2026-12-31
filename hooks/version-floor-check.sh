@@ -54,6 +54,7 @@ _BASELINE='PreToolUse PostToolUse SessionStart Stop UserPromptSubmit
 PreCompact SubagentStop SessionEnd Notification UserPromptExpansion'
 
 _FLOORS='
+PreSkillShellCommand|2.1.332|SECURITY: guards on commands a skill runs while loading
 PreModelSwitch|2.1.251|budget ask before switching up a model tier
 DirectoryAdded|2.1.219|/add-dir audit record
 MessageDisplay|2.1.152|SECURITY: secret redaction in displayed messages
@@ -154,12 +155,21 @@ fi
 # and fixed ASCII descriptions, all guarded by the drift test), so there is
 # nothing here that needs quote or backslash escaping.
 inert=""
+gated=""
 n=0
 while IFS='|' read -r ev floor lost; do
   [ -n "$ev" ] || continue
   if _sc_older_than "$CC_VER" "$floor"; then
-    inert="${inert}\\n    ${ev} (needs ${floor}) - ${lost}"
-    n=$((n + 1))
+    # The one version-gated registration: on an older build it is not written at
+    # all, so it must not be reported as registered.
+    if [ "$ev" = PreSkillShellCommand ]; then
+      # The plugin's hooks.json never registers it, so an upgrade changes nothing there.
+      [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && continue
+      gated="\\n    ${ev} (needs ${floor}) - ${lost}"
+    else
+      inert="${inert}\\n    ${ev} (needs ${floor}) - ${lost}"
+      n=$((n + 1))
+    fi
   fi
 done <<EOF
 $_FLOORS
@@ -174,12 +184,41 @@ while IFS='|' read -r floor what; do
 done <<EOF
 $_FIX_FLOORS
 EOF
-[ "$n" -gt 0 ] || [ -n "$fixes" ] || exit 0   # current build - the common case, stay silent
+# What settings.json holds for that event: "missing" = our guards are there but not
+# on it, "present" = on it. Plugin installs are not told anything.
+missing=""
+present=""
+_settings="$HOME/.claude/settings.json"
+if [ -z "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$_settings" ]; then
+  case "$(jq -r 'def ours(e): [(.hooks[e][]?.hooks[]?.command // "") | select(contains("#supercharger"))] | length > 0;
+                 if ours("PreSkillShellCommand") then "present" elif ours("PreToolUse") then "missing" else "" end' \
+            "$_settings" 2>/dev/null | tr -d '\r' || true)" in
+    present) present=1 ;;
+    # The reverse case: Claude Code was upgraded after the install.
+    missing) [ -n "$gated" ] || [ "${SUPERCHARGER_SKILL_SHELL:-}" = 0 ] || missing=1 ;;
+  esac
+fi
+
+[ "$n" -gt 0 ] || [ -n "$fixes$gated$missing" ] || exit 0   # current build - the common case, stay silent
 _head="Claude Code $CC_VER predates $n hook event(s) Supercharger uses.\\nThese hooks are registered but WILL NOT FIRE, and Claude Code reports no error for them:$inert"
 [ "$n" -gt 0 ] || _head="Claude Code $CC_VER predates fixes for hooks that failed open."
 _core="Core protection is unaffected: the guards on PreToolUse and PostToolUse (safety, path, secret and injection scanning) run on events every supported build has."
 [ -n "$fixes" ] && _core="${_core} EXCEPT the hook fixes listed: until you upgrade, PreToolUse protections can be skipped in those cases."
 [ -n "$fixes" ] && _head="${_head}\\n\\n  Hook fixes this build lacks:${fixes}"
+_fix="upgrade Claude Code."
+if [ -n "$gated" ]; then
+  _skill="Not registered on this build, so commands a skill runs while loading are not checked:$gated"
+  # Entries left by a newer build (a downgrade), or forced with SUPERCHARGER_SKILL_SHELL=1.
+  if [ -n "$present" ]; then
+    _skill="Registered in settings.json, but this version does not know the event, so commands a skill runs while loading are not checked:$gated"
+    _fix="run /sc-update to remove the entries (unless SUPERCHARGER_SKILL_SHELL=1 keeps them), or upgrade Claude Code."
+  fi
+  if [ "$n" -gt 0 ] || [ -n "$fixes" ]; then _head="${_head}\\n\\n  ${_skill}"; else _head="Claude Code $CC_VER: ${_skill}"; fi
+fi
+if [ -n "$missing" ]; then
+  _head="Claude Code $CC_VER runs PreSkillShellCommand, but the Supercharger guards are not registered on it: commands a skill runs while loading are not checked."
+  _fix="run /sc-update."
+fi
 
 # ── Warn at most once a day per version ───────────────────────────────────────
 # A user pinned to an old build on purpose should not be nagged every session,
@@ -199,7 +238,7 @@ printf '%s\n' "$_stamp" > "$WARNED_FILE" 2>/dev/null || true
 # it must not ship on that channel itself. Registered BLOCKING for the same
 # reason - the steady-state cost is one stat, so there is nothing to gain by
 # going async and detaching the output.
-printf '{"systemMessage":"%s\\n\\n%s\\n\\nFix: upgrade Claude Code.  Silence: SUPERCHARGER_NO_VERSION_FLOOR_CHECK=1"}\n' \
-  "$_head" "$_core"
+printf '{"systemMessage":"%s\\n\\n%s\\n\\nFix: %s  Silence: SUPERCHARGER_NO_VERSION_FLOOR_CHECK=1"}\n' \
+  "$_head" "$_core" "$_fix"
 
 exit 0

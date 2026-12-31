@@ -79,4 +79,23 @@ else
 fi
 rm -rf "$TMPDIR_FIXTURE"
 
+# With CDPATH set, `cd` to a relative folder prints it, which doubled the hooks
+# path and priced every response at the flat rate ($3, not Opus 4.1's $15).
+# token-report has no test file of its own, so its row is here too.
+OPUS='{"type":"assistant","timestamp":"2026-04-21T10:00:01Z","message":{"id":"a","model":"claude-opus-4-1","usage":{"input_tokens":1000000,"output_tokens":0}}}'
+TMPDIR_FIXTURE=$(mktemp -d)
+mkdir -p "$TMPDIR_FIXTURE/.claude/projects/-x-proj"
+printf '%s\n' "$OPUS" > "$TMPDIR_FIXTURE/.claude/projects/-x-proj/s.jsonl"
+
+begin_test "session-analytics: CDPATH does not break model pricing"
+OUTPUT=$(cd "$REPO_DIR" && HOME="$TMPDIR_FIXTURE" CDPATH="$REPO_DIR" \
+  bash tools/session-analytics.sh --projects "$TMPDIR_FIXTURE/.claude/projects" 2>&1)
+echo "$OUTPUT" | grep -qE '\$ *15\.00' && pass || fail "expected \$15.00, got: $OUTPUT"
+
+begin_test "token-report: CDPATH does not break model pricing"
+OUTPUT=$(cd "$REPO_DIR" && HOME="$TMPDIR_FIXTURE" CDPATH="$REPO_DIR" \
+  bash tools/token-report.sh --project /x/proj 2>&1)
+echo "$OUTPUT" | grep -qE '\$ *15\.00' && pass || fail "expected \$15.00, got: $OUTPUT"
+rm -rf "$TMPDIR_FIXTURE"
+
 report

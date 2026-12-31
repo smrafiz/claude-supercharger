@@ -158,6 +158,46 @@ sc_newer_code() {
     && [ "$(sc_sha7 "$INSTALLED_SHA")" != "$(sc_sha7 "$UPSTREAM_SHA")" ]
 }
 
+# The same release can register more (or fewer) guard hooks on another Claude Code
+# (sc_host_gates). True when this machine's would give another answer than the one
+# the installer recorded (no record counts as none applied), or when the skill
+# entries it should hold are gone from settings.json. An unknown version is never a
+# change, so a missing claude cannot cause a reinstall loop. Sets _GATES_WHICH.
+sc_gates_changed() {
+  command -v sc_host_gates >/dev/null 2>&1 || return 1
+  local v want rec="" f="$HOME/.claude/supercharger/.host-gates" ones_want ones_rec
+  v=$(sc_host_version)
+  [ -n "$v" ] || return 1
+  want=$(sc_host_gates "$v")
+  [ ! -f "$f" ] || rec=$(tr -d '\r' < "$f")
+  rec=${rec:-onfail=0 skillshell=0}
+  _GATES_WHICH=more
+  if [ "$want" != "$rec" ]; then
+    ones_want=${want//[^1]/}; ones_rec=${rec//[^1]/}
+    [ "${#ones_want}" -ge "${#ones_rec}" ] || _GATES_WHICH=fewer
+    return 0
+  fi
+  case "$want" in *skillshell=1*) sc_skill_entries_gone ;; *) return 1 ;; esac
+}
+
+# Our guards are on PreToolUse but none is on PreSkillShellCommand (deleted, or an
+# older settings.json restored). Under /sc off neither is there, so this is false.
+sc_skill_entries_gone() {
+  SETTINGS_PATH="$HOME/.claude/settings.json" python3 -c "
+import json, os, sys
+with open(os.environ['SETTINGS_PATH']) as f:
+    hooks = json.load(f).get('hooks', {})
+def ours(ev):
+    return any('#supercharger' in h.get('command', '') for e in hooks.get(ev, []) for h in e.get('hooks', []))
+sys.exit(0 if ours('PreToolUse') and not ours('PreSkillShellCommand') else 1)
+" 2>/dev/null
+}
+_GATES_WHY="this Claude Code registers a different set of guard hooks"
+_GATES_WHICH=more
+sc_say_reinstalled() {  # $1 = version
+  echo -e "${GREEN}  ✓ Reinstalled v$1: Claude Code now supports ${_GATES_WHICH} guard hooks${NC}"
+}
+
 # Read local installed version
 local_version() {
   if [ -f "$INSTALLED_VERSION_FILE" ]; then
@@ -229,6 +269,12 @@ if [[ "${1:-}" == "--check" ]]; then
         echo -e "  Run: ${BOLD}bash ~/.claude/supercharger/tools/update.sh --yes${NC}"
         exit 0
       fi
+      if sc_gates_changed; then
+        echo -e "${YELLOW}update available: v${LOCAL}, ${_GATES_WHY}${NC}"
+        echo ""
+        echo -e "  Run: ${BOLD}bash ~/.claude/supercharger/tools/update.sh --yes${NC}"
+        exit 0
+      fi
       if [ -n "$INSTALLED_SHA" ]; then
         echo -e "${GREEN}up to date (v${LOCAL}, $(sc_sha7 "$INSTALLED_SHA"))${NC}"
       else
@@ -282,9 +328,12 @@ if ! git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
     exit 1
   fi
   _SAME_VER_NEW_CODE=false
+  _SAME_VER_GATES=false
   if [ "$LOCAL" = "$REMOTE" ]; then
     if sc_newer_code; then
       _SAME_VER_NEW_CODE=true
+    elif sc_gates_changed; then
+      _SAME_VER_GATES=true
     else
       echo -e "${GREEN}already up to date (v${LOCAL})${NC}"
       exit 0
@@ -298,6 +347,8 @@ if ! git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
   # window, or running a build ahead of master, would have been rolled back.
   if [ "$_SAME_VER_NEW_CODE" = true ]; then
     echo -e "${YELLOW}v${LOCAL} ($(sc_sha7 "$INSTALLED_SHA") → $(sc_sha7 "$UPSTREAM_SHA")): same release, newer code${NC}"
+  elif [ "$_SAME_VER_GATES" = true ]; then
+    echo -e "${YELLOW}v${LOCAL}: reinstalling, ${_GATES_WHY}${NC}"
   elif ! sc_version_newer "$REMOTE" "$LOCAL"; then
     echo -e "${YELLOW}installed v${LOCAL} is newer than the published v${REMOTE} — not downgrading.${NC}"
     echo -e "  This is normal right after a release (the GitHub API lags) or on a development build."
@@ -305,7 +356,7 @@ if ! git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
     echo -e "    git -C <your-clone> checkout v${REMOTE} && bash <your-clone>/install.sh"
     exit 0
   fi
-  [ "$_SAME_VER_NEW_CODE" = true ] || echo -e "${YELLOW}v${LOCAL} → v${REMOTE}${NC}"
+  [ "$_SAME_VER_NEW_CODE" = true ] || [ "$_SAME_VER_GATES" = true ] || echo -e "${YELLOW}v${LOCAL} → v${REMOTE}${NC}"
   echo ""
   echo -e "  Detected configuration:"
   echo -e "    Mode:    ${BOLD}${DETECTED_MODE}${NC}"
@@ -399,6 +450,7 @@ except Exception:
     --config merge \
     --settings merge
   rm -rf "$TMP"
+  [ "$_SAME_VER_GATES" != true ] || sc_say_reinstalled "$LOCAL"
   exit 0
 fi
 
@@ -467,19 +519,27 @@ OLD_COMMIT=$(local_commit)
 # CLONE updated while the INSTALL stayed behind — the same root cause as a
 # promote not reinstalling locally. An install with no commit stamp predates
 # this check, so its code is of unknown age: reinstall rather than assume.
+_SAME_CODE=false
 if [[ "$OLD_VERSION" == "$NEW_VERSION" ]] \
    && [ -n "$OLD_COMMIT" ] && [ "$(sc_sha7 "$OLD_COMMIT")" == "$(sc_sha7 "$NEW_COMMIT")" ]; then
+  _SAME_CODE=true
+fi
+if [ "$_SAME_CODE" = true ] && ! sc_gates_changed; then
   echo ""
   echo -e "  ${GREEN}Already up to date (v${OLD_VERSION}, $(sc_sha7 "$OLD_COMMIT")).${NC}"
   exit 0
 fi
 
 echo ""
-echo -e "  Changes since v${OLD_VERSION}:"
-if git rev-parse ORIG_HEAD &>/dev/null 2>&1; then
-  git log --oneline ORIG_HEAD..HEAD 2>/dev/null | head -10 | sed 's/^/    /' || true
+if [ "$_SAME_CODE" = true ]; then
+  echo -e "  Same code; reinstalling because ${_GATES_WHY}."
 else
-  git log --oneline -5 2>/dev/null | sed 's/^/    /' || true
+  echo -e "  Changes since v${OLD_VERSION}:"
+  if git rev-parse ORIG_HEAD &>/dev/null 2>&1; then
+    git log --oneline ORIG_HEAD..HEAD 2>/dev/null | head -10 | sed 's/^/    /' || true
+  else
+    git log --oneline -5 2>/dev/null | sed 's/^/    /' || true
+  fi
 fi
 echo ""
 
@@ -510,7 +570,9 @@ echo ""
 # "Updated v4.1.10 → v4.1.10" reads like a no-op, so when only the commit moved
 # say that instead. Either way the SHA is printed: it is the part that actually
 # identifies what is now on disk.
-if [[ "$OLD_VERSION" == "$NEW_VERSION" ]]; then
+if [ "$_SAME_CODE" = true ]; then
+  sc_say_reinstalled "$NEW_VERSION"
+elif [[ "$OLD_VERSION" == "$NEW_VERSION" ]]; then
   echo -e "${GREEN}  ✓ Updated v${NEW_VERSION} ($(sc_sha7 "${OLD_COMMIT:-unknown}") → $(sc_sha7 "${NEW_COMMIT:-unknown}"))${NC}"
 else
   echo -e "${GREEN}  ✓ Updated v${OLD_VERSION} → v${NEW_VERSION}${NEW_COMMIT:+ ($(sc_sha7 "$NEW_COMMIT"))}${NC}"

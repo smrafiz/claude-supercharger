@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Read-only mode enforcer
-# Event: PreToolUse | Matcher: Write,Edit,MultiEdit,NotebookEdit,Bash
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Write,Edit,MultiEdit,NotebookEdit,Bash
 #
 # While a read-only window is active (/sc-readonly), blocks every file edit and every
 # mutating Bash command; reads/searches/planning pass. The inverse of autopilot — a

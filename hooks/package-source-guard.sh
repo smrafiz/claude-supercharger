@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Package Source Guard
-# Event: PreToolUse | Matcher: Write, Edit, MultiEdit, Bash
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Write, Edit, MultiEdit, Bash
 #
 # Supply-chain: flags a dependency added/changed to point at a NON-REGISTRY
 # source — a tarball/wheel URL, a git+/git:// or github:owner/repo shorthand, a
@@ -91,7 +91,9 @@ except Exception:
 tool = d.get("tool_name") or ""
 
 def ask_once(hits, sources, what):
-    seen_path = os.environ.get("SEEN_FILE", "")
+    # Where no one can be asked (a loading skill) there is no memory: nothing is
+    # read or written. Read here, from the payload already parsed.
+    seen_path = "" if d.get("hook_event_name") == "PreSkillShellCommand" else os.environ.get("SEEN_FILE", "")
     seen = set()
     if seen_path and os.path.exists(seen_path):
         try:

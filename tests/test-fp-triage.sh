@@ -52,6 +52,14 @@ rm -rf "$T"
 if printf '%s' "$OUT" | grep -q 'text-only (likely FP): 1' && printf '%s' "$OUT" | grep -q 'still blocks on a command: 1'; then pass
 else fail "unexpected summary: $OUT"; fi
 
+begin_test "fp-triage: a block logged without its command is skipped"
+T=$(mktemp -d); mkdir -p "$T/projects"
+printf '[2026-01-01 00:00] CR after a backslash — (command not logged)\n[2026-01-01 00:00] recursive force rm on dangerous target — rm -rf ~\n' > "$T/ledger"
+OUT=$(bash "$REPO_DIR/tools/fp-triage.sh" --ledger "$T/ledger" --projects "$T/projects" 2>/dev/null)
+rm -rf "$T"
+if printf '%s' "$OUT" | grep -q 'ledger: 1 Bash-guard entries' && printf '%s' "$OUT" | grep -q 'fixed since: 0'; then pass
+else fail "unexpected summary: $OUT"; fi
+
 # 2026-09-30: on Windows CI the guards never ran (a bare `bash` from Python can be
 # WSL's), so every block read as "fixed" and the tool reported nothing. It must
 # refuse to report when a known-bad command is not blocked.

@@ -4,9 +4,11 @@
 Usage: lib-python-start-scan.py <repo-root> [hooks|user]
   hooks  hooks/*.sh: an isolated `python3` function must be in scope first
          (lib-paths.sh, or lib-suppress.sh / lib-timing.sh which source it).
-  user   tools/, lib/, installers and the command markdown.
+  user   tools/, lib/, installers and the command markdown. Also: a tools/*.py that
+         starts programs must set NoDefaultCurrentDirectoryInExePath before it does.
 Prints `path:line reason` per finding, nothing when clean.
 """
+import ast
 import glob
 import os
 import re
@@ -70,6 +72,47 @@ def markdown(path, rel):
                 yield "%s:%d command needs python3 -I" % (rel, n)
 
 
+LAUNCH = {"subprocess": ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"),
+          "os": ("system", "popen"),
+          "asyncio": ("create_subprocess_exec", "create_subprocess_shell")}
+# Tools that need no line of their own, and why.
+SAFE_START = {"tools/fp-triage.py": "fp-triage.sh loads lib-paths.sh first",
+              "tools/compress/compress.py": "compress-memory.sh changes to tools/ before starting it"}
+
+
+def current_folder(path, rel):
+    """Windows: a tool must say "not the current folder" before it starts a program."""
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    want = ast.dump(ast.parse("os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'").body[0])
+    safe = next((s.lineno for s in tree.body if ast.dump(s) == want), None)
+    mods, bare, imports, calls = {}, set(), [], []
+    for x in ast.walk(tree):
+        if isinstance(x, ast.Import):
+            for a in x.names:
+                mods[a.asname or a.name] = a.name
+                if a.name == "subprocess":
+                    imports.append(x.lineno)
+        elif isinstance(x, ast.ImportFrom):
+            bare.update(a.asname or a.name for a in x.names if a.name in LAUNCH.get(x.module, ()))
+            if x.module == "subprocess":
+                imports.append(x.lineno)
+    for x in ast.walk(tree):
+        if not isinstance(x, ast.Call):
+            continue
+        f = x.func
+        if isinstance(f, ast.Name):
+            dyn = f.id == "__import__" and x.args and getattr(x.args[0], "value", getattr(x.args[0], "s", "")) == "subprocess"
+            if f.id in bare or dyn:
+                calls.append(x.lineno)
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+            if f.attr in LAUNCH.get(mods.get(f.value.id), ()):
+                calls.append(x.lineno)
+    early = [n for n in calls if safe is None or n < safe]
+    if early or (safe is None and imports):
+        yield "%s:%d program lookup may use the current folder on Windows" % (rel, min(early or imports))
+
+
 def main():
     root = sys.argv[1]
     part = sys.argv[2] if len(sys.argv) > 2 else "hooks"
@@ -88,6 +131,11 @@ def main():
             helper = rel in USER_HELPERS
             for x in shell(p, rel, helper, not helper):
                 print(x)
+        for p in files("tools/**/*.py"):
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            if rel not in SAFE_START:
+                for x in current_folder(p, rel):
+                    print(x)
         for p in files("commands/*.md", "configs/commands/*.md"):
             for x in markdown(p, os.path.relpath(p, root)):
                 print(x)

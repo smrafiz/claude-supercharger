@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Blast Radius Guard
-# Event: PreToolUse | Matcher: Bash,Monitor,PowerShell
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash,Monitor,PowerShell
 #
 # Asks before a recursive rm that would delete UNSAVED work: files that are neither
 # in git nor ignored. Those have no undo, and the prompt Claude Code would show says

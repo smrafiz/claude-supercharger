@@ -28,7 +28,9 @@ bash ~/.claude/supercharger/tools/update.sh --yes 2>&1
 
 **Step 3 — Report what changed**
 
-After a successful update:
+If the output says `Reinstalled v…`, the version did not change: repeat that line
+(Claude Code now supports more, or fewer, guard hooks) and stop. Otherwise, after
+a successful update:
 - State the old version → new version
 - Note any new hooks, commands, or tools mentioned in the output
 - Remind the user: type `/supercharger` to see all available commands

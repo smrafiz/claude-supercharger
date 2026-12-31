@@ -208,4 +208,55 @@ if grep -q 'tool_response.stdout // .tool_response.output // ""\] | @tsv' "$REPO
 else pass; fi
 rm -rf "$SHIM" "$TD"
 
+# git-safety.sh ran a sed pipeline for EVERY segment, so a long compound command
+# outran the hook timeout and was denied. Counted in programs, not seconds: the
+# count does not depend on load.
+SHIM=$(mktemp -d); SEDLOG="$SHIM/calls.log"
+_real=$(command -v sed)
+# One line per start: W for the whole-command quote strip, S for any other sed.
+cat > "$SHIM/sed" <<SHIMEOF
+#!/bin/bash
+k=S
+[ "\$#" -eq 2 ] && [ "\$1" = -E ] && case "\$2" in 's/"[^"]*"//g; s/'*) k=W ;; esac
+echo \$k >> "$SEDLOG"
+exec "$_real" "\$@"
+SHIMEOF
+chmod +x "$SHIM/sed"
+_gsf_run() {  # command -> sets GSF_RC, GSF_OUT, GSF_SED, GSF_WHOLE
+  local st pay; st=$(mktemp -d); : > "$SEDLOG"
+  pay=$(python3 -c 'import json,sys;print(json.dumps({"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":sys.argv[1]}}))' "$1")
+  GSF_OUT=$(printf '%s' "$pay" | PATH="$SHIM:$PATH" SUPERCHARGER_STATE="$st" SUPERCHARGER_NO_DEDUP=1 \
+    bash "$REPO_DIR/hooks/git-safety.sh" 2>/dev/null); GSF_RC=$?
+  GSF_SED=$(wc -l < "$SEDLOG" | tr -d ' ')
+  GSF_WHOLE=$(grep -c W "$SEDLOG" | tr -d ' ')
+  rm -rf "$st"
+}
+_gsf_lines() {  # n -> a checkout followed by n echo lines
+  local i=0 c='git checkout main && '
+  while [ "$i" -lt "$1" ]; do i=$((i+1)); c="${c}echo step $i"$'\n'; done
+  printf '%s' "$c"
+}
+
+begin_test "git-safety starts at most 10 seds for 100 non-commit segments"
+_gsf_run "$(_gsf_lines 100)"
+GSF_100=$GSF_SED
+case "$GSF_RC:$GSF_OUT" in
+  0:*permissionDecision*) fail "not allowed: $GSF_OUT" ;;
+  0:*) [ "$GSF_SED" -ge 1 ] && [ "$GSF_SED" -le 10 ] && pass || fail "$GSF_SED sed starts" ;;
+  *) fail "rc=$GSF_RC" ;;
+esac
+
+begin_test "git-safety starts the same number of seds for 400 segments as for 100"
+_gsf_run "$(_gsf_lines 400)"
+case "$GSF_RC:$GSF_OUT" in
+  0:*permissionDecision*) fail "not allowed: $GSF_OUT" ;;
+  0:*) [ "$GSF_SED" = "$GSF_100" ] && pass || fail "400 lines: $GSF_SED, 100 lines: $GSF_100" ;;
+  *) fail "rc=$GSF_RC" ;;
+esac
+
+begin_test "git-safety strips the whole command once, not once per git segment"
+_gsf_run "git add a && git add b && git add c && git commit -m x"
+[ "$GSF_RC" -eq 0 ] && [ "$GSF_WHOLE" -eq 1 ] && pass || fail "rc=$GSF_RC whole-command sed ran $GSF_WHOLE time(s)"
+rm -rf "$SHIM"
+
 report

@@ -30,17 +30,27 @@
 # Guard against double-sourcing (hooks source several libs, some transitively).
 if [ -z "${_SC_BOUNDED_RUN_LOADED:-}" ]; then
 _SC_BOUNDED_RUN_LOADED=1
+_SC_TIMEOUT_BIN='?'   # not probed yet; set here so the environment cannot name it
 
 sc_bounded_run() {
   local _secs="$1"; shift
   [ "$#" -eq 0 ] && return 0
 
-  if command -v gtimeout >/dev/null 2>&1; then
-    gtimeout "$_secs" "$@"
-    return $?
+  # Use a `timeout` only if it runs a command: on Git Bash the name can resolve to
+  # System32\timeout.exe, which takes other arguments and runs nothing. Not every
+  # working one answers --version, so the behaviour is what is tested.
+  if [ "$_SC_TIMEOUT_BIN" = '?' ]; then
+    local _t
+    _SC_TIMEOUT_BIN=""
+    for _t in gtimeout timeout; do
+      if command -v "$_t" >/dev/null 2>&1 && "$_t" 5 true >/dev/null 2>&1 </dev/null; then
+        _SC_TIMEOUT_BIN=$_t
+        break
+      fi
+    done
   fi
-  if command -v timeout >/dev/null 2>&1; then
-    timeout "$_secs" "$@"
+  if [ -n "$_SC_TIMEOUT_BIN" ]; then
+    "$_SC_TIMEOUT_BIN" "$_secs" "$@"
     return $?
   fi
 
@@ -70,7 +80,9 @@ sc_bounded_run() {
   [ -n "$_mdir" ] && _mark="$_mdir/fired"
 
   set -m 2>/dev/null || true
-  "$@" &
+  # A background job's stdin is /dev/null unless redirected. A terminal stays
+  # detached: a background group that reads it would be stopped, not finished.
+  if [ -t 0 ]; then "$@" & else "$@" <&0 & fi
   local _cpid=$!
   set +m 2>/dev/null || true
   # The killer gets NO stdio of its own. Without these redirections it inherits

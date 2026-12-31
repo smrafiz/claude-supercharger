@@ -11,6 +11,61 @@ export PYTHONIOENCODING PYTHONUTF8
 
 VERSION="4.5.4"
 
+# Some hook registrations depend on the local Claude Code version. The installer
+# and the updater both ask here, so they cannot disagree.
+# Prints x.y.z, or nothing when claude is missing, gives no answer within 5 s, or
+# its answer has no version.
+sc_host_version() {
+  declare -F sc_bounded_run >/dev/null || . "${BASH_SOURCE[0]%/*}/../hooks/lib-bounded-run.sh" 2>/dev/null || return 0
+  local out rc=0
+  # A claude that exits non-zero still told us the version, but only on its own
+  # version line: any other x.y.z there belongs to an error message.
+  out=$(sc_bounded_run 5 claude --version 2>/dev/null) || rc=$?
+  [ "$rc" = 0 ] || out=$(printf '%s\n' "$out" | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+ \(Claude Code\)' || true)
+  printf '%s\n' "$out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true
+}
+
+# What settings.json holds for OUR entries -> "<onfail> <skillshell>".
+sc_registered_gates() {
+  SETTINGS_PATH="$HOME/.claude/settings.json" python3 -I -c '
+import json, os
+h = json.load(open(os.environ["SETTINGS_PATH"], encoding="utf-8")).get("hooks", {})
+def ours(es): return [x for e in es for x in e.get("hooks", []) if "#supercharger" in x.get("command", "")]
+print(int(any(x.get("onFailure") == "block" for es in h.values() for x in ours(es))),
+      int(bool(ours(h.get("PreSkillShellCommand", [])))))
+' 2>/dev/null | tr -d '\r'
+}
+
+# sc_host_gates <version> -> "onfail=0|1 skillshell=0|1". Unknown version: what
+# .host-gates records, so that a slow or missing claude at a reinstall removes
+# nothing. No record at all (installed by 4.5.4 or older): what settings.json
+# already holds. Off when the record is unreadable or malformed.
+#   onfail     onFailure "block" on the core guards, 2.1.295+
+#   skillshell the PreSkillShellCommand registrations, 2.1.332+
+# SUPERCHARGER_ONFAILURE and SUPERCHARGER_SKILL_SHELL override.
+sc_host_gates() {
+  local onfail=0 skillshell=0 rec="" f="$HOME/.claude/supercharger/.host-gates"
+  if [ -n "$1" ]; then
+    sc_version_newer 2.1.295 "$1" || onfail=1
+    sc_version_newer 2.1.332 "$1" || skillshell=1
+  elif [ -f "$f" ] && [ -r "$f" ]; then
+    rec=$(tr -d '\r' < "$f")
+    case "$rec" in
+      'onfail='[01]' skillshell='[01])
+        onfail=${rec#onfail=}; onfail=${onfail%% *}; skillshell=${rec##*=}
+        echo "  Claude Code version unknown: keeping the recorded guard hook gates ($rec)." >&2 ;;
+    esac
+  elif [ ! -e "$f" ]; then
+    rec=$(sc_registered_gates || true)
+    case "$rec" in
+      [01]' '[01])
+        onfail=${rec% *} skillshell=${rec#* }
+        [ "$rec" = '0 0' ] || echo "  Claude Code version unknown: keeping the recorded guard hook gates (onfail=$onfail skillshell=$skillshell)." >&2 ;;
+    esac
+  fi
+  printf 'onfail=%s skillshell=%s\n' "${SUPERCHARGER_ONFAILURE:-$onfail}" "${SUPERCHARGER_SKILL_SHELL:-$skillshell}"
+}
+
 # Every scope dir a HOOK might read state from — classic install + any plugin install.
 # Hooks resolve the dir as ${CLAUDE_PLUGIN_DATA:-~/.claude/supercharger}/scope, but
 # skill/CLI-invoked TOOLS run OUTSIDE any hook, so CLAUDE_PLUGIN_DATA is usually unset

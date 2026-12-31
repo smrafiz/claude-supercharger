@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Supercharger — Cloud CLI Destructive Guard
-# Event: PreToolUse | Matcher: Bash
+# Event: PreToolUse, PreSkillShellCommand | Matcher: Bash
 #
 # Cross-channel parity with mcp-destructive-guard: that hook ASKS before a
 # destructive infra op on an MCP provider server (mcp__aws__/gcloud/azure/k8s/…);

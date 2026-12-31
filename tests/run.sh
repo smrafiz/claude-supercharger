@@ -150,7 +150,11 @@ _HEAVY="test-command-prelude-matrix test-hooks test-perf-chain test-credential-a
 test-safety-bash-evasions test-list-hooks test-safety-fp test-download-execute-matrix \
 test-claude-md-marker test-claim-evidence-gate test-cloud-cli-destructive-guard \
 test-hook-contracts test-install test-bash-injection-scanner test-deny-rule-fp test-sweep5 \
-test-git-safety-collapse-fuzz"
+test-git-safety-collapse-fuzz test-update test-cmd-extra-pass test-git-config-exec-guard \
+test-commit-code-scan test-onfailure-block test-safety-fail-closed test-git-safety-fail-closed \
+test-guard-linear-scan"
+# The seven before the last run several hooks at once. In name order they ran beside test-guard-gaps-2,
+# whose wall-time limits then failed on the macOS runner.
 _is_heavy() { case " $_HEAVY " in *" $1 "*) return 0 ;; esac; return 1; }
 # _pick <name>: is this file in our shard? Advances _n for non-heavy files.
 _pick() {
@@ -175,7 +179,12 @@ _launch() {
   # TEST_JOBS each waited for their slowest file. bash 3.2 has no `wait -n`.
   while [ "$(jobs -pr | wc -l)" -ge "$TEST_JOBS" ]; do sleep 0.2; done
 }
+# Alone, before the pool: its limits are wall time, and beside other files they failed on the macOS runner.
+_SOLO=test-guard-linear-scan
+# shellcheck disable=SC2254 # TEST_GLOB is a glob on purpose
+case "$_SOLO.sh" in $TEST_GLOB) _launch "$SCRIPT_DIR/$_SOLO.sh"; wait ;; esac
 for h in $_HEAVY; do
+  [ "$h" = "$_SOLO" ] && continue
   # shellcheck disable=SC2254 # TEST_GLOB is a glob on purpose
   case "$h.sh" in $TEST_GLOB) _launch "$SCRIPT_DIR/$h.sh" ;; esac
 done
